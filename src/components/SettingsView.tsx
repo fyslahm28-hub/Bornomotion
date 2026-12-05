@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   ExternalLink,
   HelpCircle,
@@ -10,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   ShieldCheck,
   Sliders,
   Smartphone,
@@ -27,8 +29,12 @@ import type {
   ProviderProtocol,
   UILanguage,
 } from '../types/bornomotion';
-import { LANGUAGE_OPTIONS, t } from '../i18n/translations';
+import { t } from '../i18n/translations';
 import { AdminLicensePanel, type VerifiedAdminSession } from './AdminLicensePanel';
+import { ProviderSelector } from './ui/ProviderSelector';
+import { LanguageSelector } from './ui/LanguageSelector';
+import { SelectDropdown } from './ui/SelectDropdown';
+import { SecretInput } from './ui/SecretInput';
 import {
   getOrCreateDeviceInfo,
   revalidateLicenseWithServer,
@@ -88,6 +94,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // Provider Manager states
   const [expandedProviderId, setExpandedProviderId] = useState<string>('gemini-server');
+  const [providerDrafts, setProviderDrafts] = useState<
+    Record<string, { baseUrl?: string; modelId?: string; priority?: number }>
+  >({});
+  const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
   const [newKeyInput, setNewKeyInput] = useState<Record<string, string>>({});
   const [newKeyLabel, setNewKeyLabel] = useState<Record<string, string>>({});
   const [providerMsg, setProviderMsg] = useState<Record<string, string>>({});
@@ -163,6 +173,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const data = await res.json();
     if (res.ok && data.providers) onProvidersUpdated(data.providers);
     else if (data.error) setProviderMsg((m) => ({ ...m, [id]: data.error }));
+  };
+
+  const saveProviderDraft = async (provider: ProviderConfig) => {
+    const draft = providerDrafts[provider.id];
+    if (!draft) return;
+    setSavingProviderId(provider.id);
+    try {
+      await updateProvider(provider.id, {
+        ...(draft.baseUrl !== undefined ? { baseUrl: draft.baseUrl } : {}),
+        ...(draft.modelId !== undefined ? { modelId: draft.modelId } : {}),
+        ...(draft.priority !== undefined ? { priority: draft.priority } : {}),
+      });
+      setProviderDrafts((prev) => {
+        const next = { ...prev };
+        delete next[provider.id];
+        return next;
+      });
+      setProviderMsg((m) => ({ ...m, [provider.id]: copy.editor.savedNotice }));
+    } finally {
+      setSavingProviderId(null);
+    }
   };
 
   const addProviderKey = async (id: string) => {
@@ -358,25 +389,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* TAB 1: UNIFIED PROVIDER MANAGER */}
       {tab === 'providers' && (
         <div className="space-y-4">
-          <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-4">
-              <div>
-                <label className="block text-[11px] text-[#93B8AA] mb-1">
-                  {copy.settings.primaryAiProvider}
-                </label>
-                <select
-                  value={settings.primaryProviderId}
-                  onChange={(e) => updateGlobalSettings({ primaryProviderId: e.target.value })}
-                  className="min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                >
-                  {providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.modelId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <label className="flex items-center gap-2 text-xs text-[#ECFDF5] cursor-pointer mt-4">
+          <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-4 flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-wrap items-end gap-4 flex-1 min-w-[260px]">
+              <ProviderSelector
+                label={copy.settings.primaryAiProvider}
+                value={settings.primaryProviderId}
+                providers={providers}
+                onChange={(providerId) => updateGlobalSettings({ primaryProviderId: providerId })}
+                activeLabel={copy.settings.activeTag}
+                configuredLabel={copy.settings.configuredTag}
+                setupNeededLabel={copy.settings.setupNeededTag}
+                disabledLabel={copy.create.disabledTag}
+                className="w-full sm:w-80"
+              />
+              <label className="min-h-[44px] inline-flex items-center gap-2 text-xs text-[#ECFDF5] cursor-pointer px-1">
                 <input
                   type="checkbox"
                   checked={settings.failoverEnabled}
@@ -427,24 +453,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
                   placeholder={copy.settings.providerNamePlaceholder}
-                  className="min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+                  className="min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
                 />
-                <select
+                <SelectDropdown<ProviderProtocol>
                   value={customProtocol}
-                  onChange={(e) => setCustomProtocol(e.target.value as ProviderProtocol)}
-                  className="min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                >
-                  <option value="openai-compatible">OpenAI-Compatible</option>
-                  <option value="anthropic-compatible">Anthropic-Compatible</option>
-                  <option value="custom">Custom</option>
-                </select>
+                  onChange={(val) => setCustomProtocol(val)}
+                  ariaLabel="Protocol"
+                  options={[
+                    { value: 'openai-compatible', label: 'OpenAI-Compatible' },
+                    { value: 'anthropic-compatible', label: 'Anthropic-Compatible' },
+                    { value: 'custom', label: 'Custom' },
+                  ]}
+                />
                 <input
                   type="url"
                   required
                   value={customBaseUrl}
                   onChange={(e) => setCustomBaseUrl(e.target.value)}
                   placeholder="https://api.example.com/v1"
-                  className="min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+                  className="min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
                 />
                 <input
                   type="text"
@@ -452,20 +479,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={customModelId}
                   onChange={(e) => setCustomModelId(e.target.value)}
                   placeholder={copy.settings.modelIdPlaceholder}
-                  className="min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+                  className="min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
                 />
               </div>
-              <input
-                type="password"
+              <SecretInput
                 value={customApiKey}
                 onChange={(e) => setCustomApiKey(e.target.value)}
                 placeholder={copy.settings.apiKeyPlaceholder}
-                className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+                showLabel={copy.settings.showKeyLabel}
+                hideLabel={copy.settings.hideKeyLabel}
               />
               {providerMsg.custom && <p className="text-xs text-red-400">{providerMsg.custom}</p>}
               <button
                 type="submit"
-                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
+                className="min-h-[42px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
               >
                 {copy.settings.saveProviderBtn}
               </button>
@@ -476,46 +503,91 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="space-y-3">
             {providers.map((p) => {
               const isOpen = expandedProviderId === p.id;
+              const draft = providerDrafts[p.id];
+              const currentBaseUrl = draft?.baseUrl ?? p.baseUrl;
+              const currentModelId = draft?.modelId ?? p.modelId;
+              const currentPriority = draft?.priority ?? p.priority;
+              const hasDraftChanges =
+                Boolean(draft) &&
+                (currentBaseUrl !== p.baseUrl ||
+                  currentModelId !== p.modelId ||
+                  currentPriority !== p.priority);
+              const isConfigured = p.isServerManaged
+                ? Boolean(p.serverKeyConfigured)
+                : p.keyPool.some((k) => k.enabled && k.status !== 'disabled');
+              const monogram =
+                p.name
+                  .trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((w) => w[0] || '')
+                  .join('')
+                  .toUpperCase() || p.name.slice(0, 2).toUpperCase();
+              const statusLabel = !p.enabled
+                ? copy.create.disabledTag
+                : !isConfigured
+                  ? copy.settings.setupNeededTag
+                  : p.health === 'error'
+                    ? 'Error'
+                    : p.health === 'healthy'
+                      ? copy.settings.activeTag
+                      : copy.settings.configuredTag;
+              const statusBadgeClass = !p.enabled
+                ? 'bg-[#06140F] text-[#7FA697] border-emerald-500/15'
+                : !isConfigured
+                  ? 'bg-[#E5B84B]/12 text-[#FDE68A] border-[#E5B84B]/30'
+                  : p.health === 'error'
+                    ? 'bg-red-950/60 text-red-300 border-red-500/30'
+                    : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30';
+
               return (
                 <div
                   key={p.id}
-                  className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 overflow-hidden"
+                  className={`rounded-2xl bg-[#0B1F18] border transition-colors overflow-hidden ${
+                    isOpen ? 'border-emerald-400/35' : 'border-emerald-500/15'
+                  }`}
                 >
                   <div
                     onClick={() => setExpandedProviderId(isOpen ? '' : p.id)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') setExpandedProviderId(isOpen ? '' : p.id);
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedProviderId(isOpen ? '' : p.id);
+                      }
                     }}
-                    className="p-4 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-[#102A21]/60"
+                    className="p-4 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-[#102A21]/55"
                   >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-[#ECFDF5]">{p.name}</span>
-                        <span className="text-xs font-mono-tabular text-[#7FA697]">
-                          {p.protocol} · {p.modelId}
-                        </span>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-9 h-9 rounded-xl bg-[#06140F] border border-emerald-500/25 flex items-center justify-center shrink-0 text-xs font-bold font-mono-tabular text-[#E5B84B]">
+                        {monogram}
                       </div>
-                      <div className="text-[11px] font-mono-tabular text-[#7FA697] mt-0.5">
-                        {p.baseUrl} · #{p.priority} ·{' '}
-                        <span
-                          className={
-                            p.health === 'healthy'
-                              ? 'text-emerald-400'
-                              : p.health === 'error'
-                                ? 'text-red-400'
-                                : 'text-[#E5B84B]'
-                          }
-                        >
-                          {p.health}
-                        </span>
-                        {p.lastLatencyMs ? ` (${p.lastLatencyMs}ms)` : ''}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-[#ECFDF5] truncate">
+                            {p.name}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wide ${statusBadgeClass}`}
+                          >
+                            {statusLabel}
+                          </span>
+                          {settings.primaryProviderId === p.id && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#E5B84B]/15 border border-[#E5B84B]/30 text-[10px] font-semibold text-[#E5B84B]">
+                              Primary
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[#93B8AA] truncate mt-0.5">
+                          {currentModelId} · #{p.priority}
+                          {p.lastLatencyMs ? ` · ${p.lastLatencyMs}ms` : ''}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                      <label className="inline-flex items-center gap-1.5 text-xs text-[#ECFDF5] cursor-pointer">
+                    <div className="flex items-center gap-2.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <label className="min-h-[38px] inline-flex items-center gap-1.5 text-xs text-[#ECFDF5] cursor-pointer px-2 rounded-lg hover:bg-[#102A21]">
                         <input
                           type="checkbox"
                           checked={p.enabled}
@@ -528,17 +600,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="button"
                         disabled={testingId === p.id}
                         onClick={() => handleTestProvider(p.id)}
-                        className="min-h-[34px] inline-flex items-center gap-1 px-3 rounded-lg bg-[#102A21] border border-emerald-500/20 text-xs text-emerald-300 cursor-pointer"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#15362B] border border-emerald-500/25 text-xs text-emerald-300 cursor-pointer"
                       >
-                        {testingId === p.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                        {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                         {copy.settings.testBtn}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={isOpen ? 'Collapse provider' : 'Expand provider'}
+                        onClick={() => setExpandedProviderId(isOpen ? '' : p.id)}
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[#93B8AA] hover:text-[#ECFDF5] hover:bg-[#102A21] cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={`w-4 h-4 transition-transform duration-150 ${
+                            isOpen ? 'rotate-180 text-[#E5B84B]' : ''
+                          }`}
+                        />
                       </button>
                     </div>
                   </div>
 
                   {isOpen && (
-                    <div className="p-4 pt-0 border-t border-emerald-500/10 space-y-4 text-xs">
-                      <div className="pt-3 flex flex-wrap items-center justify-between gap-2 text-[#93B8AA]">
+                    <div className="p-4 pt-3 border-t border-emerald-500/15 space-y-4 text-xs bg-[#091A14]/60">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[#93B8AA]">
                         <span>
                           {copy.settings.capabilitiesLabel}:{' '}
                           {[
@@ -572,37 +656,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           <input
                             type="url"
                             disabled={p.isServerManaged}
-                            value={p.baseUrl}
-                            onChange={(e) => updateProvider(p.id, { baseUrl: e.target.value })}
-                            className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5] disabled:opacity-60"
+                            value={currentBaseUrl}
+                            onChange={(e) =>
+                              setProviderDrafts((prev) => ({
+                                ...prev,
+                                [p.id]: { ...prev[p.id], baseUrl: e.target.value },
+                              }))
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5] disabled:opacity-60"
                           />
                         </div>
                         <div>
                           <label className="block text-[11px] text-[#93B8AA] mb-1">
                             {copy.settings.activeModelId}
                           </label>
-                          <div className="flex gap-1.5">
-                            <input
-                              type="text"
-                              value={p.modelId}
-                              onChange={(e) => updateProvider(p.id, { modelId: e.target.value })}
-                              list={`models-${p.id}`}
-                              className="flex-1 min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                            />
-                            <datalist id={`models-${p.id}`}>
-                              {p.availableModels.map((m) => (
-                                <option key={m} value={m} />
-                              ))}
-                            </datalist>
-                            <button
-                              type="button"
-                              disabled={discoveringId === p.id}
-                              onClick={() => handleDiscoverModels(p.id)}
-                              className="min-h-[38px] px-2.5 rounded-xl bg-[#102A21] text-emerald-300 cursor-pointer"
-                            >
-                              <RefreshCw className={`w-3.5 h-3.5 ${discoveringId === p.id ? 'animate-spin' : ''}`} />
-                            </button>
-                          </div>
+                          <input
+                            type="text"
+                            value={currentModelId}
+                            onChange={(e) =>
+                              setProviderDrafts((prev) => ({
+                                ...prev,
+                                [p.id]: { ...prev[p.id], modelId: e.target.value },
+                              }))
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs font-mono-tabular text-[#ECFDF5]"
+                          />
                         </div>
                         <div>
                           <label className="block text-[11px] text-[#93B8AA] mb-1">
@@ -612,11 +690,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="number"
                             min={1}
                             max={50}
-                            value={p.priority}
-                            onChange={(e) => updateProvider(p.id, { priority: Number(e.target.value) || 1 })}
-                            className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+                            value={currentPriority}
+                            onChange={(e) =>
+                              setProviderDrafts((prev) => ({
+                                ...prev,
+                                [p.id]: { ...prev[p.id], priority: Number(e.target.value) || 1 },
+                              }))
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs font-mono-tabular text-[#ECFDF5]"
                           />
                         </div>
+                      </div>
+
+                      {p.availableModels.length > 0 && (
+                        <SelectDropdown<string>
+                          compact
+                          label={copy.settings.selectDiscoveredModel}
+                          value={
+                            p.availableModels.includes(currentModelId)
+                              ? currentModelId
+                              : p.availableModels[0]
+                          }
+                          onChange={(modelId) => {
+                            setProviderDrafts((prev) => ({
+                              ...prev,
+                              [p.id]: { ...prev[p.id], modelId },
+                            }));
+                            void updateProvider(p.id, { modelId });
+                          }}
+                          options={p.availableModels.map((m) => ({
+                            value: m,
+                            label: m,
+                          }))}
+                        />
+                      )}
+
+                      {/* Separated Save, Test, and Discover actions */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={savingProviderId === p.id || !hasDraftChanges}
+                          onClick={() => saveProviderDraft(p)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-[#04120C] text-xs font-semibold cursor-pointer"
+                        >
+                          {savingProviderId === p.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Save className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copy.settings.saveProviderChangesBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={discoveringId === p.id}
+                          onClick={() => handleDiscoverModels(p.id)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-emerald-500/20 text-xs text-emerald-300 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${discoveringId === p.id ? 'animate-spin' : ''}`}
+                          />
+                          <span>{copy.settings.discoverModelsBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testingId === p.id}
+                          onClick={() => handleTestProvider(p.id)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-[#E5B84B]/25 text-xs text-[#E5B84B] cursor-pointer"
+                        >
+                          {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{copy.settings.testBtn}</span>
+                        </button>
                       </div>
 
                       {p.isServerManaged ? (
@@ -628,7 +771,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           )}
                         </div>
                       ) : (
-                        <div className="space-y-2.5">
+                        <div className="space-y-2.5 pt-2 border-t border-emerald-500/10">
                           <div className="text-[11px] font-semibold text-[#ECFDF5]">
                             {copy.settings.keyPoolTitle} ({p.keyPool.length})
                           </div>
@@ -637,7 +780,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               key={k.id}
                               className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#06140F] border border-emerald-500/10"
                             >
-                              <span className="font-mono-tabular text-[#ECFDF5]">
+                              <span className="font-mono-tabular text-[#ECFDF5] truncate">
                                 {k.label}: {k.maskedKey} ·{' '}
                                 <span className={k.status === 'active' ? 'text-emerald-400' : 'text-red-400'}>
                                   {k.status}
@@ -646,31 +789,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => deleteProviderKey(p.id, k.id)}
-                                className="text-[#93B8AA] hover:text-red-400 cursor-pointer"
+                                aria-label="Delete key"
+                                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#93B8AA] hover:text-red-400 hover:bg-red-950/40 cursor-pointer shrink-0"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           ))}
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-col sm:flex-row gap-2">
                             <input
                               type="text"
                               value={newKeyLabel[p.id] || ''}
                               onChange={(e) => setNewKeyLabel((m) => ({ ...m, [p.id]: e.target.value }))}
                               placeholder={copy.settings.keyLabelPlaceholder}
-                              className="w-32 min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+                              className="sm:w-36 min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
                             />
-                            <input
-                              type="password"
+                            <SecretInput
+                              wrapperClassName="flex-1"
                               value={newKeyInput[p.id] || ''}
                               onChange={(e) => setNewKeyInput((m) => ({ ...m, [p.id]: e.target.value }))}
                               placeholder={copy.settings.pasteKeyPlaceholder}
-                              className="flex-1 min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+                              showLabel={copy.settings.showKeyLabel}
+                              hideLabel={copy.settings.hideKeyLabel}
                             />
                             <button
                               type="button"
                               onClick={() => addProviderKey(p.id)}
-                              className="min-h-[38px] px-4 rounded-xl bg-emerald-500 text-[#04120C] font-semibold cursor-pointer"
+                              className="min-h-[42px] px-4 rounded-xl bg-emerald-500 text-[#04120C] font-semibold cursor-pointer whitespace-nowrap"
                             >
                               {copy.settings.saveEncryptedKeyBtn}
                             </button>
@@ -711,55 +856,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {copy.settings.statusLabel}: {narrationCredentials.elevenlabs.status}{' '}
               {narrationCredentials.elevenlabs.maskedKey && `(${narrationCredentials.elevenlabs.maskedKey})`}
             </div>
-            <input
-              type="password"
+            <SecretInput
               value={elKey}
               onChange={(e) => setElKey(e.target.value)}
               placeholder="ElevenLabs API Key (xi-api-key)"
-              className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+              showLabel={copy.settings.showKeyLabel}
+              hideLabel={copy.settings.hideKeyLabel}
             />
             <input
               type="text"
               value={elVoice}
               onChange={(e) => setElVoice(e.target.value)}
               placeholder={copy.settings.voiceIdPlaceholder}
-              className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
             />
             <input
               type="text"
               value={elModel}
               onChange={(e) => setElModel(e.target.value)}
               placeholder="Model ID (eleven_multilingual_v2)"
-              className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
             />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => saveNarrationCreds('elevenlabs')}
-                className="min-h-[38px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
               >
                 {copy.settings.saveKeyBtn}
               </button>
               <button
                 type="button"
                 onClick={() => testNarrationProvider('elevenlabs')}
-                className="min-h-[38px] px-4 rounded-xl bg-[#102A21] text-xs text-emerald-300 cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-[#102A21] text-xs text-emerald-300 cursor-pointer"
               >
                 {copy.settings.testFetchVoicesBtn}
               </button>
             </div>
-            {narrationVoices.elevenlabs && (
-              <select
-                onChange={(e) => setElVoice(e.target.value)}
+            {narrationVoices.elevenlabs && narrationVoices.elevenlabs.length > 0 && (
+              <SelectDropdown<string>
+                compact
+                ariaLabel="ElevenLabs voice"
                 value={elVoice}
-                className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-              >
-                {narrationVoices.elevenlabs.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} ({v.id})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setElVoice(val)}
+                options={narrationVoices.elevenlabs.map((v) => ({
+                  value: v.id,
+                  label: v.name,
+                  sublabel: v.id,
+                }))}
+              />
             )}
           </div>
 
@@ -779,55 +924,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {copy.settings.statusLabel}: {narrationCredentials.cartesia.status}{' '}
               {narrationCredentials.cartesia.maskedKey && `(${narrationCredentials.cartesia.maskedKey})`}
             </div>
-            <input
-              type="password"
+            <SecretInput
               value={ctKey}
               onChange={(e) => setCtKey(e.target.value)}
               placeholder="Cartesia API Key"
-              className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+              showLabel={copy.settings.showKeyLabel}
+              hideLabel={copy.settings.hideKeyLabel}
             />
             <input
               type="text"
               value={ctVoice}
               onChange={(e) => setCtVoice(e.target.value)}
               placeholder={copy.settings.voiceIdPlaceholder}
-              className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
             />
             <input
               type="text"
               value={ctModel}
               onChange={(e) => setCtModel(e.target.value)}
               placeholder="Model ID (sonic-2)"
-              className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
+              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
             />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => saveNarrationCreds('cartesia')}
-                className="min-h-[38px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
               >
                 {copy.settings.saveKeyBtn}
               </button>
               <button
                 type="button"
                 onClick={() => testNarrationProvider('cartesia')}
-                className="min-h-[38px] px-4 rounded-xl bg-[#102A21] text-xs text-emerald-300 cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-[#102A21] text-xs text-emerald-300 cursor-pointer"
               >
                 {copy.settings.testFetchVoicesBtn}
               </button>
             </div>
-            {narrationVoices.cartesia && (
-              <select
-                onChange={(e) => setCtVoice(e.target.value)}
+            {narrationVoices.cartesia && narrationVoices.cartesia.length > 0 && (
+              <SelectDropdown<string>
+                compact
+                ariaLabel="Cartesia voice"
                 value={ctVoice}
-                className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-              >
-                {narrationVoices.cartesia.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} ({v.id})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setCtVoice(val)}
+                options={narrationVoices.cartesia.map((v) => ({
+                  value: v.id,
+                  label: v.name,
+                  sublabel: v.id,
+                }))}
+              />
             )}
           </div>
 
@@ -844,39 +989,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 space-y-5">
           <h2 className="text-base font-semibold text-[#ECFDF5]">{copy.settings.globalTab}</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">
-                {copy.settings.interfaceLanguage}
-              </label>
-              <select
-                value={settings.uiLanguage}
-                onChange={(e) => updateGlobalSettings({ uiLanguage: e.target.value as UILanguage })}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                {LANGUAGE_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.nativeName} ({opt.englishName})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">
-                {copy.settings.bengaliFont}
-              </label>
-              <select
-                value={settings.preferredBengaliFont}
-                onChange={(e) =>
-                  updateGlobalSettings({ preferredBengaliFont: e.target.value as BengaliFontFamily })
-                }
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                <option value="Noto Sans Bengali">Noto Sans Bengali</option>
-                <option value="Hind Siliguri">Hind Siliguri</option>
-                <option value="Anek Bangla">Anek Bangla</option>
-                <option value="Tiro Bangla">Tiro Bangla</option>
-              </select>
-            </div>
+            <LanguageSelector
+              label={copy.settings.interfaceLanguage}
+              value={settings.uiLanguage}
+              align="start"
+              onChange={(nextLang) => updateGlobalSettings({ uiLanguage: nextLang })}
+            />
+            <SelectDropdown<BengaliFontFamily>
+              label={copy.settings.bengaliFont}
+              value={settings.preferredBengaliFont}
+              onChange={(font) => updateGlobalSettings({ preferredBengaliFont: font })}
+              options={[
+                { value: 'Noto Sans Bengali', label: 'Noto Sans Bengali', sublabel: 'Clean standard Bengali UI & video font' },
+                { value: 'Hind Siliguri', label: 'Hind Siliguri', sublabel: 'Modern geometric headline face' },
+                { value: 'Anek Bangla', label: 'Anek Bangla', sublabel: 'Contemporary variable display typography' },
+                { value: 'Tiro Bangla', label: 'Tiro Bangla', sublabel: 'Classical editorial serif' },
+              ]}
+            />
           </div>
           <label className="flex items-center gap-2.5 text-sm text-[#ECFDF5] cursor-pointer">
             <input

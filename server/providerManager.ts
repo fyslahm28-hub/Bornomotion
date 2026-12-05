@@ -251,11 +251,35 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export function isProviderReadyWithCredentials(provider: ProviderConfig): boolean {
+  if (provider.protocol === 'gemini-native' || provider.isServerManaged) {
+    return Boolean(process.env.GEMINI_API_KEY?.trim());
+  }
+  return getDecryptedProviderKeys(provider.id).length > 0;
+}
+
+function scoreProviderForRequest(provider: ProviderConfig, req: UnifiedLLMRequest): number {
+  let score = 0;
+  if (isProviderReadyWithCredentials(provider)) score += 1000;
+  if (provider.health === 'healthy') score += 120;
+  else if (provider.health === 'unknown') score += 60;
+  else if (provider.health === 'degraded') score += 20;
+  else if (provider.health === 'error') score -= 40;
+
+  if (req.jsonMode && provider.capabilities.jsonOutput) score += 40;
+  if (req.audioBase64 && provider.capabilities.imageAudioVideo) score += 200;
+  if (!req.audioBase64 && provider.capabilities.reasoning) score += 15;
+  score -= Math.min(50, provider.priority);
+  return score;
+}
+
 export async function generateWithUnifiedProvider(
   req: UnifiedLLMRequest,
 ): Promise<UnifiedLLMResponse> {
   const store = loadStore();
-  const primaryId = req.preferredProviderId || store.settings.primaryProviderId;
+  const requestedId = req.preferredProviderId?.trim();
+  const isAutoMode = !requestedId || requestedId.toLowerCase() === 'auto';
+  const primaryId = isAutoMode ? store.settings.primaryProviderId : requestedId;
   const failoverEnabled = store.settings.failoverEnabled;
 
   const enabledProviders = store.providers
@@ -263,20 +287,44 @@ export async function generateWithUnifiedProvider(
     .sort((a, b) => a.priority - b.priority);
 
   const ordered: ProviderConfig[] = [];
-  const preferred = store.providers.find((p) => p.id === primaryId);
-  if (preferred && (preferred.enabled || req.preferredProviderId)) {
-    ordered.push(preferred);
-  }
-  if (failoverEnabled) {
-    for (const p of enabledProviders) {
-      if (!ordered.some((o) => o.id === p.id)) {
+  if (isAutoMode) {
+    // Intelligent AUTO routing: prioritize configured & capable providers, then primary preference
+    const sortedAuto = enabledProviders
+      .slice()
+      .sort((a, b) => {
+        const diff = scoreProviderForRequest(b, req) - scoreProviderForRequest(a, req);
+        if (diff !== 0) return diff;
+        if (a.id === primaryId) return -1;
+        if (b.id === primaryId) return 1;
+        return a.priority - b.priority;
+      });
+    for (const p of sortedAuto) {
+      if (isProviderReadyWithCredentials(p)) {
         ordered.push(p);
+      }
+    }
+    if (ordered.length === 0 && sortedAuto.length > 0) {
+      // Fail honestly by trying configured primary/enabled rather than silently masking missing keys
+      ordered.push(sortedAuto[0]);
+    }
+  } else {
+    const preferred = store.providers.find((p) => p.id === primaryId);
+    if (preferred && (preferred.enabled || req.preferredProviderId)) {
+      ordered.push(preferred);
+    }
+    if (failoverEnabled) {
+      for (const p of enabledProviders) {
+        if (!ordered.some((o) => o.id === p.id) && isProviderReadyWithCredentials(p)) {
+          ordered.push(p);
+        }
       }
     }
   }
 
   if (ordered.length === 0) {
-    throw new Error('No enabled AI provider found. Enable at least one provider in Settings.');
+    throw new Error(
+      'No configured & enabled AI provider found. Add an API key or enable a configured provider in Settings.',
+    );
   }
 
   const attempts: UnifiedLLMResponse['attempts'] = [];

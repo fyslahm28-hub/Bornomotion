@@ -1,0 +1,461 @@
+/**
+ * Borno Motion Agent — Complete Catalog + Instructions + Normalization Helpers
+ * Shared across Server (AI Agent / Orchestrator) and Client (Audio Engine, Canvas Engine, Editor).
+ */
+
+export const SFX_TYPES = [
+  'whoosh', 'whoosh_soft', 'ding', 'chime', 'bell', 'drop', 'water', 'wind', 'birds', 'rain',
+  'thunder', 'heartbeat', 'tick', 'pop', 'impact', 'riser', 'sparkle', 'page_flip', 'splash', 'fire',
+  'success', 'glitch', 'zap', 'bubble', 'magic', 'swoosh_up', 'swoosh_down', 'camera_shutter', 'click', 'key_type',
+  'paper_rustle', 'clock_tick', 'clock_chime', 'door_open', 'footsteps', 'crowd_murmur', 'water_drip', 'stream', 'ocean_waves', 'crickets',
+  'owl', 'wind_chime', 'singing_bowl', 'gong', 'reverse_swell', 'stinger', 'notification', 'coin', 'error_buzz', 'applause',
+  'heartbeat_fast', 'breath', 'rumble', 'sparkle_long', 'whoosh_fast', 'vine_boom', 'bruh_tone', 'record_scratch', 'airhorn', 'boing',
+  'spring_boing', 'slide_whistle_up', 'slide_whistle_down', 'cartoon_slip', 'cartoon_bonk', 'cartoon_run', 'squeak_toy', 'clown_horn', 'fail_womp', 'sad_trombone',
+  'dun_dun_dun', 'rimshot', 'censor_beep', 'tape_stop', 'record_rewind', 'balloon_pop', 'cork_pop', 'glass_break', 'slap_whack', 'punch_hit',
+  'ufo_wobble', 'laser_pew', 'level_up', 'power_up', 'game_over', 'ka_ching', 'awkward_crickets', 'orchestral_hit', 'braam', 'sub_drop',
+  'bass_drop', 'pitch_dive', 'suspense_sting', 'dramatic_hit', 'zip_zoom', 'sword_swish', 'camera_flash_click', 'ui_pop', 'ui_swipe', 'toggle_switch',
+  'typing_burst', 'custom',
+] as const;
+
+export type SfxCatalogId = (typeof SFX_TYPES)[number];
+
+export const SFX_LABELS: Record<string, string> = {
+  whoosh: 'হুশ', whoosh_soft: 'নরম হুশ', ding: 'ডিং', chime: 'চাইম', bell: 'ঘণ্টা',
+  drop: 'ফোঁটা', water: 'পানি', wind: 'বাতাস', birds: 'পাখির ডাক', rain: 'বৃষ্টি',
+  thunder: 'বজ্র', heartbeat: 'হৃদস্পন্দন', tick: 'টিক', pop: 'পপ', impact: 'আঘাত',
+  riser: 'রাইজার', sparkle: 'ঝিলিক', page_flip: 'পাতা ওল্টানো', splash: 'ছলাৎ', fire: 'আগুন',
+  success: 'সাফল্য', glitch: 'গ্লিচ', zap: 'জ্যাপ', bubble: 'বুদবুদ', magic: 'জাদু',
+  swoosh_up: 'উপরে সোয়াশ', swoosh_down: 'নিচে সোয়াশ', camera_shutter: 'ক্যামেরা শাটার', click: 'ক্লিক', key_type: 'কি টাইপ',
+  paper_rustle: 'কাগজের খসখস', clock_tick: 'ঘড়ির টিক', clock_chime: 'ঘড়ির ঘণ্টা', door_open: 'দরজা খোলা', footsteps: 'পায়ের শব্দ',
+  crowd_murmur: 'ভিড়ের গুঞ্জন', water_drip: 'পানির ফোঁটা', stream: 'স্রোত', ocean_waves: 'সমুদ্রের ঢেউ', crickets: 'ঝিঁঝিঁ পোকা',
+  owl: 'পেঁচা', wind_chime: 'বাতাসের ঘণ্টা', singing_bowl: 'গানের বাটি', gong: 'গং', reverse_swell: 'উল্টো স্ফীতি',
+  stinger: 'স্টিংগার', notification: 'নোটিফিকেশন', coin: 'মুদ্রা', error_buzz: 'ভুলের বাজ', applause: 'হাততালি',
+  heartbeat_fast: 'দ্রুত হৃদস্পন্দন', breath: 'শ্বাস', rumble: 'গর্জন', sparkle_long: 'দীর্ঘ ঝিলিক', whoosh_fast: 'দ্রুত হুশ',
+  vine_boom: 'ভাইন বুম', bruh_tone: 'ব্রাহ টোন', record_scratch: 'রেকর্ড স্ক্র্যাচ', airhorn: 'এয়ারহর্ন', boing: 'বোইং',
+  spring_boing: 'স্প্রিং বোইং', slide_whistle_up: 'স্লাইড হুইসেল ওপরে', slide_whistle_down: 'স্লাইড হুইসেল নিচে', cartoon_slip: 'কার্টুন পিছলে যাওয়া', cartoon_bonk: 'কার্টুন বঙ্ক',
+  cartoon_run: 'কার্টুন দৌড়', squeak_toy: 'চিঁচিঁ খেলনা', clown_horn: 'ক্লাউন হর্ন', fail_womp: 'ব্যর্থতার সুর', sad_trombone: 'দুঃখের ট্রম্বোন',
+  dun_dun_dun: 'ডান ডান ডান', rimshot: 'রিমশট', censor_beep: 'সেন্সর বিপ', tape_stop: 'টেপ থামা', record_rewind: 'রেকর্ড রিওয়াইন্ড',
+  balloon_pop: 'বেলুন ফাটা', cork_pop: 'কর্ক খোলা', glass_break: 'কাচ ভাঙা', slap_whack: 'চড়', punch_hit: 'ঘুষি',
+  ufo_wobble: 'ইউএফও দোলা', laser_pew: 'লেজার পিউ', level_up: 'লেভেল আপ', power_up: 'পাওয়ার আপ', game_over: 'গেম ওভার',
+  ka_ching: 'ক্যাশের শব্দ', awkward_crickets: 'অস্বস্তির ঝিঁঝিঁ', orchestral_hit: 'অর্কেস্ট্রা আঘাত', braam: 'ব্রাম', sub_drop: 'সাব ড্রপ',
+  bass_drop: 'বেস ড্রপ', pitch_dive: 'পিচ ডাইভ', suspense_sting: 'সাসপেন্স স্টিং', dramatic_hit: 'নাটকীয় আঘাত', zip_zoom: 'জিপ জুম',
+  sword_swish: 'তলোয়ার সোয়াশ', camera_flash_click: 'ক্যামেরা ফ্ল্যাশ ক্লিক', ui_pop: 'ইউআই পপ', ui_swipe: 'ইউআই সোয়াইপ', toggle_switch: 'টগল সুইচ',
+  typing_burst: 'টাইপিং ঝটকা', custom: 'কাস্টম সাউন্ড (এখনো নয়)',
+};
+
+export const SFX_BEDS = new Set<string>([
+  'water', 'wind', 'birds', 'rain', 'heartbeat', 'fire', 'stream',
+  'ocean_waves', 'crickets', 'crowd_murmur', 'wind_chime', 'heartbeat_fast', 'rumble',
+]);
+
+export const SFX_NOT_ISLAMIC = new Set<string>([
+  'vine_boom', 'bruh_tone', 'record_scratch', 'airhorn', 'boing', 'spring_boing',
+  'slide_whistle_up', 'slide_whistle_down', 'cartoon_slip', 'cartoon_bonk', 'cartoon_run',
+  'squeak_toy', 'clown_horn', 'fail_womp', 'sad_trombone', 'dun_dun_dun', 'rimshot',
+  'censor_beep', 'tape_stop', 'record_rewind', 'balloon_pop', 'cork_pop', 'glass_break',
+  'slap_whack', 'punch_hit', 'ufo_wobble', 'laser_pew', 'level_up', 'power_up', 'game_over',
+  'ka_ching', 'awkward_crickets', 'orchestral_hit', 'braam', 'sub_drop', 'bass_drop',
+  'pitch_dive', 'suspense_sting', 'dramatic_hit',
+]);
+
+export const EL_TYPES = [
+  'circle', 'ring', 'rect', 'line', 'star', 'crescent', 'text', 'counter', 'progress_bar', 'heart',
+  'star5', 'cloud', 'sun', 'mosque', 'lantern', 'arrow', 'check', 'banner', 'burst', 'ripple',
+  'speech_bubble', 'book', 'moon_full', 'dome', 'minaret', 'mihrab_arch', 'arch_window', 'kaaba_silhouette', 'madinah_dome_silhouette', 'tasbih',
+  'rehal', 'candle', 'hands_dua', 'prayer_beads_counter', 'ornament_divider', 'arabesque_border', 'ayah_frame', 'rub_el_hizb', 'qibla_compass', 'hilal_phase',
+  'prayer_clock', 'tree', 'palm_tree', 'mountain', 'bird', 'butterfly', 'flower', 'lightbulb', 'key', 'lock',
+  'hourglass', 'clock', 'compass', 'globe', 'path_road', 'bridge', 'door', 'ladder', 'scale', 'puzzle',
+  'gear', 'shield', 'target', 'quote_mark', 'underline_highlight', 'bracket', 'number_badge', 'subscribe_button', 'bell_icon', 'pie_chart',
+  'bar_chart', 'line_chart', 'timeline', 'checklist', 'vs_split', 'icon_grid', 'step_circles', 'comparison_table', 'percentage_ring', 'callout_circle',
+  'scribble_underline', 'curvy_arrow', 'sticker_label', 'lower_third_modern', 'news_ticker', 'big_number_reveal', 'rank_card', 'countdown_ring', 'stamp', 'thought_bubble',
+  'spark_cross', 'zoom_lens', 'dotted_path_trace', 'arrow_loop', 'question_mark', 'exclamation_mark', 'red_x', 'green_tick_badge', 'warning_triangle', 'loading_spinner',
+  'play_button', 'typing_dots', 'thumbs_up', 'trophy', 'medal', 'crown', 'rocket', 'fire_icon', 'lightning_bolt', 'magnifier',
+  'coin_stack', 'map_pin', 'world_dots_map', 'chat_messages', 'notification_popup', 'phone_frame', 'browser_window', 'laptop_frame', 'polaroid_frame', 'film_strip',
+  'split_screen_frame', 'stick_figure', 'face_smile', 'face_shock', 'face_think', 'face_cry', 'dots_counter',
+] as const;
+
+export type ElementCatalogId = (typeof EL_TYPES)[number];
+
+export const EL_LABELS: Record<string, string> = {
+  circle: 'বৃত্ত', ring: 'বলয়', rect: 'আয়তক্ষেত্র', line: 'রেখা', star: 'আট-কোণা তারা',
+  crescent: 'চাঁদ', text: 'লেখা', counter: 'কাউন্টার', progress_bar: 'প্রগ্রেস বার', heart: 'হৃদয়',
+  star5: 'পাঁচ-কোণা তারা', cloud: 'মেঘ', sun: 'সূর্য', mosque: 'মসজিদ', lantern: 'ফানুস',
+  arrow: 'তীর', check: 'টিক চিহ্ন', banner: 'ব্যানার', burst: 'বিস্ফোরণ তারা', ripple: 'তরঙ্গ',
+  speech_bubble: 'কথার বুদবুদ', book: 'বই', moon_full: 'পূর্ণ চাঁদ', dome: 'গম্বুজ', minaret: 'মিনার',
+  mihrab_arch: 'মিহরাব খিলান', arch_window: 'খিলান জানালা', kaaba_silhouette: 'কাবার ছায়া', madinah_dome_silhouette: 'মদিনার গম্বুজের ছায়া', tasbih: 'তসবিহ',
+  rehal: 'রেহাল', candle: 'মোমবাতি', hands_dua: 'দুআর হাত', prayer_beads_counter: 'তসবিহ কাউন্টার', ornament_divider: 'অলংকরণ বিভাজক',
+  arabesque_border: 'আরবি লতার বর্ডার', ayah_frame: 'আয়াতের ফ্রেম', rub_el_hizb: 'রুব এল হিজব', qibla_compass: 'কিবলা কম্পাস', hilal_phase: 'চাঁদের পর্যায়',
+  prayer_clock: 'নামাজের ঘড়ি', tree: 'গাছ', palm_tree: 'খেজুর গাছ', mountain: 'পাহাড়', bird: 'পাখি',
+  butterfly: 'প্রজাপতি', flower: 'ফুল', lightbulb: 'বাল্ব', key: 'চাবি', lock: 'তালা',
+  hourglass: 'বালুঘড়ি', clock: 'ঘড়ি', compass: 'কম্পাস', globe: 'গ্লোব', path_road: 'পথ',
+  bridge: 'সেতু', door: 'দরজা', ladder: 'মই', scale: 'দাঁড়িপাল্লা', puzzle: 'ধাঁধা',
+  gear: 'গিয়ার', shield: 'ঢাল', target: 'লক্ষ্য', quote_mark: 'উদ্ধৃতি চিহ্ন', underline_highlight: 'আন্ডারলাইন হাইলাইট',
+  bracket: 'বন্ধনী', number_badge: 'সংখ্যা ব্যাজ', subscribe_button: 'সাবস্ক্রাইব বোতাম', bell_icon: 'ঘণ্টা আইকন', pie_chart: 'পাই চার্ট',
+  bar_chart: 'বার চার্ট', line_chart: 'লাইন চার্ট', timeline: 'সময়রেখা', checklist: 'চেকলিস্ট', vs_split: 'বনাম বিভাজন',
+  icon_grid: 'আইকন গ্রিড', step_circles: 'ধাপের বৃত্ত', comparison_table: 'তুলনা তালিকা', percentage_ring: 'শতাংশের বৃত্ত', callout_circle: 'কলআউট বৃত্ত',
+  scribble_underline: 'আঁকাবাঁকা আন্ডারলাইন', curvy_arrow: 'বাঁকা তীর', sticker_label: 'স্টিকার লেবেল', lower_third_modern: 'আধুনিক লোয়ার থার্ড', news_ticker: 'খবরের টিকার',
+  big_number_reveal: 'বড় সংখ্যা প্রকাশ', rank_card: 'র‍্যাঙ্ক কার্ড', countdown_ring: 'কাউন্টডাউন বলয়', stamp: 'স্ট্যাম্প', thought_bubble: 'চিন্তার বুদবুদ',
+  spark_cross: 'ঝিলিক ক্রস', zoom_lens: 'জুম লেন্স', dotted_path_trace: 'বিন্দু পথ', arrow_loop: 'তীরের লুপ', question_mark: 'প্রশ্নবোধক চিহ্ন',
+  exclamation_mark: 'বিস্ময় চিহ্ন', red_x: 'লাল ক্রস', green_tick_badge: 'সবুজ টিক ব্যাজ', warning_triangle: 'সতর্কতা ত্রিভুজ', loading_spinner: 'লোডিং স্পিনার',
+  play_button: 'প্লে বোতাম', typing_dots: 'টাইপিং বিন্দু', thumbs_up: 'থাম্বস আপ', trophy: 'ট্রফি', medal: 'পদক',
+  crown: 'মুকুট', rocket: 'রকেট', fire_icon: 'আগুনের আইকন', lightning_bolt: 'বজ্রপাতের আইকন', magnifier: 'ম্যাগনিফায়ার',
+  coin_stack: 'মুদ্রার স্তূপ', map_pin: 'মানচিত্রের পিন', world_dots_map: 'বিশ্বের বিন্দু মানচিত্র', chat_messages: 'চ্যাট বার্তা', notification_popup: 'নোটিফিকেশন পপআপ',
+  phone_frame: 'ফোনের ফ্রেম', browser_window: 'ব্রাউজার উইন্ডো', laptop_frame: 'ল্যাপটপ ফ্রেম', polaroid_frame: 'পোলারয়েড ফ্রেম', film_strip: 'ফিল্ম স্ট্রিপ',
+  split_screen_frame: 'বিভক্ত পর্দার ফ্রেম', stick_figure: 'স্টিক ফিগার', face_smile: 'হাসি মুখ', face_shock: 'অবাক মুখ', face_think: 'ভাবনা মুখ',
+  face_cry: 'কান্নার মুখ', dots_counter: 'বিন্দু কাউন্টার',
+};
+
+export const FX_TYPES = [
+  'geometric', 'rays', 'stars', 'bokeh', 'dust', 'sparkles', 'rain', 'snow', 'fireflies', 'glow',
+  'grain', 'confetti', 'bubbles', 'lightning', 'shooting_stars', 'clouds', 'waves', 'lanterns', 'petals', 'mist',
+  'light_leak', 'ripples', 'embers', 'vignette_pulse', 'aurora', 'nebula', 'galaxy_spiral', 'starfield_warp', 'meteor_shower', 'fireworks',
+  'smoke', 'fog_ground', 'sand_wind', 'heat_haze', 'light_beams_window', 'sun_glints', 'water_caustics', 'birds_flying', 'moon_glow', 'candle_flames',
+  'fireflies_trail', 'snow_storm', 'falling_leaves', 'floating_geometry', 'arabesque_flow', 'muqarnas_pattern', 'halftone', 'paper_texture', 'film_flicker', 'scanlines',
+  'chromatic_aberration', 'lens_flare', 'color_pulse', 'gradient_shift', 'particles_burst', 'speed_lines', 'tilt_blur', 'god_rays', 'gradient_mesh', 'liquid_blobs',
+  'flowing_lines', 'wave_lines', 'glass_panels', 'neon_grid', 'retro_sun_grid', 'anamorphic_streaks', 'lens_dirt', 'bloom_pulse', 'rgb_split_pulse', 'vhs_noise',
+  'crt_curve', 'film_burn', 'dust_scratches', 'strobe', 'double_exposure', 'kaleidoscope', 'mirror_tile', 'digital_rain', 'hud_overlay', 'spotlight_sweep',
+  'focus_spotlight', 'reflection_floor', 'comic_halftone_pop', 'ink_splatter', 'paper_cut_layers', 'torn_paper_edge', 'tape_strips', 'orbit_dots', 'confetti_cannon', 'zoom_punch',
+  'screen_shake_hit', 'freeze_flash', 'time_ramp',
+] as const;
+
+export type FxCatalogId = (typeof FX_TYPES)[number];
+
+export const FX_LABELS: Record<string, string> = {
+  geometric: 'জ্যামিতিক তারকা', rays: 'আলোর রশ্মি', stars: 'তারা', bokeh: 'বোকেহ', dust: 'ধুলিকণা',
+  sparkles: 'ঝিলিক', rain: 'বৃষ্টি', snow: 'তুষার', fireflies: 'জোনাকি', glow: 'আলোর আভা',
+  grain: 'ফিল্ম গ্রেইন', confetti: 'কনফেত্তি', bubbles: 'বুদবুদ', lightning: 'বজ্রপাত', shooting_stars: 'উল্কা',
+  clouds: 'মেঘ', waves: 'ঢেউ', lanterns: 'ফানুস', petals: 'পাপড়ি', mist: 'কুয়াশা',
+  light_leak: 'আলোর ছটা', ripples: 'তরঙ্গ', embers: 'অঙ্গার', vignette_pulse: 'ভিনিয়েট পালস', aurora: 'মেরুপ্রভা',
+  nebula: 'নীহারিকা', galaxy_spiral: 'ছায়াপথ সর্পিল', starfield_warp: 'তারা-ক্ষেত্র ওয়ার্প', meteor_shower: 'উল্কাবৃষ্টি', fireworks: 'আতশবাজি',
+  smoke: 'ধোঁয়া', fog_ground: 'মাটির কুয়াশা', sand_wind: 'বালুর ঝড়', heat_haze: 'তাপ-কম্পন', light_beams_window: 'জানালার আলো',
+  sun_glints: 'সূর্যের ঝলক', water_caustics: 'পানির আলোর জাল', birds_flying: 'উড়ন্ত পাখি', moon_glow: 'চাঁদের আভা', candle_flames: 'মোমের শিখা',
+  fireflies_trail: 'জোনাকির পথ', snow_storm: 'তুষারঝড়', falling_leaves: 'ঝরাপাতা', floating_geometry: 'ভাসমান জ্যামিতি', arabesque_flow: 'আরবি লতার প্রবাহ',
+  muqarnas_pattern: 'মুকরনাস নকশা', halftone: 'হাফটোন', paper_texture: 'কাগজের গঠন', film_flicker: 'ফিল্ম ঝিলিক', scanlines: 'স্ক্যানলাইন',
+  chromatic_aberration: 'বর্ণ-বিচ্যুতি', lens_flare: 'লেন্স ফ্লেয়ার', color_pulse: 'রঙের পালস', gradient_shift: 'গ্রেডিয়েন্ট পরিবর্তন', particles_burst: 'কণার বিস্ফোরণ',
+  speed_lines: 'গতির রেখা', tilt_blur: 'টিল্ট ব্লার', god_rays: 'ঐশ্বরিক রশ্মি', gradient_mesh: 'গ্রেডিয়েন্ট মেশ', liquid_blobs: 'তরল ব্লব',
+  flowing_lines: 'প্রবাহী রেখা', wave_lines: 'ঢেউয়ের রেখা', glass_panels: 'কাচের প্যানেল', neon_grid: 'নিয়ন গ্রিড', retro_sun_grid: 'রেট্রো সূর্য গ্রিড',
+  anamorphic_streaks: 'অ্যানামরফিক আলোর দাগ', lens_dirt: 'লেন্সের ময়লা', bloom_pulse: 'ব্লুম পালস', rgb_split_pulse: 'আরজিবি বিভাজন পালস', vhs_noise: 'ভিএইচএস নয়েজ',
+  crt_curve: 'সিআরটি বক্রতা', film_burn: 'ফিল্ম পোড়া', dust_scratches: 'ধুলো ও আঁচড়', strobe: 'স্ট্রোব', double_exposure: 'ডাবল এক্সপোজার',
+  kaleidoscope: 'ক্যালিডোস্কোপ', mirror_tile: 'আয়না টাইল', digital_rain: 'ডিজিটাল বৃষ্টি', hud_overlay: 'হাড ওভারলে', spotlight_sweep: 'স্পটলাইট সুইপ',
+  focus_spotlight: 'ফোকাস স্পটলাইট', reflection_floor: 'প্রতিফলন মেঝে', comic_halftone_pop: 'কমিক হাফটোন পপ', ink_splatter: 'কালির ছিটা', paper_cut_layers: 'কাগজের স্তর',
+  torn_paper_edge: 'ছেঁড়া কাগজের কিনারা', tape_strips: 'টেপের টুকরো', orbit_dots: 'কক্ষপথের বিন্দু', confetti_cannon: 'কনফেত্তি কামান', zoom_punch: 'জুম পাঞ্চ',
+  screen_shake_hit: 'পর্দা কাঁপানো আঘাত', freeze_flash: 'ফ্রিজ ফ্ল্যাশ', time_ramp: 'সময়ের গতি বদল',
+};
+
+export const CAMERAS = [
+  'zoom_in', 'zoom_out', 'pan_left_to_right', 'pan_right_to_left', 'tilt_up', 'tilt_down', 'static',
+  'ken_burns', 'parallax', 'orbit_slow', 'push_in_fast', 'crash_zoom', 'drift', 'roll', 'handheld',
+  'rack_focus', 'dolly_zoom', 'tilt_shift', 'speed_ramp', 'punch_in', 'jump_cut_zoom', 'whip_zoom',
+  'slow_mo_push', 'floating_3d', 'dutch_angle', 'stutter', 'bounce_zoom_beat', 'reverse_motion',
+] as const;
+
+export type CameraCatalogId = (typeof CAMERAS)[number];
+
+export const CAMERA_LABELS: Record<string, string> = {
+  zoom_in: 'ধীরে জুম-ইন', zoom_out: 'ধীরে পুল-ব্যাক', pan_left_to_right: 'স্লো প্যান বাম থেকে ডানে', pan_right_to_left: 'স্লো প্যান ডান থেকে বামে',
+  tilt_up: 'উপরে টিল্ট', tilt_down: 'নিচে টিল্ট', static: 'স্থির শট', ken_burns: 'কেন বার্নস',
+  parallax: 'প্যারালাক্স', orbit_slow: 'ধীর কক্ষপথ', push_in_fast: 'দ্রুত পুশ-ইন', crash_zoom: 'ক্র্যাশ জুম',
+  drift: 'ভেসে যাওয়া', roll: 'রোল', handheld: 'হাতে ধরা', rack_focus: 'র‍্যাক ফোকাস',
+  dolly_zoom: 'ডলি জুম', tilt_shift: 'টিল্ট শিফট', speed_ramp: 'স্পিড র‍্যাম্প', punch_in: 'পাঞ্চ-ইন',
+  jump_cut_zoom: 'জাম্প-কাট জুম', whip_zoom: 'হুইপ জুম', slow_mo_push: 'স্লো-মো পুশ', floating_3d: 'ভাসমান 3D',
+  dutch_angle: 'ডাচ অ্যাঙ্গেল', stutter: 'স্টাটার', bounce_zoom_beat: 'বাউন্স জুম বিট', reverse_motion: 'রিভার্স মোশন',
+};
+
+export const TRANSITIONS = [
+  'fade', 'dissolve', 'slide_left', 'slide_right', 'slide_up', 'slide_down', 'zoom', 'wipe', 'iris', 'flash',
+  'blinds', 'spin', 'glitch', 'cut', 'page_turn', 'curtain', 'ink_drop', 'light_sweep', 'circle_wipe_out', 'zoom_blur',
+  'shutter', 'pixelate', 'ripple_distort', 'push', 'radial_wipe', 'split_horizontal', 'split_vertical', 'smoke_reveal', 'whip_pan', 'star_iris',
+  'arch_reveal', 'cube_turn', 'luma_fade', 'liquid_morph', 'shape_morph_wipe', 'zoom_through', 'match_cut_circle', 'swipe_blur', 'speed_ramp_cut', 'strobe_flash',
+  'rgb_split_cut', 'film_burn_wipe', 'paper_tear', 'sticker_peel', 'fold_over', 'flip_3d', 'glass_shatter', 'doodle_wipe', 'brush_stroke_wipe', 'shape_stack',
+  'elastic_push', 'element_zoom_fill', 'big_word_wipe', 'countdown_cut', 'cartoon_pop_burst', 'camera_flash', 'vhs_rewind', 'tv_static_change', 'page_peel', 'hyperlapse_zoom',
+  'pattern_dissolve', 'fade_to_black',
+] as const;
+
+export type TransitionCatalogId = (typeof TRANSITIONS)[number];
+
+export const TRANSITION_LABELS: Record<string, string> = {
+  fade: 'ফেড', dissolve: 'ক্রস-ডিসলভ', slide_left: 'বামে স্লাইড', slide_right: 'ডানে স্লাইড',
+  slide_up: 'উপরে স্লাইড', slide_down: 'নিচে স্লাইড', zoom: 'জুম', wipe: 'ওয়াইপ',
+  iris: 'আইরিস', flash: 'ফ্ল্যাশ', blinds: 'ব্লাইন্ডস', spin: 'ঘূর্ণন',
+  glitch: 'গ্লিচ', cut: 'কাট', page_turn: 'পাতা ওল্টানো', curtain: 'পর্দা',
+  ink_drop: 'কালির ফোঁটা', light_sweep: 'আলোর সোয়াইপ', circle_wipe_out: 'বৃত্ত মুছে যাওয়া', zoom_blur: 'জুম ব্লার',
+  shutter: 'শাটার', pixelate: 'পিক্সেল', ripple_distort: 'তরঙ্গ বিকৃতি', push: 'ঠেলা',
+  radial_wipe: 'রেডিয়াল ওয়াইপ', split_horizontal: 'আড়াআড়ি বিভাজন', split_vertical: 'খাড়া বিভাজন', smoke_reveal: 'ধোঁয়া প্রকাশ',
+  whip_pan: 'দ্রুত প্যান', star_iris: 'তারকা আইরিস', arch_reveal: 'খিলান প্রকাশ', cube_turn: 'ঘনক ঘূর্ণন',
+  luma_fade: 'লুমা ফেড', liquid_morph: 'তরল রূপান্তর', shape_morph_wipe: 'আকৃতি রূপান্তর ওয়াইপ', zoom_through: 'জুম-থ্রু',
+  match_cut_circle: 'ম্যাচ কাট বৃত্ত', swipe_blur: 'সোয়াইপ ব্লার', speed_ramp_cut: 'স্পিড র‍্যাম্প কাট', strobe_flash: 'স্ট্রোব ফ্ল্যাশ',
+  rgb_split_cut: 'আরজিবি বিভাজন কাট', film_burn_wipe: 'ফিল্ম পোড়া ওয়াইপ', paper_tear: 'কাগজ ছেঁড়া', sticker_peel: 'স্টিকার খোসা',
+  fold_over: 'ভাঁজ', flip_3d: '3D ফ্লিপ', glass_shatter: 'কাচ ভাঙা', doodle_wipe: 'ডুডল ওয়াইপ',
+  brush_stroke_wipe: 'ব্রাশ স্ট্রোক ওয়াইপ', shape_stack: 'আকৃতি স্তূপ', elastic_push: 'ইলাস্টিক ঠেলা', element_zoom_fill: 'এলিমেন্ট জুম ভরাট',
+  big_word_wipe: 'বড় শব্দ ওয়াইপ', countdown_cut: 'কাউন্টডাউন কাট', cartoon_pop_burst: 'কার্টুন পপ বিস্ফোরণ', camera_flash: 'ক্যামেরা ফ্ল্যাশ',
+  vhs_rewind: 'ভিএইচএস রিওয়াইন্ড', tv_static_change: 'টিভি স্ট্যাটিক বদল', page_peel: 'পাতা খোসা', hyperlapse_zoom: 'হাইপারল্যাপস জুম',
+  pattern_dissolve: 'প্যাটার্ন ডিজলভ', fade_to_black: 'ফেড টু ব্ল্যাক',
+};
+
+export const TEXT_ANIMS = [
+  'fade_up', 'fade', 'slide_up', 'slide_down', 'pop', 'bounce', 'zoom_in', 'blur_in', 'pulse', 'typewriter',
+  'word_by_word', 'rise_letters', 'wave', 'stagger_lines', 'none', 'glow_text', 'gradient_text', 'outline_draw', 'split_reveal', 'mask_reveal',
+  'calligraphy_reveal', 'flip', 'shake_text', 'glitch_text', 'highlight_sweep', 'underline_draw', 'karaoke', 'letter_spacing_expand', 'blur_out', 'fade_scale',
+  'curve_text', 'count_up_text', 'shine_sweep', 'hormozi_pop', 'caption_bounce', 'text_slam', 'stamp_text', 'sticker_text', 'neon_flicker', 'text_scramble',
+  'odometer_roll', 'split_flap', 'redact_reveal', 'highlighter_marker', 'caret_type', 'elastic_stretch', 'text_slices', 'marquee_loop', 'liquid_morph_text', 'extrude_3d_text',
+  'spotlight_text', 'word_slam_stack', 'slide_right', 'slide_right_bounce', 'title_in_out', 'jello', 'tada', 'flipX', 'skewIn', 'fadeDown',
+  'rotIn', 'slide_left', 'drop_in', 'float', 'spin_in', 'swing', 'wobble', 'rubber_band', 'zoom_out_fade', 'wipe_left',
+  'wipe_right',
+] as const;
+
+export type TextAnimCatalogId = (typeof TEXT_ANIMS)[number];
+
+export const TEXT_ANIM_LABELS: Record<string, string> = {
+  fade_up: 'উপরে উঠে আসা', fade: 'ফেড', slide_up: 'উপরে স্লাইড', slide_down: 'নিচে স্লাইড',
+  pop: 'পপ', bounce: 'বাউন্স', zoom_in: 'জুম-ইন', blur_in: 'ঝাপসা থেকে পরিষ্কার',
+  pulse: 'পালস', typewriter: 'টাইপরাইটার', word_by_word: 'শব্দে শব্দে', rise_letters: 'অক্ষরে অক্ষরে ওঠা',
+  wave: 'তরঙ্গ', stagger_lines: 'লাইনে লাইনে', none: 'কিছু না', glow_text: 'জ্বলজ্বলে লেখা',
+  gradient_text: 'গ্রেডিয়েন্ট লেখা', outline_draw: 'আউটলাইন আঁকা', split_reveal: 'দুভাগে প্রকাশ', mask_reveal: 'মাস্ক প্রকাশ',
+  calligraphy_reveal: 'ক্যালিগ্রাফি প্রকাশ', flip: 'উল্টানো', shake_text: 'কাঁপা লেখা', glitch_text: 'গ্লিচ লেখা',
+  highlight_sweep: 'হাইলাইট সোয়াইপ', underline_draw: 'আন্ডারলাইন আঁকা', karaoke: 'কারাওকে', letter_spacing_expand: 'অক্ষর ব্যবধান',
+  blur_out: 'ঝাপসা হয়ে মিলিয়ে যাওয়া', fade_scale: 'ফেড স্কেল', curve_text: 'বাঁকা লেখা', count_up_text: 'গুনতি লেখা',
+  shine_sweep: 'চকচকে সোয়াইপ', hormozi_pop: 'হরমোজি পপ', caption_bounce: 'ক্যাপশন বাউন্স', text_slam: 'লেখা ধাক্কা',
+  stamp_text: 'স্ট্যাম্প লেখা', sticker_text: 'স্টিকার লেখা', neon_flicker: 'নিয়ন ঝিলিক', text_scramble: 'লেখা এলোমেলো',
+  odometer_roll: 'ওডোমিটার রোল', split_flap: 'স্প্লিট ফ্ল্যাপ', redact_reveal: 'ঢাকা খুলে প্রকাশ', highlighter_marker: 'হাইলাইটার মার্কার',
+  caret_type: 'কারেট টাইপ', elastic_stretch: 'স্থিতিস্থাপক টান', text_slices: 'লেখার টুকরো', marquee_loop: 'মার্কি লুপ',
+  liquid_morph_text: 'তরল রূপ লেখা', extrude_3d_text: '3D এক্সট্রুড লেখা', spotlight_text: 'স্পটলাইট লেখা', word_slam_stack: 'শব্দ ধাক্কা স্তূপ',
+  slide_right: 'ডান থেকে স্লাইড', slide_right_bounce: 'ডান থেকে স্লাইড + বাউন্স', title_in_out: 'শিরোনাম ঢোকা-বেরোনো', jello: 'জেলি',
+  tada: 'তাদা উল্লাস', flipX: 'X-অক্ষে উল্টানো', skewIn: 'বেঁকে আসা', fadeDown: 'উপর থেকে ফেড',
+  rotIn: 'ঘুরে আসা', slide_left: 'বাম থেকে স্লাইড', drop_in: 'উপর থেকে পড়ে আসা', float: 'ভাসা',
+  spin_in: 'ঘুরে আসা', swing: 'দোলা', wobble: 'টলমল', rubber_band: 'রাবার ব্যান্ড',
+  zoom_out_fade: 'জুম-আউট ফেড', wipe_left: 'বাম থেকে মুছে আসা', wipe_right: 'ডান থেকে মুছে আসা',
+};
+
+export const EL_ANIMS = [
+  'fade', 'pop', 'pulse', 'rotate', 'float', 'draw', 'slide_up', 'slide_down', 'slide_left', 'slide_right',
+  'bounce', 'shake', 'swing', 'blink', 'grow', 'none', 'elastic', 'spring', 'flip', 'spin_in',
+  'zoom_out_fade', 'glow_pulse', 'wobble', 'typewriter_reveal', 'wipe_left', 'wipe_right', 'stroke_draw', 'trace_outline', 'orbit', 'breathe',
+  'jelly', 'drop_in', 'scatter_in', 'assemble', 'overshoot_pop', 'squash_stretch', 'rubber_band', 'pendulum', 'stomp_in', 'slam_down',
+  'peel_in', 'tear_in', 'stack_in', 'cascade_in', 'morph_in', 'magnetic_snap', 'tilt_pop', 'zip_in', 'hand_drawn_boil', 'glow_trail',
+  'ping_pong_float',
+] as const;
+
+export type ElementAnimCatalogId = (typeof EL_ANIMS)[number];
+
+export const EL_ANIM_LABELS: Record<string, string> = {
+  fade: 'ফেড', pop: 'পপ', pulse: 'পালস', rotate: 'ঘূর্ণন', float: 'ভাসা',
+  draw: 'আঁকা', slide_up: 'উপরে স্লাইড', slide_down: 'নিচে স্লাইড', slide_left: 'বামে স্লাইড', slide_right: 'ডানে স্লাইড',
+  bounce: 'বাউন্স', shake: 'কাঁপা', swing: 'দোলা', blink: 'ঝাপসা', grow: 'বড় হওয়া',
+  none: 'কিছু না', elastic: 'স্থিতিস্থাপক', spring: 'স্প্রিং', flip: 'উল্টানো', spin_in: 'ঘুরে আসা',
+  zoom_out_fade: 'জুম-আউট ফেড', glow_pulse: 'আভার পালস', wobble: 'দোলা', typewriter_reveal: 'টাইপরাইটার প্রকাশ', wipe_left: 'বামে ওয়াইপ',
+  wipe_right: 'ডানে ওয়াইপ', stroke_draw: 'স্ট্রোক আঁকা', trace_outline: 'আউটলাইন ট্রেস', orbit: 'কক্ষপথ', breathe: 'শ্বাস',
+  jelly: 'জেলি', drop_in: 'পড়ে আসা', scatter_in: 'ছড়িয়ে আসা', assemble: 'জোড়া লাগা', overshoot_pop: 'ওভারশুট পপ',
+  squash_stretch: 'চাপা-টানা', rubber_band: 'রাবার ব্যান্ড', pendulum: 'দোলক', stomp_in: 'পা ফেলে আসা', slam_down: 'ধাক্কা দিয়ে নামা',
+  peel_in: 'খোসা ছাড়িয়ে আসা', tear_in: 'ছিঁড়ে আসা', stack_in: 'স্তূপ হয়ে আসা', cascade_in: 'ঝরনার মতো আসা', morph_in: 'রূপ বদলে আসা',
+  magnetic_snap: 'চুম্বকের মতো লাগা', tilt_pop: 'হেলে পপ', zip_in: 'জিপ করে আসা', hand_drawn_boil: 'হাতে আঁকা কাঁপুনি', glow_trail: 'আভার লেজ',
+  ping_pong_float: 'পিং-পং ভাসা',
+};
+
+export const LOOKS = [
+  'cool', 'sepia', 'bw', 'high_contrast', 'faded', 'vivid', 'golden_hour', 'moonlight', 'dreamy',
+] as const;
+
+export type SceneLookCatalogId = (typeof LOOKS)[number];
+
+export const LOOK_LABELS: Record<string, string> = {
+  cool: 'শীতল', sepia: 'সেপিয়া', bw: 'সাদা-কালো', high_contrast: 'উচ্চ কনট্রাস্ট',
+  faded: 'ফিকে', vivid: 'উজ্জ্বল', golden_hour: 'সোনালি সময়', moonlight: 'চাঁদের আলো',
+  dreamy: 'স্বপ্নিল',
+};
+
+export const MUSIC_STYLES_CATALOG = [
+  'none', 'nature', 'ambient_pad', 'cinematic_drone', 'rain_ambience', 'night_crickets',
+  'ocean', 'forest', 'soft_hum', 'deep_space', 'calm_strings_pad',
+] as const;
+
+export const MUSIC_LABELS: Record<string, string> = {
+  none: 'কিছু না', nature: 'প্রকৃতি', ambient_pad: 'অ্যাম্বিয়েন্ট প্যাড', cinematic_drone: 'সিনেমাটিক ড্রোন',
+  rain_ambience: 'বৃষ্টির আবহ', night_crickets: 'রাতের ঝিঁঝিঁ', ocean: 'সমুদ্র', forest: 'বন',
+  soft_hum: 'নরম গুঞ্জন', deep_space: 'গভীর মহাকাশ', calm_strings_pad: 'শান্ত স্ট্রিং প্যাড',
+  'ambient-pad': 'অ্যাম্বিয়েন্ট প্যাড', 'cinematic-drone': 'সিনেমাটিক ড্রোন', rain: 'বৃষ্টির আবহ',
+  'night-crickets': 'রাতের ঝিঁঝিঁ', 'soft-hum': 'নরম গুঞ্জন', 'deep-space': 'গভীর মহাকাশ',
+  'calm-strings-pad': 'শান্ত স্ট্রিং প্যাড',
+};
+
+export const CAPTION_STYLES_CATALOG = [
+  'word_highlight', 'soft_slide_up', 'caption_box', 'zoom_punch', 'word_pop', 'word_grow', 'highlight_sweep', 'elastic',
+] as const;
+
+export type CaptionStyleCatalogId = (typeof CAPTION_STYLES_CATALOG)[number];
+
+export const CAPTION_STYLE_LABELS: Record<string, string> = {
+  word_highlight: 'শব্দ-হাইলাইট', soft_slide_up: 'নরম স্লাইড-আপ', caption_box: 'ক্যাপশন বক্স',
+  zoom_punch: 'জুম পাঞ্চ', word_pop: 'শব্দ পপ', word_grow: 'শব্দ বড় (কারাওকে)',
+  highlight_sweep: 'হাইলাইট সুইপ', elastic: 'ইলাস্টিক',
+  default: 'ক্যাপশন বক্স', 'word-highlight': 'শব্দ-হাইলাইট', 'soft-slide-up': 'নরম স্লাইড-আপ', 'caption-box': 'ক্যাপশন বক্স',
+};
+
+/**
+ * Strips [bracket] voice-direction tags (such as [pause], [laughs], [whispers], [excited])
+ * so they never appear in captions or SRT files.
+ */
+export function stripVoiceTags(text: string | undefined | null): string {
+  return String(text ?? '')
+    .replace(/\[[^\]\n]{0,60}\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeCameraId(raw: string | undefined | null): CameraCatalogId {
+  const s = String(raw || '').trim().toLowerCase();
+  const aliasMap: Record<string, CameraCatalogId> = {
+    'zoom-in': 'zoom_in',
+    'zoom_in': 'zoom_in',
+    'push-in': 'zoom_in',
+    'push_in': 'zoom_in',
+    'dolly_in': 'zoom_in',
+    'zoom-out': 'zoom_out',
+    'zoom_out': 'zoom_out',
+    'pull-back': 'zoom_out',
+    'pull_back': 'zoom_out',
+    'pullback': 'zoom_out',
+    'dolly_out': 'zoom_out',
+    'pan-left': 'pan_right_to_left',
+    'pan-right': 'pan_left_to_right',
+    'pan_left': 'pan_right_to_left',
+    'pan_right': 'pan_left_to_right',
+    'drift-up': 'tilt_up',
+    'kinetic-pulse': 'bounce_zoom_beat',
+  };
+  if (aliasMap[s]) return aliasMap[s];
+  const underscored = s.replace(/-/g, '_') as CameraCatalogId;
+  if ((CAMERAS as readonly string[]).includes(underscored)) {
+    return underscored;
+  }
+  return 'zoom_in';
+}
+
+export function normalizeTransitionId(raw: string | undefined | null): TransitionCatalogId {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'slide') return 'slide_left';
+  const underscored = s.replace(/-/g, '_') as TransitionCatalogId;
+  if ((TRANSITIONS as readonly string[]).includes(underscored)) {
+    return underscored;
+  }
+  return 'fade';
+}
+
+export function normalizeTextAnimId(raw: string | undefined | null): TextAnimCatalogId {
+  const s = String(raw || '').trim();
+  if ((TEXT_ANIMS as readonly string[]).includes(s)) {
+    return s as TextAnimCatalogId;
+  }
+  const underscored = s.toLowerCase().replace(/-/g, '_') as TextAnimCatalogId;
+  if ((TEXT_ANIMS as readonly string[]).includes(underscored)) {
+    return underscored;
+  }
+  return 'title_in_out';
+}
+
+export function normalizeCaptionStyleId(raw: string | undefined | null): CaptionStyleCatalogId {
+  const s = String(raw || '').trim().toLowerCase();
+  const aliasMap: Record<string, CaptionStyleCatalogId> = {
+    default: 'caption_box',
+    'word-highlight': 'word_highlight',
+    'soft-slide-up': 'soft_slide_up',
+    'caption-box': 'caption_box',
+    'zoom-punch': 'zoom_punch',
+    'word-pop': 'word_pop',
+    'word-grow': 'word_grow',
+    'highlight-sweep': 'highlight_sweep',
+  };
+  if (aliasMap[s]) return aliasMap[s];
+  const underscored = s.replace(/-/g, '_') as CaptionStyleCatalogId;
+  if ((CAPTION_STYLES_CATALOG as readonly string[]).includes(underscored)) {
+    return underscored;
+  }
+  return 'soft_slide_up';
+}
+
+export function normalizeMusicStyleId(raw: string | undefined | null): (typeof MUSIC_STYLES_CATALOG)[number] {
+  const s = String(raw || '').trim().toLowerCase();
+  const aliasMap: Record<string, (typeof MUSIC_STYLES_CATALOG)[number]> = {
+    rain: 'rain_ambience',
+    'rain-ambience': 'rain_ambience',
+    'ambient-pad': 'ambient_pad',
+    'cinematic-drone': 'cinematic_drone',
+    'night-crickets': 'night_crickets',
+    'soft-hum': 'soft_hum',
+    'deep-space': 'deep_space',
+    'calm-strings-pad': 'calm_strings_pad',
+  };
+  if (aliasMap[s]) return aliasMap[s];
+  const underscored = s.replace(/-/g, '_') as (typeof MUSIC_STYLES_CATALOG)[number];
+  if ((MUSIC_STYLES_CATALOG as readonly string[]).includes(underscored)) {
+    return underscored;
+  }
+  return 'none';
+}
+
+export function normalizeSfxId(raw: string | undefined | null): SfxCatalogId | null {
+  const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if ((SFX_TYPES as readonly string[]).includes(s)) {
+    return s as SfxCatalogId;
+  }
+  return null;
+}
+
+export function normalizeFxId(raw: string | undefined | null): FxCatalogId | null {
+  const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if ((FX_TYPES as readonly string[]).includes(s)) {
+    return s as FxCatalogId;
+  }
+  return null;
+}
+
+export function normalizeElementId(raw: string | undefined | null): ElementCatalogId | null {
+  const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if ((EL_TYPES as readonly string[]).includes(s)) {
+    return s as ElementCatalogId;
+  }
+  return null;
+}
+
+export function normalizeElementAnimId(raw: string | undefined | null): ElementAnimCatalogId {
+  const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if ((EL_ANIMS as readonly string[]).includes(s)) {
+    return s as ElementAnimCatalogId;
+  }
+  return 'fade';
+}
+
+export function normalizeSceneLookId(raw: string | undefined | null): SceneLookCatalogId | undefined {
+  const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if ((LOOKS as readonly string[]).includes(s)) {
+    return s as SceneLookCatalogId;
+  }
+  return undefined;
+}
+
+export const BORNO_AGENT_CATALOG_INSTRUCTIONS = `
+===================================================================
+BORNO MOTION AGENT — COMPLETE CATALOG + INSTRUCTIONS
+===================================================================
+SOUND EFFECTS (102): ${SFX_TYPES.join(', ')}
+ELEMENTS (127): ${EL_TYPES.join(', ')}
+EFFECTS / BACKGROUND FX (93): ${FX_TYPES.join(', ')}
+CAMERAS (28): ${CAMERAS.join(', ')}
+TRANSITIONS (62): ${TRANSITIONS.join(', ')}
+TEXT ANIMATIONS (71): ${TEXT_ANIMS.join(', ')}
+ELEMENT ANIMATIONS (51): ${EL_ANIMS.join(', ')}
+SCENE LOOKS (9): ${LOOKS.join(', ')}
+MUSIC STYLES (11): ${MUSIC_STYLES_CATALOG.join(', ')}
+CAPTION STYLES (8): ${CAPTION_STYLES_CATALOG.join(', ')}
+
+===================================================================
+AGENT WORKFLOW & RULES
+===================================================================
+1. Choose ONLY from the catalog IDs above for camera, transition, textAnimation, fx, look, elements, sfx, musicStyle, and captionStyle.
+2. SOUND FILTER FOR ISLAMIC / CALM VIDEOS: Never use funny/meme/loud sounds (${Array.from(SFX_NOT_ISLAMIC).slice(0, 12).join(', ')}, etc.) in Religious, Emotional, or calm videos. Use soft sounds (bell, chime, ui_pop, whoosh_soft, birds, wind, water, page_flip) instead.
+3. VARIETY RULE: Do not repeat the same non-fade transition more than 2 times across the video, and vary textAnimation and camera entrance directions across consecutive scenes. The final scene transition should be "fade" or "fade_to_black".
+4. VERBATIM CAPTION RULE: The caption/subtitleText MUST match the scene narration word-for-word (with [bracket] voice tags stripped). Never paraphrase or abbreviate captions.
+5. CAPTION STYLE SELECTION:
+   - Explainer / Education / Tech: word_highlight or highlight_sweep
+   - Religious / Story / Documentary / Emotional: soft_slide_up or caption_box
+   - Motivational / Shorts / Reels / High-Energy: word_pop, zoom_punch, word_grow, or elastic
+`;

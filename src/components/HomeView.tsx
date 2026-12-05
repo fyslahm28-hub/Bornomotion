@@ -194,7 +194,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       type="button"
                       onClick={(e) => handleCopyId(proj.id, e)}
                       title={`Copy ID: ${proj.id}`}
-                      className="p-1.5 rounded-lg text-[#93B8AA] hover:text-emerald-300 hover:bg-emerald-500/10 shrink-0"
+                      aria-label={`Copy ID: ${proj.id}`}
+                      className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#93B8AA] hover:text-emerald-300 hover:bg-emerald-500/10 shrink-0 -me-2 -mt-2"
                     >
                       {copiedId === proj.id ? (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />

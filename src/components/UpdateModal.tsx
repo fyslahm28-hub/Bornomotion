@@ -42,14 +42,31 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) =
   const copy = t(lang);
   const { manifest, checkResult, modalOpen, progress, verification, environment, lastErrorCode } = updateState;
 
+  const isMandatory = Boolean(checkResult?.mandatoryEffective);
+  const belowMin = Boolean(checkResult?.belowMinSupported);
+  const status = progress.status;
+  const nativeAndroid = isNativeAndroid();
+
+  React.useEffect(() => {
+    if (!modalOpen || !manifest || !checkResult) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isMandatory) {
+        e.preventDefault();
+        closeOrMinimizeUpdateModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modalOpen, manifest, checkResult, isMandatory]);
+
   if (!modalOpen || !manifest || !checkResult) {
     return null;
   }
-
-  const isMandatory = Boolean(checkResult.mandatoryEffective);
-  const belowMin = Boolean(checkResult.belowMinSupported);
-  const status = progress.status;
-  const nativeAndroid = isNativeAndroid();
 
   const resolveErrorText = (): string | null => {
     if (!lastErrorCode && status !== 'error') return null;
@@ -116,7 +133,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) =
               type="button"
               onClick={() => closeOrMinimizeUpdateModal(false)}
               aria-label={copy.common.close}
-              className="p-2 rounded-lg text-[#93B8AA] hover:text-[#ECFDF5] hover:bg-[#102A21] cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#93B8AA] hover:text-[#ECFDF5] hover:bg-[#102A21] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

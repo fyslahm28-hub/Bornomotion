@@ -52,7 +52,32 @@ import {
   AmbientAudioController,
   generateSrtFromScenes,
   getAspectDimensions,
+  playSfxSample,
 } from '../utils/audioEngine';
+import {
+  CAMERA_LABELS,
+  CAMERAS,
+  CAPTION_STYLE_LABELS,
+  CAPTION_STYLES_CATALOG,
+  EL_ANIM_LABELS,
+  EL_ANIMS,
+  EL_LABELS,
+  EL_TYPES,
+  FX_LABELS,
+  FX_TYPES,
+  LOOK_LABELS,
+  LOOKS,
+  normalizeCameraId,
+  normalizeCaptionStyleId,
+  normalizeTextAnimId,
+  normalizeTransitionId,
+  SFX_LABELS,
+  SFX_TYPES,
+  TEXT_ANIM_LABELS,
+  TEXT_ANIMS,
+  TRANSITION_LABELS,
+  TRANSITIONS,
+} from '../utils/bornoCatalog';
 import {
   exportProjectBundleZip,
   exportScenesVideoFile,
@@ -70,6 +95,8 @@ import {
   shareExportedFile,
   uploadBlobInChunks,
 } from '../utils/androidBridge';
+import { SelectDropdown } from './ui/SelectDropdown';
+import { ProviderSelector } from './ui/ProviderSelector';
 
 export type EditorTabId =
   | 'preview'
@@ -106,15 +133,7 @@ const MUSIC_STYLES: MusicStyle[] = [
   'calm-strings-pad',
 ];
 
-const CAMERA_MOTIONS: CameraMotion[] = [
-  'static',
-  'zoom-in',
-  'zoom-out',
-  'pan-left',
-  'pan-right',
-  'drift-up',
-  'kinetic-pulse',
-];
+const CAMERA_MOTIONS: CameraMotion[] = [...CAMERAS];
 
 export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   lang,
@@ -169,7 +188,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   // AI Agent Panel states
   const [agentPrompt, setAgentPrompt] = useState('');
-  const [agentProviderId, setAgentProviderId] = useState(providers.find((p) => p.enabled)?.id || 'gemini-server');
+  const [agentProviderId, setAgentProviderId] = useState('auto');
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentLogs, setAgentLogs] = useState<AgentStepLog[]>([]);
 
@@ -1032,15 +1051,19 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <select
+                    <SelectDropdown<'fit' | '75' | '100'>
+                      compact
+                      ariaLabel="Preview zoom"
                       value={zoomScale}
-                      onChange={(e) => setZoomScale(e.target.value as typeof zoomScale)}
-                      className="min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-2.5 text-xs text-[#ECFDF5]"
-                    >
-                      <option value="fit">Fit</option>
-                      <option value="75">75%</option>
-                      <option value="100">100%</option>
-                    </select>
+                      onChange={(val) => setZoomScale(val)}
+                      align="end"
+                      className="w-24"
+                      options={[
+                        { value: 'fit', label: 'Fit' },
+                        { value: '75', label: '75%' },
+                        { value: '100', label: '100%' },
+                      ]}
+                    />
                     <button
                       type="button"
                       onClick={() => previewContainerRef.current?.requestFullscreen?.()}
@@ -1180,8 +1203,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         {activeTab === 'ai' && (
           <div className="max-w-4xl mx-auto space-y-5">
             <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
                   <h2 className="text-base font-semibold text-[#ECFDF5]">
                     {copy.editor.aiAgentTitle}
                   </h2>
@@ -1189,17 +1212,20 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                     {copy.editor.aiAgentDesc}
                   </p>
                 </div>
-                <select
+                <ProviderSelector
+                  compact
+                  includeAutoOption
+                  autoTitle={copy.create.autoProviderTitle}
+                  autoBadge={copy.create.autoTag}
+                  activeLabel={copy.settings.activeTag}
+                  configuredLabel={copy.settings.configuredTag}
+                  setupNeededLabel={copy.settings.setupNeededTag}
+                  disabledLabel={copy.create.disabledTag}
                   value={agentProviderId}
-                  onChange={(e) => setAgentProviderId(e.target.value)}
-                  className="min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                >
-                  {providers.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.modelId})
-                    </option>
-                  ))}
-                </select>
+                  providers={providers}
+                  onChange={(val) => setAgentProviderId(val)}
+                  className="w-full sm:w-72"
+                />
               </div>
 
               <textarea
@@ -1334,20 +1360,93 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-[#93B8AA] mb-1">{copy.editor.camera}</label>
-                      <select
-                        value={sc.camera}
-                        onChange={(e) => {
+                      <SelectDropdown<CameraMotion>
+                        compact
+                        label={`${copy.editor.camera} (28)`}
+                        value={normalizeCameraId(sc.camera)}
+                        onChange={(val) => {
                           const next = [...project.scenes];
-                          next[idx] = { ...sc, camera: e.target.value as CameraMotion };
+                          next[idx] = { ...sc, camera: val };
                           setProject({ ...project, scenes: next });
                         }}
-                        className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                      >
-                        {CAMERA_MOTIONS.map((cm) => (
-                          <option key={cm} value={cm}>{cm}</option>
-                        ))}
-                      </select>
+                        options={CAMERA_MOTIONS.map((cm) => ({
+                          value: cm,
+                          label: CAMERA_LABELS[cm] ? `${CAMERA_LABELS[cm]} (${cm})` : cm,
+                        }))}
+                      />
+                    </div>
+                    <div>
+                      <SelectDropdown<string>
+                        compact
+                        label="Transition (62)"
+                        value={normalizeTransitionId(sc.transition)}
+                        onChange={(val) => {
+                          const next = [...project.scenes];
+                          next[idx] = { ...sc, transition: val };
+                          setProject({ ...project, scenes: next });
+                        }}
+                        options={TRANSITIONS.map((tr) => ({
+                          value: tr,
+                          label: TRANSITION_LABELS[tr] ? `${TRANSITION_LABELS[tr]} (${tr})` : tr,
+                        }))}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <SelectDropdown<string>
+                        compact
+                        label="Text Animation (71)"
+                        value={normalizeTextAnimId(sc.textAnimation)}
+                        onChange={(val) => {
+                          const next = [...project.scenes];
+                          next[idx] = { ...sc, textAnimation: val };
+                          setProject({ ...project, scenes: next });
+                        }}
+                        options={TEXT_ANIMS.map((ta) => ({
+                          value: ta,
+                          label: TEXT_ANIM_LABELS[ta] ? `${TEXT_ANIM_LABELS[ta]} (${ta})` : ta,
+                        }))}
+                      />
+                    </div>
+                    <div>
+                      <SelectDropdown<string>
+                        compact
+                        label="Background FX (93)"
+                        value={sc.fx || 'none'}
+                        onChange={(val) => {
+                          const next = [...project.scenes];
+                          next[idx] = { ...sc, fx: val === 'none' ? undefined : val };
+                          setProject({ ...project, scenes: next });
+                        }}
+                        options={[
+                          { value: 'none', label: 'None (কোনো ইফেক্ট নেই)' },
+                          ...FX_TYPES.map((fx) => ({
+                            value: fx,
+                            label: FX_LABELS[fx] ? `${FX_LABELS[fx]} (${fx})` : fx,
+                          })),
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <SelectDropdown<string>
+                        compact
+                        label="Scene Look (9)"
+                        value={sc.look || 'none'}
+                        onChange={(val) => {
+                          const next = [...project.scenes];
+                          next[idx] = { ...sc, look: val === 'none' ? undefined : val };
+                          setProject({ ...project, scenes: next });
+                        }}
+                        options={[
+                          { value: 'none', label: 'None (স্বাভাবিক)' },
+                          ...LOOKS.map((lk) => ({
+                            value: lk,
+                            label: LOOK_LABELS[lk] ? `${LOOK_LABELS[lk]} (${lk})` : lk,
+                          })),
+                        ]}
+                      />
                     </div>
                     <div>
                       <label className="block text-[11px] text-[#93B8AA] mb-1">{copy.editor.bgColor}</label>
@@ -1390,6 +1489,144 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                         }}
                         className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 p-2.5 text-xs text-[#ECFDF5]"
                       />
+                    </div>
+                  </div>
+
+                  {/* Scene Elements (127) & SFX (102) Quick Inspector */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-emerald-500/10">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-medium text-[#93B8AA]">
+                          Elements (127) · {(sc.elements || []).length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...project.scenes];
+                            const nextEls = [
+                              ...(sc.elements || []),
+                              { type: 'star', animation: 'pop', x: 0.5, y: 0.28, size: 0.14 },
+                            ];
+                            next[idx] = { ...sc, elements: nextEls };
+                            setProject({ ...project, scenes: next });
+                          }}
+                          className="text-[11px] text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
+                        >
+                          + Add Element
+                        </button>
+                      </div>
+                      {(sc.elements || []).map((el, elIdx) => (
+                        <div key={elIdx} className="flex items-center gap-1.5">
+                          <SelectDropdown<string>
+                            compact
+                            value={el.type}
+                            onChange={(val) => {
+                              const next = [...project.scenes];
+                              const nextEls = [...(sc.elements || [])];
+                              nextEls[elIdx] = { ...el, type: val };
+                              next[idx] = { ...sc, elements: nextEls };
+                              setProject({ ...project, scenes: next });
+                            }}
+                            className="flex-1 min-w-0"
+                            options={EL_TYPES.map((et) => ({
+                              value: et,
+                              label: EL_LABELS[et] ? `${EL_LABELS[et]} (${et})` : et,
+                            }))}
+                          />
+                          <SelectDropdown<string>
+                            compact
+                            value={el.animation || 'pop'}
+                            onChange={(val) => {
+                              const next = [...project.scenes];
+                              const nextEls = [...(sc.elements || [])];
+                              nextEls[elIdx] = { ...el, animation: val };
+                              next[idx] = { ...sc, elements: nextEls };
+                              setProject({ ...project, scenes: next });
+                            }}
+                            className="w-36 shrink-0"
+                            options={EL_ANIMS.map((ea) => ({
+                              value: ea,
+                              label: EL_ANIM_LABELS[ea] ? `${EL_ANIM_LABELS[ea]} (${ea})` : ea,
+                            }))}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = [...project.scenes];
+                              next[idx] = {
+                                ...sc,
+                                elements: (sc.elements || []).filter((_, i) => i !== elIdx),
+                              };
+                              setProject({ ...project, scenes: next });
+                            }}
+                            className="p-1.5 text-[#93B8AA] hover:text-red-400 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-medium text-[#93B8AA]">
+                          Sound Effects (102) · {(sc.sfx || []).length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...project.scenes];
+                            const nextSfx = [...(sc.sfx || []), { type: 'whoosh_soft', at: 0.1, volume: 0.6 }];
+                            next[idx] = { ...sc, sfx: nextSfx };
+                            setProject({ ...project, scenes: next });
+                          }}
+                          className="text-[11px] text-[#E5B84B] hover:text-[#f0c965] font-medium cursor-pointer"
+                        >
+                          + Add SFX
+                        </button>
+                      </div>
+                      {(sc.sfx || []).map((sfxItem, sfxIdx) => (
+                        <div key={sfxIdx} className="flex items-center gap-1.5">
+                          <SelectDropdown<string>
+                            compact
+                            value={sfxItem.type}
+                            onChange={(val) => {
+                              const next = [...project.scenes];
+                              const nextSfx = [...(sc.sfx || [])];
+                              nextSfx[sfxIdx] = { ...sfxItem, type: val };
+                              next[idx] = { ...sc, sfx: nextSfx };
+                              setProject({ ...project, scenes: next });
+                            }}
+                            className="flex-1 min-w-0"
+                            options={SFX_TYPES.map((st) => ({
+                              value: st,
+                              label: SFX_LABELS[st] ? `${SFX_LABELS[st]} (${st})` : st,
+                            }))}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => playSfxSample(sfxItem.type, sfxItem.volume ?? 0.65)}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-[#102A21] hover:bg-[#16382C] text-emerald-300 text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                            title="Play SFX Sample"
+                          >
+                            <Play className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = [...project.scenes];
+                              next[idx] = {
+                                ...sc,
+                                sfx: (sc.sfx || []).filter((_, i) => i !== sfxIdx),
+                              };
+                              setProject({ ...project, scenes: next });
+                            }}
+                            className="p-1.5 text-[#93B8AA] hover:text-red-400 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -1526,58 +1763,58 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.fontFamilyLabel}</label>
-                <select
+                <SelectDropdown<BengaliFontFamily | 'Amiri' | 'Plus Jakarta Sans'>
+                  label={copy.editor.fontFamilyLabel}
                   value={project.visual.fontFamily}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setProject({
                       ...project,
-                      visual: { ...project.visual, fontFamily: e.target.value as BengaliFontFamily },
+                      visual: { ...project.visual, fontFamily: val },
                     })
                   }
-                  className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-                >
-                  <option value="Noto Sans Bengali">Noto Sans Bengali</option>
-                  <option value="Hind Siliguri">Hind Siliguri</option>
-                  <option value="Anek Bangla">Anek Bangla</option>
-                  <option value="Tiro Bangla">Tiro Bangla</option>
-                  <option value="Amiri">Amiri (Arabic / Calligraphy)</option>
-                  <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
-                </select>
+                  options={[
+                    { value: 'Noto Sans Bengali', label: 'Noto Sans Bengali' },
+                    { value: 'Hind Siliguri', label: 'Hind Siliguri' },
+                    { value: 'Anek Bangla', label: 'Anek Bangla' },
+                    { value: 'Tiro Bangla', label: 'Tiro Bangla' },
+                    { value: 'Amiri', label: 'Amiri (Arabic / Calligraphy)' },
+                    { value: 'Plus Jakarta Sans', label: 'Plus Jakarta Sans' },
+                  ]}
+                />
               </div>
               <div>
-                <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.aspectRatioLabel}</label>
-                <select
+                <SelectDropdown<AspectRatio>
+                  label={copy.editor.aspectRatioLabel}
                   value={project.visual.aspectRatio}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setProject({
                       ...project,
-                      visual: { ...project.visual, aspectRatio: e.target.value as AspectRatio },
+                      visual: { ...project.visual, aspectRatio: val },
                     })
                   }
-                  className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-                >
-                  <option value="9:16">9:16</option>
-                  <option value="16:9">16:9</option>
-                  <option value="1:1">1:1</option>
-                  <option value="4:5">4:5</option>
-                </select>
+                  options={[
+                    { value: '9:16', label: '9:16', sublabel: 'Vertical · Reels / Shorts' },
+                    { value: '16:9', label: '16:9', sublabel: 'Widescreen · YouTube' },
+                    { value: '1:1', label: '1:1', sublabel: 'Square · Feed' },
+                    { value: '4:5', label: '4:5', sublabel: 'Portrait' },
+                  ]}
+                />
               </div>
               <div>
-                <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.fpsLabel}</label>
-                <select
-                  value={project.visual.fps}
-                  onChange={(e) =>
+                <SelectDropdown<'24' | '30'>
+                  label={copy.editor.fpsLabel}
+                  value={project.visual.fps === 24 ? '24' : '30'}
+                  onChange={(val) =>
                     setProject({
                       ...project,
-                      visual: { ...project.visual, fps: Number(e.target.value) === 24 ? 24 : 30 },
+                      visual: { ...project.visual, fps: val === '24' ? 24 : 30 },
                     })
                   }
-                  className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-                >
-                  <option value={30}>30 FPS</option>
-                  <option value={24}>24 FPS</option>
-                </select>
+                  options={[
+                    { value: '30', label: '30 FPS', sublabel: 'Smooth motion graphics' },
+                    { value: '24', label: '24 FPS', sublabel: 'Cinema film cadence' },
+                  ]}
+                />
               </div>
             </div>
 
@@ -1653,50 +1890,52 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 </label>
 
                 <div>
-                  <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.captionStyle}</label>
-                  <select
-                    value={project.visual.captionStyle}
-                    onChange={(e) =>
+                  <SelectDropdown<CaptionStyle>
+                    compact
+                    label={`${copy.editor.captionStyle} (8)`}
+                    value={normalizeCaptionStyleId(project.visual.captionStyle)}
+                    onChange={(val) =>
                       setProject({
                         ...project,
-                        visual: { ...project.visual, captionStyle: e.target.value as CaptionStyle },
+                        visual: { ...project.visual, captionStyle: val },
                       })
                     }
-                    className="w-full min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                  >
-                    <option value="default">Default</option>
-                    <option value="word-highlight">Word Highlight</option>
-                    <option value="soft-slide-up">Soft Slide-Up</option>
-                    <option value="caption-box">Caption Box</option>
-                  </select>
+                    options={CAPTION_STYLES_CATALOG.map((cs) => ({
+                      value: cs,
+                      label: CAPTION_STYLE_LABELS[cs] ? `${CAPTION_STYLE_LABELS[cs]} (${cs})` : cs,
+                    }))}
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.alignSize}</label>
                   <div className="flex gap-2">
-                    <select
+                    <SelectDropdown<CaptionAlign>
+                      compact
+                      ariaLabel={copy.editor.alignSize}
                       value={project.visual.captionAlign}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setProject({
                           ...project,
-                          visual: { ...project.visual, captionAlign: e.target.value as CaptionAlign },
+                          visual: { ...project.visual, captionAlign: val },
                         })
                       }
-                      className="flex-1 min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                    >
-                      <option value="left">{copy.editor.alignLeft}</option>
-                      <option value="center">{copy.editor.alignCenter}</option>
-                      <option value="right">{copy.editor.alignRight}</option>
-                    </select>
+                      className="flex-1"
+                      options={[
+                        { value: 'left', label: copy.editor.alignLeft },
+                        { value: 'center', label: copy.editor.alignCenter },
+                        { value: 'right', label: copy.editor.alignRight },
+                      ]}
+                    />
                     <input
                       type="number"
-                      min={14}
-                      max={48}
+                      min={16}
+                      max={90}
                       value={project.visual.captionSize}
                       onChange={(e) =>
                         setProject({
                           ...project,
-                          visual: { ...project.visual, captionSize: Number(e.target.value) || 24 },
+                          visual: { ...project.visual, captionSize: Number(e.target.value) || 34 },
                         })
                       }
                       className="w-24 min-h-[38px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
@@ -1767,25 +2006,31 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.narrationProvider}</label>
-                <select
+                <SelectDropdown<NarrationProviderId>
+                  label={copy.editor.narrationProvider}
                   value={project.audio.narrationProvider}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setProject({
                       ...project,
-                      audio: { ...project.audio, narrationProvider: e.target.value as NarrationProviderId },
+                      audio: { ...project.audio, narrationProvider: val },
                     })
                   }
-                  className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-                >
-                  <option value="none">{copy.editor.manualNone}</option>
-                  <option value="elevenlabs">
-                    ElevenLabs {narrationCredentials.elevenlabs.configured ? '(✓)' : ''}
-                  </option>
-                  <option value="cartesia">
-                    Cartesia {narrationCredentials.cartesia.configured ? '(✓)' : ''}
-                  </option>
-                </select>
+                  options={[
+                    { value: 'none', label: copy.editor.manualNone },
+                    {
+                      value: 'elevenlabs',
+                      label: 'ElevenLabs',
+                      badge: narrationCredentials.elevenlabs.configured ? copy.settings.configuredTag : copy.settings.setupNeededTag,
+                      badgeTone: narrationCredentials.elevenlabs.configured ? 'emerald' : 'muted',
+                    },
+                    {
+                      value: 'cartesia',
+                      label: 'Cartesia',
+                      badge: narrationCredentials.cartesia.configured ? copy.settings.configuredTag : copy.settings.setupNeededTag,
+                      badgeTone: narrationCredentials.cartesia.configured ? 'emerald' : 'muted',
+                    },
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.voiceId}</label>
@@ -1862,21 +2107,17 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             {/* Background Music & SFX */}
             <div className="pt-4 border-t border-emerald-500/10 grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-[#93B8AA] mb-1">{copy.editor.ambientMusicStyle}</label>
-                <select
+                <SelectDropdown<MusicStyle>
+                  label={copy.editor.ambientMusicStyle}
                   value={project.audio.musicStyle}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setProject({
                       ...project,
-                      audio: { ...project.audio, musicStyle: e.target.value as MusicStyle },
+                      audio: { ...project.audio, musicStyle: val },
                     })
                   }
-                  className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-                >
-                  {MUSIC_STYLES.map((ms) => (
-                    <option key={ms} value={ms}>{ms}</option>
-                  ))}
-                </select>
+                  options={MUSIC_STYLES.map((ms) => ({ value: ms, label: ms }))}
+                />
               </div>
               <div>
                 <label className="block text-xs text-[#93B8AA] mb-1">

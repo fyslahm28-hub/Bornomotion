@@ -16,6 +16,7 @@ import { t } from '../i18n/translations';
 import { formatBytes, getUpdateSnapshot } from '../utils/updateClient';
 import { syncAppReleaseToFirestore } from '../utils/firebaseLicenseSync';
 import { getAppCheckHeaders } from '../firebaseAppCheck';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 interface AdminUpdateManagerProps {
   lang: UILanguage;
@@ -266,15 +267,16 @@ export const AdminUpdateManager: React.FC<AdminUpdateManagerProps> = ({
             />
           </div>
           <div>
-            <label className="block text-[11px] text-[#93B8AA] mb-1">Channel</label>
-            <select
+            <SelectDropdown<UpdateChannel>
+              compact
+              label="Channel"
               value={channel}
-              onChange={(e) => setChannel(e.target.value as UpdateChannel)}
-              className="w-full min-h-[38px] rounded-lg bg-[#0B1F18] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-            >
-              <option value="stable">stable</option>
-              <option value="beta">beta</option>
-            </select>
+              onChange={(val) => setChannel(val)}
+              options={[
+                { value: 'stable', label: 'stable' },
+                { value: 'beta', label: 'beta' },
+              ]}
+            />
           </div>
           <div>
             <label className="block text-[11px] text-[#93B8AA] mb-1">Min Supported Code</label>

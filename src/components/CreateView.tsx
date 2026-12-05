@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Code2,
   FileArchive,
   Globe,
@@ -10,6 +11,7 @@ import {
   Loader2,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   Wrench,
@@ -17,17 +19,24 @@ import {
 import type {
   AgentTaskPlan,
   AspectRatio,
+  AutoAspectRatio,
   BornoProject,
   BundledPreviewResult,
   ClientLicenseState,
   ContentLanguage,
   DurationPreset,
+  MusicSfxMode,
   ProjectFile,
   ProjectTheme,
   ProjectVisualSettings,
   ProviderConfig,
   PublicSkillSummary,
+  SubtitlesMode,
+  TransitionsMode,
   UILanguage,
+  VisualAssetsMode,
+  VisualStylePreset,
+  VoiceSelectionMode,
 } from '../types/bornomotion';
 import { t } from '../i18n/translations';
 import { BUILTIN_TEMPLATES } from '../../server/defaults';
@@ -38,6 +47,9 @@ import {
   isNativeAndroid,
   pickStudioFilesViaNativeSaf,
 } from '../utils/androidBridge';
+import { SelectDropdown, type SelectOptionItem } from './ui/SelectDropdown';
+import { ProviderSelector } from './ui/ProviderSelector';
+import { SecretInput } from './ui/SecretInput';
 
 interface CreateViewProps {
   lang: UILanguage;
@@ -91,9 +103,38 @@ export default function QuickDemo() {
   );
 }`;
 
-const DURATIONS: DurationPreset[] = ['15s', '30s', '45s', '60s', '90s', '2m', '3m', '5m', '10m'];
-const ASPECTS: AspectRatio[] = ['9:16', '16:9', '1:1', '4:5'];
-const LANGUAGES: ContentLanguage[] = ['Bengali', 'English', 'Bengali+English'];
+const DURATIONS: DurationPreset[] = [
+  'Auto',
+  '15s',
+  '30s',
+  '45s',
+  '60s',
+  '90s',
+  '2m',
+  '3m',
+  '5m',
+  '10m',
+];
+const ASPECTS: AutoAspectRatio[] = ['Auto', '9:16', '16:9', '1:1', '4:5'];
+const LANGUAGES: ContentLanguage[] = [
+  'Auto',
+  'Bengali',
+  'English',
+  'Bengali+English',
+  'Hindi',
+  'Urdu',
+  'Nepali',
+];
+const VISUAL_STYLES: VisualStylePreset[] = [
+  'Auto',
+  'Cinematic',
+  'Motion Graphics',
+  'Documentary',
+  '2D/3D Cartoon',
+  'Explainer',
+  'Typography Storytelling',
+  'Stickman Story',
+];
 const THEMES: ProjectTheme[] = [
   'Auto',
   'Religious',
@@ -107,6 +148,27 @@ const THEMES: ProjectTheme[] = [
   'Health',
   'Advertisement',
 ];
+const VOICE_MODES: VoiceSelectionMode[] = ['Auto', 'none', 'elevenlabs', 'cartesia'];
+const ASSET_MODES: VisualAssetsMode[] = [
+  'Auto',
+  'Vector & Kinetic',
+  'Gradient & Typography',
+  'Character & Scene',
+];
+const MUSIC_MODES: MusicSfxMode[] = [
+  'Auto',
+  'ambient-pad',
+  'cinematic-drone',
+  'calm-strings-pad',
+  'nature',
+  'rain',
+  'ocean',
+  'deep-space',
+  'soft-hum',
+  'none',
+];
+const SUBTITLE_MODES: SubtitlesMode[] = ['Auto', 'enabled', 'disabled'];
+const TRANSITION_MODES: TransitionsMode[] = ['Auto', 'fade', 'slide', 'cut', 'zoom'];
 
 export const CreateView: React.FC<CreateViewProps> = ({
   lang,
@@ -143,17 +205,24 @@ export const CreateView: React.FC<CreateViewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Prompt-to-Video states
+  // Prompt-to-Video states (ALL default to Intelligent AUTO)
   const [topic, setTopic] = useState('');
   const [srtNotes, setSrtNotes] = useState('');
-  const [duration, setDuration] = useState<DurationPreset>('45s');
-  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
-  const [contentLanguage, setContentLanguage] = useState<ContentLanguage>('Bengali');
+  const [duration, setDuration] = useState<DurationPreset>('Auto');
+  const [aspectRatio, setAspectRatio] = useState<AutoAspectRatio>('Auto');
+  const [visualStyle, setVisualStyle] = useState<VisualStylePreset>('Auto');
+  const [contentLanguage, setContentLanguage] = useState<ContentLanguage>('Auto');
   const [theme, setTheme] = useState<ProjectTheme>('Auto');
+  const [voiceMode, setVoiceMode] = useState<VoiceSelectionMode>('Auto');
+  const [visualAssetsMode, setVisualAssetsMode] = useState<VisualAssetsMode>('Auto');
+  const [musicSfxMode, setMusicSfxMode] = useState<MusicSfxMode>('Auto');
+  const [subtitlesMode, setSubtitlesMode] = useState<SubtitlesMode>('Auto');
+  const [transitionsMode, setTransitionsMode] = useState<TransitionsMode>('Auto');
   const [planFirst, setPlanFirst] = useState(true);
   const [selectedSkillId, setSelectedSkillId] = useState<string>('auto');
   const [fallbackSkills, setFallbackSkills] = useState<PublicSkillSummary[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState(primaryProviderId);
+  const [selectedProviderId, setSelectedProviderId] = useState('auto');
+  const [showManualOverrides, setShowManualOverrides] = useState(false);
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
   const [activePlan, setActivePlan] = useState<{
@@ -167,6 +236,56 @@ export const CreateView: React.FC<CreateViewProps> = ({
     selectedSkillId === 'auto'
       ? undefined
       : availableSkills.find((s) => s.id === selectedSkillId);
+
+  const manualOverrideCount = useMemo(() => {
+    let count = 0;
+    if (duration !== 'Auto') count++;
+    if (aspectRatio !== 'Auto') count++;
+    if (visualStyle !== 'Auto') count++;
+    if (contentLanguage !== 'Auto') count++;
+    if (theme !== 'Auto') count++;
+    if (selectedSkillId !== 'auto') count++;
+    if (selectedProviderId !== 'auto') count++;
+    if (voiceMode !== 'Auto') count++;
+    if (visualAssetsMode !== 'Auto') count++;
+    if (musicSfxMode !== 'Auto') count++;
+    if (subtitlesMode !== 'Auto') count++;
+    if (transitionsMode !== 'Auto') count++;
+    return count;
+  }, [
+    duration,
+    aspectRatio,
+    visualStyle,
+    contentLanguage,
+    theme,
+    selectedSkillId,
+    selectedProviderId,
+    voiceMode,
+    visualAssetsMode,
+    musicSfxMode,
+    subtitlesMode,
+    transitionsMode,
+  ]);
+
+  const restoreAllAuto = () => {
+    setDuration('Auto');
+    setAspectRatio('Auto');
+    setVisualStyle('Auto');
+    setContentLanguage('Auto');
+    setTheme('Auto');
+    setSelectedSkillId('auto');
+    setSelectedProviderId('auto');
+    setVoiceMode('Auto');
+    setVisualAssetsMode('Auto');
+    setMusicSfxMode('Auto');
+    setSubtitlesMode('Auto');
+    setTransitionsMode('Auto');
+  };
+
+  const primaryProviderSummary = useMemo(() => {
+    const target = providers.find((p) => p.id === primaryProviderId) || providers[0];
+    return target ? `${target.name} · ${target.modelId}` : undefined;
+  }, [providers, primaryProviderId]);
 
   useEffect(() => {
     if (skills.length > 0) return;
@@ -434,8 +553,15 @@ export const CreateView: React.FC<CreateViewProps> = ({
           topic: topic.trim(),
           duration,
           aspectRatio,
+          visualStyle,
           language: contentLanguage,
+          uiLanguage: lang,
           theme,
+          voiceMode,
+          visualAssetsMode,
+          musicSfxMode,
+          subtitlesMode,
+          transitionsMode,
           srtOrNotes: srtNotes.trim() || undefined,
           providerId: selectedProviderId,
           skillId: selectedSkillId,
@@ -466,7 +592,10 @@ export const CreateView: React.FC<CreateViewProps> = ({
       const baseVisual = structuredClone(BUILTIN_TEMPLATES[0].visual);
       baseVisual.title = plan.topic.slice(0, 60);
       baseVisual.topic = plan.topic;
-      baseVisual.aspectRatio = plan.aspectRatio;
+      baseVisual.aspectRatio = plan.aspectRatio as AspectRatio;
+      if (typeof plan.resolvedSubtitlesEnabled === 'boolean') {
+        baseVisual.captionEnabled = plan.resolvedSubtitlesEnabled;
+      }
 
       const appliedSkill = availableSkills.find((s) => s.id === plan.skillId);
       if (appliedSkill?.styleDefaults) {
@@ -489,6 +618,12 @@ export const CreateView: React.FC<CreateViewProps> = ({
       }
 
       const baseAudio = structuredClone(BUILTIN_TEMPLATES[0].audio);
+      if (plan.resolvedMusicStyle) {
+        baseAudio.musicStyle = plan.resolvedMusicStyle;
+      }
+      if (plan.resolvedNarrationProvider) {
+        baseAudio.narrationProvider = plan.resolvedNarrationProvider;
+      }
 
       const res = await fetch('/api/projects', {
         method: 'POST',
@@ -725,15 +860,13 @@ export const CreateView: React.FC<CreateViewProps> = ({
                 </div>
               </div>
               <div>
-                <label className="block text-xs text-[#93B8AA] mb-1">
-                  {copy.create.githubTokenLabel}
-                </label>
-                <input
-                  type="password"
+                <SecretInput
+                  label={copy.create.githubTokenLabel}
                   value={githubToken}
                   onChange={(e) => setGithubToken(e.target.value)}
                   placeholder="ghp_..."
-                  className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3.5 text-sm text-[#ECFDF5]"
+                  showLabel={copy.settings.showKeyLabel}
+                  hideLabel={copy.settings.hideKeyLabel}
                 />
               </div>
             </div>
@@ -789,6 +922,58 @@ export const CreateView: React.FC<CreateViewProps> = ({
         </div>
       ) : (
         <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 sm:p-6 space-y-5">
+          {/* Intelligent AUTO Mode Banner & Restore All AUTO Action */}
+          <div className="rounded-xl bg-[#06140F] border border-[#E5B84B]/25 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#E5B84B] shrink-0" />
+                <span className="text-xs sm:text-sm font-semibold text-[#ECFDF5]">
+                  {copy.create.autoModeBanner}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                    manualOverrideCount === 0
+                      ? 'bg-[#E5B84B]/20 text-[#FDE68A] border border-[#E5B84B]/40'
+                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                  }`}
+                >
+                  {manualOverrideCount === 0
+                    ? copy.create.allAutoActive
+                    : `${manualOverrideCount} ${copy.create.manualOverridesCount}`}
+                </span>
+              </div>
+              <p className="text-xs text-[#93B8AA] leading-relaxed">
+                {copy.create.autoModeDesc}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {manualOverrideCount > 0 && (
+                <button
+                  type="button"
+                  onClick={restoreAllAuto}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-[#E5B84B]/35 text-xs font-semibold text-[#E5B84B] cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{copy.create.restoreAutoBtn}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowManualOverrides((v) => !v)}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-emerald-500/25 text-xs font-medium text-[#ECFDF5] cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{copy.create.customizeControlsBtn}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#93B8AA] transition-transform ${
+                    showManualOverrides ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
           <div>
             <label className="block text-sm font-medium text-[#ECFDF5] mb-2">
               {copy.create.topicLabel}
@@ -802,129 +987,256 @@ export const CreateView: React.FC<CreateViewProps> = ({
             />
           </div>
 
-          {/* Agent Skill Selector */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-[#93B8AA]">
-                {copy.create.skillSelectorLabel}
-              </label>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedSkillId('auto')}
-                className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                  selectedSkillId === 'auto'
-                    ? 'bg-[#E5B84B] border-[#E5B84B] text-[#06140F] font-semibold'
-                    : 'bg-[#06140F] border-emerald-500/20 text-[#93B8AA] hover:border-[#E5B84B]/40 hover:text-[#ECFDF5]'
-                }`}
-              >
-                {copy.create.skillAutoLabel}
-              </button>
-              {availableSkills.map((sk) => {
-                const active = selectedSkillId === sk.id;
-                return (
-                  <button
-                    key={sk.id}
-                    type="button"
-                    onClick={() => setSelectedSkillId(sk.id)}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#102A21] border-[#E5B84B] text-[#ECFDF5] font-semibold'
-                        : 'bg-[#06140F] border-emerald-500/20 text-[#93B8AA] hover:border-emerald-400/40 hover:text-[#ECFDF5]'
-                    }`}
-                  >
-                    {lang === 'bn' ? sk.nameBn : sk.nameEn}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-xs text-[#93B8AA] leading-relaxed">
-              {selectedSkillObj ? selectedSkillObj.descriptionBn : copy.create.skillAutoHint}
-            </p>
-          </div>
-
+          {/* Core Quick Controls (AUTO by default + Instant Manual Override) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">{copy.create.duration}</label>
-              <select
-                value={duration}
-                onChange={(e) => setDuration(e.target.value as DurationPreset)}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                {DURATIONS.map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">{copy.create.aspectRatio}</label>
-              <select
-                value={aspectRatio}
-                onChange={(e) => setAspectRatio(e.target.value as AspectRatio)}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                {ASPECTS.map((ar) => (
-                  <option key={ar} value={ar}>{ar}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">{copy.create.language}</label>
-              <select
-                value={contentLanguage}
-                onChange={(e) => setContentLanguage(e.target.value as ContentLanguage)}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                {LANGUAGES.map((l) => (
-                  <option key={l} value={l}>{l}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">{copy.create.theme}</label>
-              <select
-                value={theme}
-                onChange={(e) => setTheme(e.target.value as ProjectTheme)}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                {THEMES.map((th) => (
-                  <option key={th} value={th}>{th}</option>
-                ))}
-              </select>
-            </div>
+            <SelectDropdown<DurationPreset>
+              label={copy.create.duration}
+              value={duration}
+              onChange={setDuration}
+              triggerBadge={duration === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+              triggerBadgeTone={duration === 'Auto' ? 'auto' : 'emerald'}
+              options={DURATIONS.map(
+                (d): SelectOptionItem<DurationPreset> => ({
+                  value: d,
+                  label: d === 'Auto' ? `${copy.create.autoTag} (Smart Pacing)` : d,
+                  badge: d === 'Auto' ? copy.create.autoTag : undefined,
+                  badgeTone: d === 'Auto' ? 'auto' : 'muted',
+                }),
+              )}
+            />
+            <SelectDropdown<AutoAspectRatio>
+              label={copy.create.aspectRatio}
+              value={aspectRatio}
+              onChange={setAspectRatio}
+              triggerBadge={aspectRatio === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+              triggerBadgeTone={aspectRatio === 'Auto' ? 'auto' : 'emerald'}
+              options={ASPECTS.map(
+                (ar): SelectOptionItem<AutoAspectRatio> => ({
+                  value: ar,
+                  label: ar === 'Auto' ? `${copy.create.autoTag} (Platform Fit)` : ar,
+                  sublabel:
+                    ar === '9:16'
+                      ? 'Reels / Shorts / TikTok'
+                      : ar === '16:9'
+                        ? 'YouTube / Widescreen'
+                        : ar === '1:1'
+                          ? 'Square'
+                          : ar === '4:5'
+                            ? 'Social Portrait'
+                            : undefined,
+                  badge: ar === 'Auto' ? copy.create.autoTag : undefined,
+                  badgeTone: ar === 'Auto' ? 'auto' : 'muted',
+                }),
+              )}
+            />
+            <SelectDropdown<ContentLanguage>
+              label={copy.create.language}
+              value={contentLanguage}
+              onChange={setContentLanguage}
+              triggerBadge={contentLanguage === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+              triggerBadgeTone={contentLanguage === 'Auto' ? 'auto' : 'emerald'}
+              options={LANGUAGES.map(
+                (l): SelectOptionItem<ContentLanguage> => ({
+                  value: l,
+                  label: l === 'Auto' ? copy.create.autoSmartLanguage : l,
+                  badge: l === 'Auto' ? copy.create.autoTag : undefined,
+                  badgeTone: l === 'Auto' ? 'auto' : 'muted',
+                }),
+              )}
+            />
+            <SelectDropdown<ProjectTheme>
+              label={copy.create.theme}
+              value={theme}
+              onChange={setTheme}
+              triggerBadge={theme === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+              triggerBadgeTone={theme === 'Auto' ? 'auto' : 'emerald'}
+              options={THEMES.map(
+                (th): SelectOptionItem<ProjectTheme> => ({
+                  value: th,
+                  label: th === 'Auto' ? `${copy.create.autoTag} (Topic Mood)` : th,
+                  badge: th === 'Auto' ? copy.create.autoTag : undefined,
+                  badgeTone: th === 'Auto' ? 'auto' : 'muted',
+                }),
+              )}
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">
-                {copy.create.primaryProvider}
-              </label>
-              <select
-                value={selectedProviderId}
-                onChange={(e) => setSelectedProviderId(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.modelId}) {!p.enabled ? `[${copy.create.disabledTag}]` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <ProviderSelector
+              label={copy.create.primaryProvider}
+              value={selectedProviderId}
+              providers={providers}
+              onChange={setSelectedProviderId}
+              includeAutoOption
+              autoTitle={copy.create.autoProviderTitle}
+              autoSubtitle={primaryProviderSummary}
+              autoBadge={copy.create.autoTag}
+              disabledLabel={copy.create.disabledTag}
+              activeLabel={copy.settings.activeTag}
+              configuredLabel={copy.settings.configuredTag}
+              setupNeededLabel={copy.settings.setupNeededTag}
+            />
 
             <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">
+              <label className="block text-xs text-[#93B8AA] mb-1.5">
                 {copy.create.attachSrt}
               </label>
               <input
                 type="file"
                 accept=".srt,.txt,.md"
                 onChange={handleAttachSrtFile}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 py-2 text-xs text-[#93B8AA]"
+                className="w-full min-h-[44px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 py-2 text-xs text-[#93B8AA]"
               />
             </div>
           </div>
+
+          {/* Expandable Full AUTO / Manual Overrides Drawer */}
+          {showManualOverrides && (
+            <div className="rounded-xl bg-[#06140F] border border-emerald-500/20 p-4 space-y-4">
+              {/* Agent Skill Selector */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-[#93B8AA]">
+                    {copy.create.skillSelectorLabel}
+                  </label>
+                  <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[#102A21] text-[#E5B84B]">
+                    {selectedSkillId === 'auto' ? copy.create.autoTag : copy.create.manualTag}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSkillId('auto')}
+                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                      selectedSkillId === 'auto'
+                        ? 'bg-[#E5B84B] border-[#E5B84B] text-[#06140F] font-semibold'
+                        : 'bg-[#0B1F18] border-emerald-500/20 text-[#93B8AA] hover:border-[#E5B84B]/40 hover:text-[#ECFDF5]'
+                    }`}
+                  >
+                    {copy.create.skillAutoLabel}
+                  </button>
+                  {availableSkills.map((sk) => {
+                    const active = selectedSkillId === sk.id;
+                    return (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        onClick={() => setSelectedSkillId(sk.id)}
+                        className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#102A21] border-[#E5B84B] text-[#ECFDF5] font-semibold'
+                            : 'bg-[#0B1F18] border-emerald-500/20 text-[#93B8AA] hover:border-emerald-400/40 hover:text-[#ECFDF5]'
+                        }`}
+                      >
+                        {lang === 'bn' ? sk.nameBn : sk.nameEn}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-[#93B8AA] leading-relaxed">
+                  {selectedSkillObj ? selectedSkillObj.descriptionBn : copy.create.skillAutoHint}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-emerald-500/15">
+                <SelectDropdown<VisualStylePreset>
+                  label={copy.create.visualStyleLabel}
+                  value={visualStyle}
+                  onChange={setVisualStyle}
+                  triggerBadge={visualStyle === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+                  triggerBadgeTone={visualStyle === 'Auto' ? 'auto' : 'emerald'}
+                  options={VISUAL_STYLES.map((vs) => ({
+                    value: vs,
+                    label: vs === 'Auto' ? `${copy.create.autoTag} (Style Match)` : vs,
+                    badge: vs === 'Auto' ? copy.create.autoTag : undefined,
+                    badgeTone: vs === 'Auto' ? 'auto' : 'muted',
+                  }))}
+                />
+
+                <SelectDropdown<VoiceSelectionMode>
+                  label={copy.create.voiceNarrationLabel}
+                  value={voiceMode}
+                  onChange={setVoiceMode}
+                  triggerBadge={voiceMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+                  triggerBadgeTone={voiceMode === 'Auto' ? 'auto' : 'emerald'}
+                  options={VOICE_MODES.map((vm) => ({
+                    value: vm,
+                    label:
+                      vm === 'Auto'
+                        ? `${copy.create.autoTag} (Available Service)`
+                        : vm === 'none'
+                          ? copy.editor.manualNone
+                          : vm === 'elevenlabs'
+                            ? 'ElevenLabs'
+                            : 'Cartesia',
+                    badge: vm === 'Auto' ? copy.create.autoTag : undefined,
+                    badgeTone: vm === 'Auto' ? 'auto' : 'muted',
+                  }))}
+                />
+
+                <SelectDropdown<VisualAssetsMode>
+                  label={copy.create.visualAssetsLabel}
+                  value={visualAssetsMode}
+                  onChange={setVisualAssetsMode}
+                  triggerBadge={visualAssetsMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+                  triggerBadgeTone={visualAssetsMode === 'Auto' ? 'auto' : 'emerald'}
+                  options={ASSET_MODES.map((am) => ({
+                    value: am,
+                    label: am === 'Auto' ? `${copy.create.autoTag} (Smart Mix)` : am,
+                    badge: am === 'Auto' ? copy.create.autoTag : undefined,
+                    badgeTone: am === 'Auto' ? 'auto' : 'muted',
+                  }))}
+                />
+
+                <SelectDropdown<MusicSfxMode>
+                  label={copy.create.musicSfxLabel}
+                  value={musicSfxMode}
+                  onChange={setMusicSfxMode}
+                  triggerBadge={musicSfxMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+                  triggerBadgeTone={musicSfxMode === 'Auto' ? 'auto' : 'emerald'}
+                  options={MUSIC_MODES.map((mm) => ({
+                    value: mm,
+                    label: mm === 'Auto' ? `${copy.create.autoTag} (Mood Ambience)` : mm,
+                    badge: mm === 'Auto' ? copy.create.autoTag : undefined,
+                    badgeTone: mm === 'Auto' ? 'auto' : 'muted',
+                  }))}
+                />
+
+                <SelectDropdown<SubtitlesMode>
+                  label={copy.create.subtitlesLabel}
+                  value={subtitlesMode}
+                  onChange={setSubtitlesMode}
+                  triggerBadge={subtitlesMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+                  triggerBadgeTone={subtitlesMode === 'Auto' ? 'auto' : 'emerald'}
+                  options={SUBTITLE_MODES.map((sm) => ({
+                    value: sm,
+                    label:
+                      sm === 'Auto'
+                        ? `${copy.create.autoTag} (Synced Captions)`
+                        : sm === 'enabled'
+                          ? copy.settings.enabledLabel
+                          : copy.create.disabledTag,
+                    badge: sm === 'Auto' ? copy.create.autoTag : undefined,
+                    badgeTone: sm === 'Auto' ? 'auto' : 'muted',
+                  }))}
+                />
+
+                <SelectDropdown<TransitionsMode>
+                  label={copy.create.transitionsLabel}
+                  value={transitionsMode}
+                  onChange={setTransitionsMode}
+                  triggerBadge={transitionsMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
+                  triggerBadgeTone={transitionsMode === 'Auto' ? 'auto' : 'emerald'}
+                  options={TRANSITION_MODES.map((tm) => ({
+                    value: tm,
+                    label: tm === 'Auto' ? `${copy.create.autoTag} (Pacing Match)` : tm,
+                    badge: tm === 'Auto' ? copy.create.autoTag : undefined,
+                    badgeTone: tm === 'Auto' ? 'auto' : 'muted',
+                  }))}
+                />
+              </div>
+            </div>
+          )}
 
           <label className="flex items-center gap-2.5 text-sm text-[#ECFDF5] cursor-pointer">
             <input
@@ -963,8 +1275,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
                   <h3 className="text-sm font-semibold text-[#ECFDF5]">
                     {copy.create.planTitle}
                   </h3>
-                  <p className="text-xs text-[#93B8AA] mt-0.5">
-                    {activePlan.providerId} · {activePlan.modelId} · {activePlan.plan.proposedScenes.length} scenes · {activePlan.plan.estimatedDurationSec}s
+                  <p className="text-xs text-[#93B8AA] mt-0.5 font-mono-tabular">
+                    {activePlan.providerId} · {activePlan.modelId} · {activePlan.plan.proposedScenes.length} scenes · {activePlan.plan.estimatedDurationSec}s · {activePlan.plan.aspectRatio}
                   </p>
                 </div>
                 {activePlan.plan.skillId && (
@@ -981,6 +1293,40 @@ export const CreateView: React.FC<CreateViewProps> = ({
               )}
 
               <p className="text-xs text-emerald-100">{activePlan.plan.summary}</p>
+
+              {/* Resolved AUTO vs Manual Decisions */}
+              {activePlan.plan.autoDecisions && activePlan.plan.autoDecisions.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#E5B84B]">
+                    {copy.create.autoDecisionsTitle}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {activePlan.plan.autoDecisions.map((dec) => (
+                      <div
+                        key={dec.key}
+                        className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#ECFDF5] uppercase text-[11px]">
+                            {dec.key}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              dec.mode === 'auto'
+                                ? 'bg-[#E5B84B]/20 text-[#FDE68A]'
+                                : 'bg-emerald-500/20 text-emerald-300'
+                            }`}
+                          >
+                            {dec.mode === 'auto' ? copy.create.autoTag : copy.create.manualTag}
+                          </span>
+                        </div>
+                        <div className="text-emerald-300 font-medium truncate">{dec.resolvedValue}</div>
+                        <div className="text-[11px] text-[#93B8AA] leading-snug">{dec.reason}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Skill-specific section: Character Bible (Fusion) */}
               {activePlan.plan.characterBible && activePlan.plan.characterBible.length > 0 && (

@@ -1,25 +1,51 @@
 import type {
   AgentTaskPlan,
   AspectRatio,
+  AutoAspectRatio,
+  AutoDecisionRecord,
   BornoProject,
   ContentLanguage,
   DurationPreset,
+  MusicSfxMode,
+  MusicStyle,
+  NarrationProviderId,
   ProjectTheme,
   SceneItem,
   SkillBeatEntry,
   SkillCharacterBibleEntry,
   SkillPosePlanEntry,
+  SubtitlesMode,
+  TransitionsMode,
+  UILanguage,
+  VisualAssetsMode,
+  VisualStylePreset,
+  VoiceSelectionMode,
 } from '../src/types/bornomotion.ts';
+import {
+  normalizeCameraId,
+  normalizeElementAnimId,
+  normalizeElementId,
+  normalizeFxId,
+  normalizeSceneLookId,
+  normalizeSfxId,
+  normalizeTextAnimId,
+  normalizeTransitionId,
+  SFX_NOT_ISLAMIC,
+  stripVoiceTags,
+} from '../src/utils/bornoCatalog.ts';
 import { generateWithUnifiedProvider } from './providerManager.ts';
 import {
   buildSkillPromptFence,
   getPublicSkillList,
   getSkillById,
   selectSkillForTopic,
+  type AgentSkillDefinition,
 } from './skills.ts';
+import { getNarrationCredentialsState, loadStore } from './storage.ts';
 
-function parseDurationPresetToSec(preset: DurationPreset): number {
-  const map: Record<DurationPreset, number> = {
+function parseDurationPresetToSec(preset: DurationPreset): number | null {
+  if (preset === 'Auto') return null;
+  const map: Record<Exclude<DurationPreset, 'Auto'>, number> = {
     '15s': 15,
     '30s': 30,
     '45s': 45,
@@ -30,7 +56,311 @@ function parseDurationPresetToSec(preset: DurationPreset): number {
     '5m': 300,
     '10m': 600,
   };
-  return map[preset] ?? 30;
+  return map[preset] ?? null;
+}
+
+function resolveAutoDuration(
+  preset: DurationPreset,
+  topic: string,
+  srtOrNotes?: string,
+): { durationSec: number; mode: 'auto' | 'manual'; reason: string } {
+  const fixed = parseDurationPresetToSec(preset);
+  if (fixed !== null) {
+    return { durationSec: fixed, mode: 'manual', reason: `User selected ${preset}` };
+  }
+
+  // Never silently truncate SRT or attached script lines
+  if (srtOrNotes && srtOrNotes.trim().length > 0) {
+    const srtMatches = srtOrNotes.match(/^\d+\s*$/gm);
+    if (srtMatches && srtMatches.length >= 2) {
+      const est = Math.max(15, Math.min(600, srtMatches.length * 4));
+      return {
+        durationSec: est,
+        mode: 'auto',
+        reason: `Calculated ~${est}s from ${srtMatches.length} SRT cues without truncation`,
+      };
+    }
+    const wordCount = srtOrNotes.trim().split(/\s+/).length;
+    const est = Math.max(20, Math.min(600, Math.round((wordCount / 2.2) + 4)));
+    return {
+      durationSec: est,
+      mode: 'auto',
+      reason: `Calculated ~${est}s for ${wordCount} script words (~2.2 words/sec pacing)`,
+    };
+  }
+
+  // Check explicit duration mention in prompt (e.g. "60 sec", "2 min", "৩০ সেকেন্ড")
+  const minMatch = topic.match(/(\d+)\s*(min|minute|minutes|মিনিট)/i);
+  if (minMatch) {
+    const secs = Math.max(30, Math.min(600, Number(minMatch[1]) * 60));
+    return {
+      durationSec: secs,
+      mode: 'auto',
+      reason: `Detected ${minMatch[1]} min target from brief`,
+    };
+  }
+  const secMatch = topic.match(/(\d+)\s*(s|sec|second|seconds|সেকেন্ড)/i);
+  if (secMatch) {
+    const secs = Math.max(10, Math.min(600, Number(secMatch[1])));
+    return {
+      durationSec: secs,
+      mode: 'auto',
+      reason: `Detected ${secs}s target from brief`,
+    };
+  }
+
+  const lower = topic.toLowerCase();
+  const wordCount = topic.trim().split(/\s+/).length;
+  if (/reel|short|tiktok|hook|quote|teaser|দ্রুত|রিল|শর্টস/.test(lower)) {
+    return {
+      durationSec: 25,
+      mode: 'auto',
+      reason: 'Short-form punchy pacing (~25s) inferred from brief',
+    };
+  }
+  if (/documentary|history|full|deep|explained|tutorial|গল্প|ইতিহাস|বিস্তারিত/.test(lower) || wordCount > 35) {
+    return {
+      durationSec: 75,
+      mode: 'auto',
+      reason: 'Story/explainer depth (~75s) inferred from brief complexity',
+    };
+  }
+  return {
+    durationSec: 45,
+    mode: 'auto',
+    reason: 'Balanced ~45s pacing selected automatically for topic scope',
+  };
+}
+
+function resolveAutoAspectRatio(
+  aspectRatio: AutoAspectRatio,
+  topic: string,
+  skill: AgentSkillDefinition,
+): { aspectRatio: AspectRatio; mode: 'auto' | 'manual'; reason: string } {
+  if (aspectRatio !== 'Auto') {
+    return { aspectRatio, mode: 'manual', reason: `User selected ${aspectRatio}` };
+  }
+  const lower = topic.toLowerCase();
+  if (/16:9|youtube|landscape|widescreen|tutorial|presentation|documentary|ইউটিউব|ল্যান্ডস্কেপ/.test(lower)) {
+    return { aspectRatio: '16:9', mode: 'auto', reason: '16:9 widescreen inferred for YouTube/explainer topic' };
+  }
+  if (/1:1|square|carousel|instagram post|স্কয়ার/.test(lower)) {
+    return { aspectRatio: '1:1', mode: 'auto', reason: '1:1 square inferred from brief' };
+  }
+  if (/4:5|portrait feed|পোর্ট্রেট/.test(lower)) {
+    return { aspectRatio: '4:5', mode: 'auto', reason: '4:5 social portrait inferred from brief' };
+  }
+  if (/9:16|reel|shorts|tiktok|vertical|mobile|রিল|শর্টস/.test(lower)) {
+    return { aspectRatio: '9:16', mode: 'auto', reason: '9:16 vertical mobile format inferred' };
+  }
+  const skillAr = skill.styleDefaults.aspectRatio || '9:16';
+  return {
+    aspectRatio: skillAr,
+    mode: 'auto',
+    reason: `Matched ${skillAr} to ${skill.nameEn} composition`,
+  };
+}
+
+function resolveAutoLanguage(
+  language: ContentLanguage,
+  uiLanguage: UILanguage | undefined,
+  topic: string,
+  srtOrNotes?: string,
+): { language: Exclude<ContentLanguage, 'Auto'>; mode: 'auto' | 'manual'; reason: string } {
+  if (language !== 'Auto') {
+    return { language, mode: 'manual', reason: `User selected ${language}` };
+  }
+  const combined = `${topic} ${srtOrNotes || ''}`;
+  const hasBengali = /[\u0980-\u09FF]/.test(combined);
+  const hasArabicUrdu = /[\u0600-\u06FF]/.test(combined);
+  const hasDevanagari = /[\u0900-\u097F]/.test(combined);
+  const hasEnglishWords = /[a-zA-Z]{4,}/.test(combined);
+
+  if (hasBengali && hasEnglishWords) {
+    return { language: 'Bengali+English', mode: 'auto', reason: 'Detected mixed Bengali & English brief' };
+  }
+  if (hasBengali) {
+    return { language: 'Bengali', mode: 'auto', reason: 'Detected Bengali script in brief' };
+  }
+  if (hasArabicUrdu) {
+    return { language: 'Urdu', mode: 'auto', reason: 'Detected Urdu script in brief' };
+  }
+  if (hasDevanagari) {
+    return {
+      language: uiLanguage === 'ne' ? 'Nepali' : 'Hindi',
+      mode: 'auto',
+      reason: `Detected Devanagari script (${uiLanguage === 'ne' ? 'Nepali' : 'Hindi'})`,
+    };
+  }
+  const uiMap: Record<UILanguage, Exclude<ContentLanguage, 'Auto'>> = {
+    bn: 'Bengali',
+    en: 'English',
+    hi: 'Hindi',
+    ur: 'Urdu',
+    ne: 'Nepali',
+  };
+  const fallback = uiLanguage ? uiMap[uiLanguage] : 'English';
+  return {
+    language: fallback,
+    mode: 'auto',
+    reason: `Smart default matched app language (${fallback})`,
+  };
+}
+
+function resolveAutoTheme(
+  theme: ProjectTheme,
+  topic: string,
+): { theme: Exclude<ProjectTheme, 'Auto'>; mode: 'auto' | 'manual'; reason: string } {
+  if (theme !== 'Auto') {
+    return { theme, mode: 'manual', reason: `User selected ${theme}` };
+  }
+  const lower = topic.toLowerCase();
+  if (/islam|quran|hadith|dua|allah|prayer|নবী|কুরআন|দোয়া|ইসলাম|নামাজ|হাদিস/.test(lower)) {
+    return { theme: 'Religious', mode: 'auto', reason: 'Religious/spiritual context detected' };
+  }
+  if (/code|ai|software|tech|react|remotion|app|কোড|টেক|সফটওয়্যার|অ্যাপ/.test(lower)) {
+    return { theme: 'Tech', mode: 'auto', reason: 'Technology & software cues detected' };
+  }
+  if (/food|recipe|cook|biryani|kitchen|রান্না|রেসিপি|খাবার/.test(lower)) {
+    return { theme: 'Food', mode: 'auto', reason: 'Culinary/food cues detected' };
+  }
+  if (/learn|explain|science|history|lesson|tutorial|শিক্ষা|বিজ্ঞান|ইতিহাস/.test(lower)) {
+    return { theme: 'Education', mode: 'auto', reason: 'Educational/explainer cues detected' };
+  }
+  if (/product|launch|sale|offer|brand|promo|ad|বিজ্ঞাপন|অফার|প্রোডাক্ট/.test(lower)) {
+    return { theme: 'Advertisement', mode: 'auto', reason: 'Promotional/commercial cues detected' };
+  }
+  if (/health|fitness|diet|medical|sleep|স্বাস্থ্য|ফিটনেস/.test(lower)) {
+    return { theme: 'Health', mode: 'auto', reason: 'Health & wellness cues detected' };
+  }
+  if (/motivat|success|mindset|goal|dream|অনুপ্রেরণা|সফলতা|লক্ষ্য/.test(lower)) {
+    return { theme: 'Motivational', mode: 'auto', reason: 'Motivational theme cues detected' };
+  }
+  if (/story|tale|character|village|boy|girl|গল্প|কাহিনী|চরিত্র/.test(lower)) {
+    return { theme: 'Story', mode: 'auto', reason: 'Narrative storytelling cues detected' };
+  }
+  if (/sad|miss|love|heart|emotional|কষ্ট|ভালোবাসা|আবেগ/.test(lower)) {
+    return { theme: 'Emotional', mode: 'auto', reason: 'Emotional tone cues detected' };
+  }
+  return { theme: 'Creative', mode: 'auto', reason: 'Balanced creative visual theme selected' };
+}
+
+function resolveAutoVisualStyle(
+  visualStyle: VisualStylePreset | undefined,
+  skill: AgentSkillDefinition,
+  topic: string,
+): { style: Exclude<VisualStylePreset, 'Auto'>; mode: 'auto' | 'manual'; reason: string } {
+  if (visualStyle && visualStyle !== 'Auto') {
+    return { style: visualStyle, mode: 'manual', reason: `User selected ${visualStyle}` };
+  }
+  if (skill.id === 'stickman-animation') {
+    return { style: 'Stickman Story', mode: 'auto', reason: 'Aligned with Stickman Animation skill' };
+  }
+  if (skill.id === 'motion-graphics') {
+    return { style: 'Motion Graphics', mode: 'auto', reason: 'Aligned with Motion Graphics skill' };
+  }
+  const lower = topic.toLowerCase();
+  if (/documentary|history|fact|biography|তথ্যচিত্র|ইতিহাস/.test(lower)) {
+    return { style: 'Documentary', mode: 'auto', reason: 'Documentary visual pacing inferred' };
+  }
+  if (/explain|how|guide|steps|tutorial|ব্যাখ্যা/.test(lower)) {
+    return { style: 'Explainer', mode: 'auto', reason: 'Clear explainer visual structure inferred' };
+  }
+  if (/quote|poetry|typography|বাণী|কবিতা/.test(lower)) {
+    return { style: 'Typography Storytelling', mode: 'auto', reason: 'Typography-forward layout inferred' };
+  }
+  if (/cartoon|3d|2d|character|কার্টুন|অ্যানিমেশন/.test(lower)) {
+    return { style: '2D/3D Cartoon', mode: 'auto', reason: 'Character/cartoon styling inferred' };
+  }
+  return { style: 'Cinematic', mode: 'auto', reason: 'Cinematic emerald/gold storytelling style selected' };
+}
+
+function resolveAutoAudioAndEffects(params: {
+  voiceMode?: VoiceSelectionMode;
+  visualAssetsMode?: VisualAssetsMode;
+  musicSfxMode?: MusicSfxMode;
+  subtitlesMode?: SubtitlesMode;
+  transitionsMode?: TransitionsMode;
+  resolvedTheme: Exclude<ProjectTheme, 'Auto'>;
+  skill: AgentSkillDefinition;
+}) {
+  const store = loadStore();
+  const narrationState = getNarrationCredentialsState(store);
+
+  // Voice & Narration: strictly verify real configured credentials
+  let resolvedVoice: NarrationProviderId = 'none';
+  let voiceModeType: 'auto' | 'manual' = 'auto';
+  let voiceReason = 'Narration script & audio cue prepared; connect ElevenLabs/Cartesia in Settings for AI voice TTS';
+
+  if (params.voiceMode && params.voiceMode !== 'Auto') {
+    voiceModeType = 'manual';
+    resolvedVoice = params.voiceMode;
+    voiceReason = `User selected ${params.voiceMode}`;
+  } else if (narrationState.elevenlabs.configured && narrationState.elevenlabs.status !== 'error') {
+    resolvedVoice = 'elevenlabs';
+    voiceReason = 'Auto-selected configured ElevenLabs voice synthesis';
+  } else if (narrationState.cartesia.configured && narrationState.cartesia.status !== 'error') {
+    resolvedVoice = 'cartesia';
+    voiceReason = 'Auto-selected configured Cartesia voice synthesis';
+  }
+
+  // Visual Assets Mode
+  const resolvedAssets: Exclude<VisualAssetsMode, 'Auto'> =
+    params.visualAssetsMode && params.visualAssetsMode !== 'Auto'
+      ? params.visualAssetsMode
+      : params.skill.id === 'motion-graphics'
+        ? 'Vector & Kinetic'
+        : params.skill.id === 'foysal-ultra-fusion' || params.skill.id === 'stickman-animation'
+          ? 'Character & Scene'
+          : 'Gradient & Typography';
+
+  // Music & SFX Mode
+  const themeMusicMap: Record<Exclude<ProjectTheme, 'Auto'>, MusicStyle> = {
+    Religious: 'calm-strings-pad',
+    Tech: 'cinematic-drone',
+    Motivational: 'ambient-pad',
+    Creative: 'deep-space',
+    Emotional: 'rain',
+    Food: 'soft-hum',
+    Education: 'ambient-pad',
+    Story: 'nature',
+    Health: 'ocean',
+    Advertisement: 'cinematic-drone',
+  };
+  const resolvedMusic: MusicStyle =
+    params.musicSfxMode && params.musicSfxMode !== 'Auto'
+      ? params.musicSfxMode
+      : themeMusicMap[params.resolvedTheme] ?? 'ambient-pad';
+
+  // Subtitles Mode
+  const resolvedSubtitles =
+    params.subtitlesMode && params.subtitlesMode !== 'Auto'
+      ? params.subtitlesMode === 'enabled'
+      : true;
+
+  // Transitions Mode
+  const resolvedTransition: 'fade' | 'slide' | 'cut' | 'zoom' =
+    params.transitionsMode && params.transitionsMode !== 'Auto'
+      ? params.transitionsMode
+      : params.skill.id === 'motion-graphics'
+        ? 'cut'
+        : params.skill.id === 'foysal-ultra-fusion'
+          ? 'fade'
+          : 'slide';
+
+  return {
+    resolvedVoice,
+    voiceModeType,
+    voiceReason,
+    resolvedAssets,
+    assetsModeType: (params.visualAssetsMode && params.visualAssetsMode !== 'Auto' ? 'manual' : 'auto') as 'auto' | 'manual',
+    resolvedMusic,
+    musicModeType: (params.musicSfxMode && params.musicSfxMode !== 'Auto' ? 'manual' : 'auto') as 'auto' | 'manual',
+    resolvedSubtitles,
+    subtitlesModeType: (params.subtitlesMode && params.subtitlesMode !== 'Auto' ? 'manual' : 'auto') as 'auto' | 'manual',
+    resolvedTransition,
+    transitionsModeType: (params.transitionsMode && params.transitionsMode !== 'Auto' ? 'manual' : 'auto') as 'auto' | 'manual',
+  };
 }
 
 function extractJsonObject<T>(raw: string): T {
@@ -60,9 +390,16 @@ function clampTwoLines(text: string): string {
 export async function runMasterOrchestratorPlan(params: {
   topic: string;
   duration: DurationPreset;
-  aspectRatio: AspectRatio;
+  aspectRatio: AutoAspectRatio;
   language: ContentLanguage;
+  uiLanguage?: UILanguage;
   theme: ProjectTheme;
+  visualStyle?: VisualStylePreset;
+  voiceMode?: VoiceSelectionMode;
+  visualAssetsMode?: VisualAssetsMode;
+  musicSfxMode?: MusicSfxMode;
+  subtitlesMode?: SubtitlesMode;
+  transitionsMode?: TransitionsMode;
   srtOrNotes?: string;
   providerId?: string;
   modelId?: string;
@@ -74,13 +411,29 @@ export async function runMasterOrchestratorPlan(params: {
   modelId: string;
   latencyMs: number;
 }> {
-  const totalSec = parseDurationPresetToSec(params.duration);
   const selection = selectSkillForTopic({
     skillId: params.skillId,
     topic: params.topic,
     srtOrNotes: params.srtOrNotes,
   });
   const activeSkill = selection.skill;
+
+  const durRes = resolveAutoDuration(params.duration || 'Auto', params.topic, params.srtOrNotes);
+  const arRes = resolveAutoAspectRatio(params.aspectRatio || 'Auto', params.topic, activeSkill);
+  const langRes = resolveAutoLanguage(params.language || 'Auto', params.uiLanguage, params.topic, params.srtOrNotes);
+  const themeRes = resolveAutoTheme(params.theme || 'Auto', params.topic);
+  const styleRes = resolveAutoVisualStyle(params.visualStyle, activeSkill, params.topic);
+  const avRes = resolveAutoAudioAndEffects({
+    voiceMode: params.voiceMode,
+    visualAssetsMode: params.visualAssetsMode,
+    musicSfxMode: params.musicSfxMode,
+    subtitlesMode: params.subtitlesMode,
+    transitionsMode: params.transitionsMode,
+    resolvedTheme: themeRes.theme,
+    skill: activeSkill,
+  });
+
+  const totalSec = durRes.durationSec;
   const availableSkillSummary = getPublicSkillList()
     .map((s) => `- "${s.id}": ${s.nameBn} (${s.nameEn})`)
     .join('\n');
@@ -90,9 +443,9 @@ export async function runMasterOrchestratorPlan(params: {
       ? 4
       : activeSkill.id === 'stickman-animation'
         ? 3
-        : totalSec <= 20
+        : totalSec <= 25
           ? 4
-          : totalSec <= 60
+          : totalSec <= 65
             ? 6
             : 8;
 
@@ -143,7 +496,7 @@ export async function runMasterOrchestratorPlan(params: {
       ? `Auto-selected skill is "${activeSkill.id}". Only override "skillId" if the topic unmistakably fits one of the other registered skills below, and explain why in "skillReason":\n${availableSkillSummary}`
       : `User explicitly locked skillId "${activeSkill.id}". Do NOT override "skillId".`;
 
-  const systemInstruction = `You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, and QA sub-agents.
+  const systemInstruction = `You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, Audio, and QA sub-agents.
 
 ${buildSkillPromptFence(activeSkill)}
 
@@ -154,7 +507,7 @@ Return strictly valid JSON matching this schema:
   "skillId": "${activeSkill.id}",
   "skillReason": "One crisp sentence in Bengali (বাংলা) explaining why this skill fits the topic",
   ${skillSpecificSchemaHint}
-  "summary": "1-2 sentence production summary in the target language",
+  "summary": "1-2 sentence production summary in ${langRes.language}",
   "steps": [
     { "id": "st-1", "agent": "research", "title": "short step title", "description": "concise description" },
     { "id": "st-2", "agent": "script", "title": "...", "description": "..." },
@@ -168,34 +521,49 @@ Return strictly valid JSON matching this schema:
       "id": "sc-1",
       "title": "Scene title",
       "durationSec": 5,
-      "narration": "Voiceover/narration line in ${params.language}",
+      "narration": "Voiceover/narration line in ${langRes.language}",
       "onScreenText": "Concise on-screen display text obeying ACTIVE SKILL rules",
-      "subtitleText": "Subtitle/caption line obeying ACTIVE SKILL rules",
+      "arabicText": "Optional Arabic Ayah/Dua if religious topic",
+      "referenceText": "Optional reference (e.g. সূরা ইবরাহীম, ১৪:৭) if religious/quote topic",
+      "subtitleText": "Verbatim subtitle/caption line matching narration word-for-word (with [bracket] tags stripped)",
       "highlightedKeyword": "Single accent keyword if motion-graphics",
       "pose": "Pose table entry & movement if stickman-animation",
       "motionKeyframes": ["kf1: expression/pose change", "kf2: gesture/weight shift"],
       "audioCue": "Emotion, SFX source & music mood cue",
-      "camera": "zoom-in",
-      "visualPrompt": "Detailed visual + shot composition description obeying ACTIVE SKILL",
+      "camera": "zoom_in",
+      "transition": "${avRes.resolvedTransition}",
+      "textAnimation": "title_in_out",
+      "fx": "sparkles",
+      "look": "golden_hour",
+      "elements": [
+        { "type": "star", "animation": "pop", "x": 0.5, "y": 0.48, "size": 0.14 }
+      ],
+      "sfx": [
+        { "type": "whoosh_soft", "at": 0.1, "volume": 0.5 }
+      ],
+      "visualPrompt": "Detailed visual + shot composition description obeying ACTIVE SKILL & ${styleRes.style}",
       "backgroundType": "gradient",
       "backgroundColor": "${activeSkill.styleDefaults.backgroundColor || '#062018'}",
-      "accentColor": "${activeSkill.styleDefaults.accentColor || '#34D399'}",
-      "transition": "${activeSkill.id === 'motion-graphics' ? 'cut' : 'cut'}"
+      "accentColor": "${activeSkill.styleDefaults.accentColor || '#34D399'}"
     }
   ]
 }
-Allowed camera values: "static", "zoom-in", "zoom-out", "pan-left", "pan-right", "drift-up", "kinetic-pulse".
-Allowed transition values: "fade", "slide", "cut", "zoom".
-Ensure the sum of scene durationSec approximates ${totalSec} seconds across ~${defaultScenesForSkill} scenes (unless script/SRT lines dictate one scene per line under Foysal Ultra Fusion).
-Keep Bengali text natural, properly spelled with accurate যুক্তাক্ষর, and fully compliant with the ACTIVE SKILL.`;
+Use ONLY valid IDs from BORNO MOTION AGENT — COMPLETE CATALOG above for camera, transition, textAnimation, fx, look, elements[].type, elements[].animation, and sfx[].type.
+Ensure the sum of scene durationSec approximates ${totalSec} seconds across ~${defaultScenesForSkill} scenes (and NEVER drop or truncate provided script/SRT lines).
+Keep target language text natural and accurately spelled (including Bengali যুক্তাক্ষর when writing Bengali).`;
 
-  const prompt = `Create a complete multi-agent video production plan and scene storyboard following the ACTIVE SKILL.
-Topic: ${params.topic}
-Target Duration: ${totalSec} seconds (${params.duration})
-Aspect Ratio: ${params.aspectRatio || activeSkill.styleDefaults.aspectRatio || '9:16'}
-Content Language: ${params.language}
-Visual Theme: ${params.theme}
-${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 4000)}` : ''}`;
+  const prompt = `Create a complete multi-agent video production plan and scene storyboard following the ACTIVE SKILL and resolved AUTO production plan.
+Topic / Creative Brief: ${params.topic}
+Resolved Target Duration: ${totalSec} seconds (${durRes.mode.toUpperCase()} — ${durRes.reason})
+Resolved Aspect Ratio: ${arRes.aspectRatio} (${arRes.mode.toUpperCase()})
+Resolved Content Language: ${langRes.language} (${langRes.mode.toUpperCase()})
+Resolved Theme: ${themeRes.theme} (${themeRes.mode.toUpperCase()})
+Resolved Visual Style: ${styleRes.style} (${styleRes.mode.toUpperCase()})
+Visual Assets Plan: ${avRes.resolvedAssets}
+Music & SFX Plan: ${avRes.resolvedMusic}
+Default Transition: ${avRes.resolvedTransition}
+Subtitles Enabled: ${avRes.resolvedSubtitles ? 'Yes' : 'No'}
+${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}` : ''}`;
 
   const res = await generateWithUnifiedProvider({
     systemInstruction,
@@ -220,32 +588,100 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 4000)}`
   const modelPickedSkill =
     selection.mode === 'auto' && parsed.skillId ? getSkillById(parsed.skillId) : undefined;
   const finalSkill = modelPickedSkill || activeSkill;
+  const isCalmOrIslamic =
+    themeRes.theme === 'Religious' ||
+    themeRes.theme === 'Emotional' ||
+    /islam|quran|hadith|dua|allah|prayer|নবী|কুরআন|দোয়া|ইসলাম|নামাজ|হাদিস/i.test(params.topic);
 
   const taskId = `task-${Date.now().toString(36)}`;
-  const scenes: SceneItem[] = (parsed.proposedScenes ?? []).map((s, idx) => {
+  const rawScenes = parsed.proposedScenes ?? [];
+  const scenes: SceneItem[] = rawScenes.map((s, idx) => {
+    const durSec = Math.max(2, Math.min(60, Number(s.durationSec) || 5));
     const rawOnScreen = s.onScreenText || s.title || '';
     const clampedOnScreen = clampTwoLines(rawOnScreen);
     const narration = s.narration || '';
-    const subtitleText =
-      finalSkill.id === 'foysal-ultra-fusion'
-        ? (s.subtitleText || narration).trim()
-        : finalSkill.id === 'stickman-animation'
-          ? clampedOnScreen
-          : s.subtitleText || narration;
+    const rawSub = !avRes.resolvedSubtitles
+      ? ''
+      : finalSkill.id === 'stickman-animation'
+        ? clampedOnScreen
+        : (s.subtitleText || narration).trim();
+    const subtitleText = stripVoiceTags(rawSub);
+
+    const normalizedTransition =
+      params.transitionsMode && params.transitionsMode !== 'Auto'
+        ? params.transitionsMode
+        : finalSkill.id === 'motion-graphics'
+          ? 'cut'
+          : idx === rawScenes.length - 1
+            ? 'fade'
+            : normalizeTransitionId(s.transition || avRes.resolvedTransition);
+
+    const normalizedElements = Array.isArray(s.elements)
+      ? s.elements
+          .map((el) => {
+            const t = normalizeElementId(el?.type);
+            if (!t) return null;
+            return {
+              type: t,
+              animation: normalizeElementAnimId(el.animation),
+              ...(el.text ? { text: String(el.text) } : {}),
+              ...(el.label ? { label: String(el.label) } : {}),
+              x: Math.max(0.08, Math.min(0.92, Number(el.x) || 0.5)),
+              y: Math.max(0.15, Math.min(0.75, Number(el.y) || 0.48)),
+              size: Math.max(0.05, Math.min(0.45, Number(el.size) || 0.14)),
+              ...(el.color ? { color: String(el.color) } : {}),
+              start: Math.max(0, Math.min(durSec - 0.5, Number(el.start) || 0.2)),
+              end: Math.max(0.8, Math.min(durSec, Number(el.end) || durSec)),
+              ...(el.from != null ? { from: Number(el.from) } : {}),
+              ...(el.to != null ? { to: Number(el.to) } : {}),
+              ...(el.suffix ? { suffix: String(el.suffix) } : {}),
+              ...(el.value != null ? { value: Number(el.value) } : {}),
+            };
+          })
+          .filter((e): e is NonNullable<typeof e> => Boolean(e))
+      : undefined;
+
+    const normalizedSfx = Array.isArray(s.sfx)
+      ? s.sfx
+          .map((ev) => {
+            let t = normalizeSfxId(ev?.type);
+            if (!t) return null;
+            if (isCalmOrIslamic && SFX_NOT_ISLAMIC.has(t)) {
+              t = 'whoosh_soft';
+            }
+            return {
+              type: t,
+              at: Math.max(0, Math.min(durSec - 0.1, Number(ev.at) || 0.1)),
+              volume: Math.max(0.05, Math.min(1.2, Number(ev.volume) || 0.55)),
+              ...(ev.duration ? { duration: Number(ev.duration) } : {}),
+            };
+          })
+          .filter((e): e is NonNullable<typeof e> => Boolean(e))
+      : undefined;
+
+    const fxId = normalizeFxId(s.fx);
+    const lookId = normalizeSceneLookId(s.look);
 
     return {
       id: s.id || `sc-${idx + 1}`,
       title: s.title || `Scene ${idx + 1}`,
-      durationSec: Math.max(2, Math.min(60, Number(s.durationSec) || 5)),
+      durationSec: durSec,
       narration,
       onScreenText: clampedOnScreen,
+      ...(s.arabicText ? { arabicText: String(s.arabicText).trim() } : {}),
+      ...(s.referenceText ? { referenceText: String(s.referenceText).trim() } : {}),
       subtitleText,
-      camera: s.camera || 'zoom-in',
+      camera: normalizeCameraId(s.camera),
       visualPrompt: s.visualPrompt || '',
       backgroundType: 'gradient',
       backgroundColor: s.backgroundColor || finalSkill.styleDefaults.backgroundColor || '#062018',
       accentColor: s.accentColor || finalSkill.styleDefaults.accentColor || '#34D399',
-      transition: finalSkill.id === 'motion-graphics' ? 'cut' : s.transition || 'cut',
+      transition: normalizedTransition,
+      textAnimation: normalizeTextAnimId(s.textAnimation),
+      ...(fxId ? { fx: fxId, fxIntensity: Math.max(0.2, Math.min(2, Number(s.fxIntensity) || 1)) } : {}),
+      ...(lookId ? { look: lookId } : {}),
+      ...(normalizedElements && normalizedElements.length > 0 ? { elements: normalizedElements } : {}),
+      ...(normalizedSfx && normalizedSfx.length > 0 ? { sfx: normalizedSfx } : {}),
       ...(s.highlightedKeyword ? { highlightedKeyword: s.highlightedKeyword } : {}),
       ...(s.pose ? { pose: s.pose } : {}),
       ...(Array.isArray(s.motionKeyframes) && s.motionKeyframes.length > 0
@@ -255,18 +691,97 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 4000)}`
     };
   });
 
+  const isAutoProvider = !params.providerId || params.providerId.toLowerCase() === 'auto';
+  const autoDecisions: AutoDecisionRecord[] = [
+    {
+      key: 'duration',
+      mode: durRes.mode,
+      resolvedValue: `${scenes.reduce((acc, s) => acc + s.durationSec, 0)}s`,
+      reason: durRes.reason,
+    },
+    {
+      key: 'aspectRatio',
+      mode: arRes.mode,
+      resolvedValue: arRes.aspectRatio,
+      reason: arRes.reason,
+    },
+    {
+      key: 'visualStyle',
+      mode: styleRes.mode,
+      resolvedValue: styleRes.style,
+      reason: styleRes.reason,
+    },
+    {
+      key: 'theme',
+      mode: themeRes.mode,
+      resolvedValue: themeRes.theme,
+      reason: themeRes.reason,
+    },
+    {
+      key: 'language',
+      mode: langRes.mode,
+      resolvedValue: langRes.language,
+      reason: langRes.reason,
+    },
+    {
+      key: 'provider',
+      mode: isAutoProvider ? 'auto' : 'manual',
+      resolvedValue: `${res.providerName} (${res.modelId})`,
+      reason: isAutoProvider
+        ? 'Selected highest-priority configured provider matching capabilities'
+        : `User selected ${res.providerName}`,
+    },
+    {
+      key: 'voice',
+      mode: avRes.voiceModeType,
+      resolvedValue: avRes.resolvedVoice === 'none' ? 'Script + Ambience' : avRes.resolvedVoice,
+      reason: avRes.voiceReason,
+    },
+    {
+      key: 'assets',
+      mode: avRes.assetsModeType,
+      resolvedValue: avRes.resolvedAssets,
+      reason: `Paired ${avRes.resolvedAssets} with ${finalSkill.nameEn}`,
+    },
+    {
+      key: 'music',
+      mode: avRes.musicModeType,
+      resolvedValue: avRes.resolvedMusic,
+      reason: `Matched ${avRes.resolvedMusic} ambience to ${themeRes.theme} mood`,
+    },
+    {
+      key: 'subtitles',
+      mode: avRes.subtitlesModeType,
+      resolvedValue: avRes.resolvedSubtitles ? 'Enabled' : 'Disabled',
+      reason: avRes.resolvedSubtitles ? 'Timed captions synchronized to scenes' : 'Captions disabled',
+    },
+    {
+      key: 'transitions',
+      mode: avRes.transitionsModeType,
+      resolvedValue: avRes.resolvedTransition,
+      reason: `Default ${avRes.resolvedTransition} transition selected for pacing`,
+    },
+  ];
+
   return {
     plan: {
       taskId,
       topic: params.topic,
       summary: parsed.summary || params.topic,
       estimatedDurationSec: scenes.reduce((acc, s) => acc + s.durationSec, 0),
-      aspectRatio: params.aspectRatio || finalSkill.styleDefaults.aspectRatio || '9:16',
-      language: params.language,
-      theme: params.theme,
+      aspectRatio: arRes.aspectRatio,
+      language: langRes.language,
+      theme: themeRes.theme,
       skillId: finalSkill.id,
       skillName: finalSkill.nameBn,
       skillReason: parsed.skillReason?.trim() || selection.autoReasonBn,
+      resolvedVisualStyle: styleRes.style,
+      resolvedMusicStyle: avRes.resolvedMusic,
+      resolvedNarrationProvider: avRes.resolvedVoice,
+      resolvedSubtitlesEnabled: avRes.resolvedSubtitles,
+      resolvedTransition: avRes.resolvedTransition,
+      resolvedAssetsMode: avRes.resolvedAssets,
+      autoDecisions,
       ...(Array.isArray(parsed.characterBible) && parsed.characterBible.length > 0
         ? { characterBible: parsed.characterBible }
         : {}),

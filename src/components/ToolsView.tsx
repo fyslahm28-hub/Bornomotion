@@ -23,6 +23,7 @@ import {
   ensureMicPermissionOnDemand,
   saveExportedFileToDevice,
 } from '../utils/androidBridge';
+import { SelectDropdown } from './ui/SelectDropdown';
 
 interface ToolsViewProps {
   lang: UILanguage;
@@ -334,18 +335,17 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
                 className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
               />
             </div>
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">{copy.tools.aspectRatio}</label>
-              <select
-                value={imgAspect}
-                onChange={(e) => setImgAspect(e.target.value as AspectRatio)}
-                className="w-full min-h-[40px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                <option value="9:16">9:16 (Vertical)</option>
-                <option value="16:9">16:9 (Widescreen)</option>
-                <option value="1:1">1:1 (Square)</option>
-              </select>
-            </div>
+            <SelectDropdown<AspectRatio>
+              label={copy.tools.aspectRatio}
+              value={imgAspect}
+              onChange={(val) => setImgAspect(val)}
+              options={[
+                { value: '9:16', label: '9:16', sublabel: 'Vertical · Reels / Shorts' },
+                { value: '16:9', label: '16:9', sublabel: 'Widescreen · YouTube' },
+                { value: '1:1', label: '1:1', sublabel: 'Square · Feed' },
+                { value: '4:5', label: '4:5', sublabel: 'Portrait' },
+              ]}
+            />
           </div>
 
           {images.length > 0 && (
@@ -422,18 +422,19 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
                 className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 p-3 text-sm text-[#ECFDF5]"
               />
             </div>
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1">{copy.tools.language}</label>
-              <select
-                value={subLanguage}
-                onChange={(e) => setSubLanguage(e.target.value as ContentLanguage)}
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
-              >
-                <option value="Bengali">Bengali</option>
-                <option value="English">English</option>
-                <option value="Bengali+English">Bengali+English</option>
-              </select>
-            </div>
+            <SelectDropdown<ContentLanguage>
+              label={copy.tools.language}
+              value={subLanguage}
+              onChange={(val) => setSubLanguage(val)}
+              options={[
+                { value: 'Bengali', label: 'বাংলা (Bengali)' },
+                { value: 'English', label: 'English' },
+                { value: 'Bengali+English', label: 'বাংলা + English' },
+                { value: 'Hindi', label: 'हिन्दी (Hindi)' },
+                { value: 'Urdu', label: 'اردو (Urdu)' },
+                { value: 'Nepali', label: 'नेपाली (Nepali)' },
+              ]}
+            />
           </div>
 
           <button

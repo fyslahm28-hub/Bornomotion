@@ -1,14 +1,12 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Globe,
   KeyRound,
   Loader2,
   Server,
 } from 'lucide-react';
 import type { ClientLicenseState, UILanguage } from '../types/bornomotion';
 import {
-  LANGUAGE_OPTIONS,
   localizeLicenseError,
   t,
 } from '../i18n/translations';
@@ -32,6 +30,7 @@ import {
 } from '../utils/androidBridge';
 import { getAppCheckHeaders, getLastAppCheckDiagnostic } from '../firebaseAppCheck';
 import { BrandLogo } from './BrandLogo';
+import { LanguageSelector } from './ui/LanguageSelector';
 
 interface LicenseGateViewProps {
   lang: UILanguage;
@@ -249,20 +248,14 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
     <div className="flex-1 w-full flex flex-col min-h-0 bg-[#06140F] text-[#ECFDF5] px-3.5 py-2.5 sm:px-8 sm:py-5">
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-2.5 shrink-0 py-1">
         <BrandLogo size="sm" showTagline tagline={copy.tagline} />
-        <div className="relative inline-flex items-center shrink-0">
-          <Globe className="w-3.5 h-3.5 text-[#E5B84B] absolute start-2.5 pointer-events-none" />
-          <select
+        <div className="w-[122px] sm:w-[144px] shrink-0">
+          <LanguageSelector
             value={lang}
-            aria-label={copy.settings.interfaceLanguage}
-            onChange={(e) => onChangeLang(e.target.value as UILanguage)}
-            className="min-h-[36px] ps-7 pe-2.5 py-1 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/20 hover:border-[#E5B84B]/35 text-xs font-medium text-[#ECFDF5] cursor-pointer focus:outline-none focus:border-[#E5B84B]"
-          >
-            {LANGUAGE_OPTIONS.map((opt) => (
-              <option key={opt.code} value={opt.code}>
-                {opt.nativeName}
-              </option>
-            ))}
-          </select>
+            onChange={(nextLang) => onChangeLang(nextLang)}
+            compact
+            align="end"
+            ariaLabel={copy.settings.interfaceLanguage}
+          />
         </div>
       </header>
 

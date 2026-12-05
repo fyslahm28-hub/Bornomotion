@@ -46,8 +46,10 @@ export type ProjectType =
   | 'static-page';
 
 export type AspectRatio = '9:16' | '16:9' | '1:1' | '4:5';
+export type AutoAspectRatio = 'Auto' | AspectRatio;
 
 export type DurationPreset =
+  | 'Auto'
   | '15s'
   | '30s'
   | '45s'
@@ -58,7 +60,52 @@ export type DurationPreset =
   | '5m'
   | '10m';
 
-export type ContentLanguage = 'Bengali' | 'English' | 'Bengali+English';
+export type ContentLanguage =
+  | 'Auto'
+  | 'Bengali'
+  | 'English'
+  | 'Bengali+English'
+  | 'Hindi'
+  | 'Urdu'
+  | 'Nepali';
+
+export type VisualStylePreset =
+  | 'Auto'
+  | 'Cinematic'
+  | 'Motion Graphics'
+  | 'Documentary'
+  | '2D/3D Cartoon'
+  | 'Explainer'
+  | 'Typography Storytelling'
+  | 'Stickman Story';
+
+export type VoiceSelectionMode = 'Auto' | NarrationProviderId;
+export type VisualAssetsMode =
+  | 'Auto'
+  | 'Vector & Kinetic'
+  | 'Gradient & Typography'
+  | 'Character & Scene';
+export type MusicSfxMode = 'Auto' | MusicStyle;
+export type SubtitlesMode = 'Auto' | 'enabled' | 'disabled';
+export type TransitionsMode = 'Auto' | 'fade' | 'slide' | 'cut' | 'zoom';
+
+export interface AutoDecisionRecord {
+  key:
+    | 'duration'
+    | 'aspectRatio'
+    | 'visualStyle'
+    | 'theme'
+    | 'language'
+    | 'provider'
+    | 'voice'
+    | 'assets'
+    | 'music'
+    | 'subtitles'
+    | 'transitions';
+  mode: 'auto' | 'manual';
+  resolvedValue: string;
+  reason: string;
+}
 
 export type ProjectTheme =
   | 'Auto'
@@ -80,13 +127,48 @@ export type CameraMotion =
   | 'pan-left'
   | 'pan-right'
   | 'drift-up'
-  | 'kinetic-pulse';
+  | 'kinetic-pulse'
+  | 'zoom_in'
+  | 'zoom_out'
+  | 'pan_left_to_right'
+  | 'pan_right_to_left'
+  | 'tilt_up'
+  | 'tilt_down'
+  | 'ken_burns'
+  | 'parallax'
+  | 'orbit_slow'
+  | 'push_in_fast'
+  | 'crash_zoom'
+  | 'drift'
+  | 'roll'
+  | 'handheld'
+  | 'rack_focus'
+  | 'dolly_zoom'
+  | 'tilt_shift'
+  | 'speed_ramp'
+  | 'punch_in'
+  | 'jump_cut_zoom'
+  | 'whip_zoom'
+  | 'slow_mo_push'
+  | 'floating_3d'
+  | 'dutch_angle'
+  | 'stutter'
+  | 'bounce_zoom_beat'
+  | 'reverse_motion';
 
 export type CaptionStyle =
   | 'default'
   | 'word-highlight'
   | 'soft-slide-up'
-  | 'caption-box';
+  | 'caption-box'
+  | 'word_highlight'
+  | 'soft_slide_up'
+  | 'caption_box'
+  | 'zoom_punch'
+  | 'word_pop'
+  | 'word_grow'
+  | 'highlight_sweep'
+  | 'elastic';
 
 export type CaptionAlign = 'left' | 'center' | 'right';
 
@@ -101,9 +183,40 @@ export type MusicStyle =
   | 'forest'
   | 'soft-hum'
   | 'deep-space'
-  | 'calm-strings-pad';
+  | 'calm-strings-pad'
+  | 'ambient_pad'
+  | 'cinematic_drone'
+  | 'rain_ambience'
+  | 'night_crickets'
+  | 'soft_hum'
+  | 'deep_space'
+  | 'calm_strings_pad';
 
 export type NarrationProviderId = 'none' | 'elevenlabs' | 'cartesia';
+
+export interface SceneElementItem {
+  type: string;
+  animation?: string;
+  text?: string;
+  label?: string;
+  x?: number;
+  y?: number;
+  size?: number;
+  color?: string;
+  start?: number;
+  end?: number;
+  from?: number;
+  to?: number;
+  suffix?: string;
+  value?: number;
+}
+
+export interface SceneSfxItem {
+  type: string;
+  at?: number;
+  volume?: number;
+  duration?: number;
+}
 
 export interface SceneItem {
   id: string;
@@ -111,6 +224,8 @@ export interface SceneItem {
   durationSec: number;
   narration: string;
   onScreenText: string;
+  arabicText?: string;
+  referenceText?: string;
   subtitleText: string;
   camera: CameraMotion;
   visualPrompt: string;
@@ -118,7 +233,13 @@ export interface SceneItem {
   backgroundColor: string;
   accentColor?: string;
   mediaDataUrl?: string;
-  transition: 'fade' | 'slide' | 'cut' | 'zoom';
+  transition: string;
+  textAnimation?: string;
+  fx?: string;
+  fxIntensity?: number;
+  look?: string;
+  elements?: SceneElementItem[];
+  sfx?: SceneSfxItem[];
   highlightedKeyword?: string;
   pose?: string;
   motionKeyframes?: string[];
@@ -401,6 +522,13 @@ export interface AgentTaskPlan {
   skillId?: string;
   skillName?: string;
   skillReason?: string;
+  resolvedVisualStyle?: Exclude<VisualStylePreset, 'Auto'>;
+  resolvedMusicStyle?: MusicStyle;
+  resolvedNarrationProvider?: NarrationProviderId;
+  resolvedSubtitlesEnabled?: boolean;
+  resolvedTransition?: 'fade' | 'slide' | 'cut' | 'zoom';
+  resolvedAssetsMode?: Exclude<VisualAssetsMode, 'Auto'>;
+  autoDecisions?: AutoDecisionRecord[];
   characterBible?: SkillCharacterBibleEntry[];
   beats?: SkillBeatEntry[];
   posePlan?: SkillPosePlanEntry[];

@@ -57,17 +57,26 @@ export const PWAInstallButton: React.FC<{ lang: UILanguage }> = ({ lang }) => {
       </button>
 
       {showIosGuide && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-[#0B1F18] border border-emerald-500/25 p-5 space-y-3">
-            <div className="flex items-center justify-between">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 pt-safe pb-safe"
+          onClick={() => setShowIosGuide(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-[#0B1F18] border border-emerald-500/25 p-5 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#ECFDF5]">
-                <Smartphone className="w-4 h-4 text-emerald-400" />
+                <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>{copy.mobile.pwaInstall}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowIosGuide(false)}
-                className="p-1.5 rounded-lg bg-[#102A21] text-[#93B8AA] cursor-pointer"
+                aria-label={copy.common.close}
+                className="min-w-[44px] min-h-[44px] -me-2 flex items-center justify-center rounded-xl hover:bg-[#102A21] text-[#93B8AA] hover:text-[#ECFDF5] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

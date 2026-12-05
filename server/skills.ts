@@ -3,6 +3,7 @@ import type {
   BengaliFontFamily,
   PublicSkillSummary,
 } from '../src/types/bornomotion.ts';
+import { BORNO_AGENT_CATALOG_INSTRUCTIONS } from '../src/utils/bornoCatalog.ts';
 
 export interface AgentSkillDefinition extends PublicSkillSummary {
   fallbackCategory?: 'story' | 'info' | 'comedy';
@@ -358,5 +359,6 @@ export function buildSkillPromptFence(skill: AgentSkillDefinition): string {
     'Full Skill Specification:',
     skill.promptText,
     'END ACTIVE SKILL',
+    BORNO_AGENT_CATALOG_INSTRUCTIONS,
   ].join('\n');
 }

@@ -227,33 +227,37 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       type="button"
                       onClick={() => onDuplicateProject(proj.id, false)}
                       title="Duplicate Project"
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-[#102A21] text-[#93B8AA] hover:text-[#ECFDF5] cursor-pointer"
+                      aria-label="Duplicate Project"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#102A21] text-[#93B8AA] hover:text-[#ECFDF5] cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => onDuplicateProject(proj.id, true)}
                       title="Save as User Template"
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-[#102A21] text-[#93B8AA] hover:text-[#E5B84B] cursor-pointer"
+                      aria-label="Save as User Template"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#102A21] text-[#93B8AA] hover:text-[#E5B84B] cursor-pointer"
                     >
-                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      <BookmarkPlus className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleExportZip(proj)}
                       title="Export Project ZIP"
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-[#102A21] text-[#93B8AA] hover:text-emerald-300 cursor-pointer"
+                      aria-label="Export Project ZIP"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-[#102A21] text-[#93B8AA] hover:text-emerald-300 cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5" />
+                      <Download className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(proj.id)}
                       title="Delete Project"
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg hover:bg-red-950/60 text-[#93B8AA] hover:text-red-400 cursor-pointer"
+                      aria-label="Delete Project"
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl hover:bg-red-950/60 text-[#93B8AA] hover:text-red-400 cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>

@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useEffect, useState, useSyncExternalStore } from
 import {
   CheckCircle2,
   FolderKanban,
-  Globe,
   HardDriveDownload,
   Home,
   Loader2,
@@ -26,12 +25,12 @@ import type {
 } from './types/bornomotion';
 import {
   isRtlLanguage,
-  LANGUAGE_OPTIONS,
   t,
 } from './i18n/translations';
 import { HomeView } from './components/HomeView';
 import type { EditorTabId } from './components/EditorWorkspace';
 import { LicenseGateView } from './components/LicenseGateView';
+import { LanguageSelector } from './components/ui/LanguageSelector';
 
 // Heavy screens load on demand so first paint only carries the shell,
 // home and license gate. This is the main fix for slow first loading
@@ -606,20 +605,14 @@ export default function App() {
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <PWAInstallButton lang={lang} />
-          <div className="relative inline-flex items-center">
-            <Globe className="w-3.5 h-3.5 text-[#E5B84B] absolute start-3 pointer-events-none" />
-            <select
+          <div className="w-[122px] sm:w-[144px] shrink-0">
+            <LanguageSelector
               value={lang}
-              aria-label={copy.settings.interfaceLanguage}
-              onChange={(e) => handleChangeLanguage(e.target.value as UILanguage)}
-              className="min-h-[38px] ps-8 pe-3 py-1.5 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/20 hover:border-[#E5B84B]/35 text-xs font-medium text-[#ECFDF5] whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus:border-[#E5B84B]"
-            >
-              {LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {opt.nativeName}
-                </option>
-              ))}
-            </select>
+              onChange={(nextLang) => void handleChangeLanguage(nextLang)}
+              compact
+              align="end"
+              ariaLabel={copy.settings.interfaceLanguage}
+            />
           </div>
         </div>
       </header>
