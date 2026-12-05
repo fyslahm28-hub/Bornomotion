@@ -94,6 +94,7 @@ export function getLicenseFirestore(): Firestore | null {
       );
     const databaseId = readFirestoreDatabaseId();
     cachedDb = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+    cachedDb.settings({ ignoreUndefinedProperties: true });
     console.log('[BornoMotion LicenseStore] Firestore license mirror enabled.');
   } catch (err) {
     console.error(

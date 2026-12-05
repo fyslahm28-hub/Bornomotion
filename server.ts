@@ -145,7 +145,16 @@ async function startServer() {
     // In production, Firebase App Check attestation is strictly enforced with zero bypass
     if (sec.isProduction) {
       const appCheckToken = req.header('X-Firebase-AppCheck') || req.header('x-firebase-appcheck');
-      const verified = await verifyFirebaseAppCheckToken(appCheckToken);
+      let verified: { valid: boolean; reason?: string };
+      try {
+        verified = await verifyFirebaseAppCheckToken(appCheckToken);
+      } catch (err) {
+        // Never let an App Check verification failure crash the process.
+        verified = {
+          valid: false,
+          reason: err instanceof Error ? err.message : 'Firebase App Check verification failed.',
+        };
+      }
       if (!verified.valid) {
         return res.status(401).json({
           error: verified.reason || 'Unauthorized: Valid Firebase App Check token is required in production.',

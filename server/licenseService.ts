@@ -95,7 +95,10 @@ function readFirebaseConfigMeta() {
 function getFirebaseAdminAppInstance(): FirebaseAdminApp | null {
   const projectId = readFirebaseProjectId();
   if (!projectId) return null;
-  return getApps().length ? getApp() : initializeApp({ projectId });
+  // A named app (e.g. the Firestore license mirror) may exist without a
+  // default app; getApp() would throw app/no-app in that case.
+  const defaultApp = getApps().find((a) => a.name === '[DEFAULT]');
+  return defaultApp ?? initializeApp({ projectId });
 }
 
 function getFirebaseAdminAuthInstance() {
@@ -110,7 +113,15 @@ export async function verifyFirebaseAppCheckToken(
   if (!token || !token.trim()) {
     return { valid: false, reason: 'Missing X-Firebase-AppCheck attestation token.' };
   }
-  const app = getFirebaseAdminAppInstance();
+  let app: FirebaseAdminApp | null;
+  try {
+    app = getFirebaseAdminAppInstance();
+  } catch (err) {
+    return {
+      valid: false,
+      reason: err instanceof Error ? err.message : 'Firebase App Check verification failed.',
+    };
+  }
   if (!app) {
     return { valid: false, reason: 'Firebase project configuration is missing.' };
   }
