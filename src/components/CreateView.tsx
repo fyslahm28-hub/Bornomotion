@@ -50,6 +50,10 @@ import {
 import { SelectDropdown, type SelectOptionItem } from './ui/SelectDropdown';
 import { ProviderSelector } from './ui/ProviderSelector';
 import { SecretInput } from './ui/SecretInput';
+import {
+  extractBornoSceneJsonAttempt,
+  hydrateBornoSceneProjectIfNeeded,
+} from '../utils/bornoCatalog';
 
 interface CreateViewProps {
   lang: UILanguage;
@@ -438,6 +442,24 @@ export const CreateView: React.FC<CreateViewProps> = ({
         if (!isFiles && !rawCode.trim()) {
           throw new Error(copy.create.pasteOrSelectError);
         }
+
+        // Client-side validation for BornoMotion scene JSON so syntax errors or missing scenes show a clear Bengali error
+        if (!isFiles && rawCode.trim()) {
+          const attempt = extractBornoSceneJsonAttempt(rawCode);
+          if (attempt.isSceneJsonAttempt && attempt.errorBn) {
+            throw new Error(attempt.errorBn);
+          }
+        } else if (isFiles) {
+          for (const f of uploadedFiles) {
+            if (!f.isBinaryDataUrl && f.path.toLowerCase().endsWith('.json') && !f.path.toLowerCase().endsWith('package.json')) {
+              const attempt = extractBornoSceneJsonAttempt(f.content);
+              if (attempt.isSceneJsonAttempt && attempt.errorBn) {
+                throw new Error(`${f.path}: ${attempt.errorBn}`);
+              }
+            }
+          }
+        }
+
         res = await fetchWithRetry('/api/code/import-and-bundle', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -456,14 +478,24 @@ export const CreateView: React.FC<CreateViewProps> = ({
       }
 
       const bundle = data.bundle as BundledPreviewResult;
-      const project = data.project as BornoProject;
+      const rawProject = data.project as BornoProject;
+      const project =
+        rawProject?.projectType === 'bornomotion-scenes'
+          ? hydrateBornoSceneProjectIfNeeded(rawProject)
+          : rawProject;
+
+      if (project?.projectType === 'bornomotion-scenes' && project.scenes.length === 0) {
+        throw new Error(
+          'বর্ণমোশন JSON ফাইলে কোনো সিন (scenes) পাওয়া যায়নি। অন্তত ১টি সিন যোগ করুন।',
+        );
+      }
 
       if (!bundle.ok && bundle.diagnostics.length > 0) {
         const errText = bundle.diagnostics
           .map((d) => `${d.file}${d.line ? `:${d.line}` : ''} — ${d.message}`)
           .join('\n');
 
-        if (autoRepairEnabled) {
+        if (autoRepairEnabled && bundle.projectType !== 'bornomotion-scenes') {
           // Attempt automatic safe non-destructive repair via Debugging Agent
           const repRes = await fetch('/api/agent/repair', {
             method: 'POST',
@@ -490,8 +522,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
           diagnostics: errText,
         });
         setCodeError(errText);
-        // Still allow opening in editor if project was saved
-        if (project) {
+        // Still allow opening in editor if project was saved (except empty scene JSON)
+        if (project && project.projectType !== 'bornomotion-scenes') {
           onProjectCreatedAndPreview(project, bundle);
         }
         return;

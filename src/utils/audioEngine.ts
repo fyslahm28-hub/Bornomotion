@@ -706,26 +706,44 @@ export function playSfxSample(sfxType: string, volume = 0.65): void {
     sharedPreviewCtx = new AudioCtx();
     sharedNoiseBuf = makeNoise(sharedPreviewCtx, 20261205);
   }
-  if (sharedPreviewCtx.state === 'suspended') {
-    void sharedPreviewCtx.resume();
-  }
+  const ctx = sharedPreviewCtx;
   if (!sharedNoiseBuf) {
-    sharedNoiseBuf = makeNoise(sharedPreviewCtx, 20261205);
+    sharedNoiseBuf = makeNoise(ctx, 20261205);
   }
+  const noiseBuf = sharedNoiseBuf;
 
-  const master = sharedPreviewCtx.createGain();
-  master.gain.value = 1;
-  master.connect(sharedPreviewCtx.destination);
+  const triggerNow = () => {
+    try {
+      const master = ctx.createGain();
+      master.gain.value = 1;
+      master.connect(ctx.destination);
 
-  const snd: SynthContext = {
-    octx: sharedPreviewCtx,
-    master,
-    noise: sharedNoiseBuf,
+      const snd: SynthContext = {
+        octx: ctx,
+        master,
+        noise: noiseBuf,
+      };
+
+      const now = ctx.currentTime + 0.01;
+      const dur = SFX_BEDS.has(id) ? 2.2 : 0;
+      SFX_SYNTH[id](snd, now, Math.max(0.05, Math.min(1.5, volume)), dur, 42);
+    } catch {
+      // ignore if browser blocks audio before user gesture
+    }
   };
 
-  const now = sharedPreviewCtx.currentTime + 0.01;
-  const dur = SFX_BEDS.has(id) ? 2.2 : 0;
-  SFX_SYNTH[id](snd, now, Math.max(0.05, Math.min(1.5, volume)), dur, 42);
+  if (ctx.state === 'suspended') {
+    ctx
+      .resume()
+      .then(() => {
+        triggerNow();
+      })
+      .catch(() => {
+        // ignore if autoplay blocked
+      });
+  } else {
+    triggerNow();
+  }
 }
 
 /**
@@ -747,6 +765,9 @@ export class AmbientAudioController {
     if (!AudioCtx) return;
 
     this.ctx = new AudioCtx();
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.value = Math.max(0, Math.min(1, volume));
     this.masterGain.connect(this.ctx.destination);
@@ -764,6 +785,19 @@ export class AmbientAudioController {
     } else {
       this.createHarmonicPad(normStyle);
     }
+  }
+
+  public resumeIfSuspended() {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    if (sharedPreviewCtx && sharedPreviewCtx.state === 'suspended') {
+      void sharedPreviewCtx.resume().catch(() => {});
+    }
+  }
+
+  public isRunning(): boolean {
+    return Boolean(this.ctx && this.ctx.state !== 'closed' && this.activeStyle !== 'none');
   }
 
   public setVolume(volume: number) {

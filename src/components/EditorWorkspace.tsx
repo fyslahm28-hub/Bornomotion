@@ -63,12 +63,15 @@ import {
   EL_ANIMS,
   EL_LABELS,
   EL_TYPES,
+  extractBornoSceneJsonAttempt,
   FX_LABELS,
   FX_TYPES,
+  hydrateBornoSceneProjectIfNeeded,
   LOOK_LABELS,
   LOOKS,
   normalizeCameraId,
   normalizeCaptionStyleId,
+  normalizeImportedBornoSceneProject,
   normalizeTextAnimId,
   normalizeTransitionId,
   SFX_LABELS,
@@ -150,7 +153,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const canHighResExport = hasFeaturePermission(licenseState, 'exportQuality');
   const canVoiceover = hasFeaturePermission(licenseState, 'voiceoverStudio');
   const copy = t(lang);
-  const [project, setProject] = useState<BornoProject>(initialProject);
+  const [project, setProject] = useState<BornoProject>(() =>
+    hydrateBornoSceneProjectIfNeeded(initialProject),
+  );
   const [activeTab, setActiveTab] = useState<EditorTabId>(initialTab);
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -169,6 +174,16 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const audioControllerRef = useRef<AmbientAudioController | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const firedSfxKeysRef = useRef<Set<string>>(new Set());
+  const prevLoopTimeRef = useRef<number>(-1);
+
+  useEffect(() => {
+    const hydrated = hydrateBornoSceneProjectIfNeeded(initialProject);
+    setProject(hydrated);
+    setJsonText(JSON.stringify(hydrated, null, 2));
+    firedSfxKeysRef.current.clear();
+    prevLoopTimeRef.current = -1;
+  }, [initialProject.id]);
 
   // Export states
   const [exportQuality, setExportQuality] = useState<'720p' | '1080p' | '4K'>(
@@ -257,17 +272,86 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     return () => window.removeEventListener('message', onMsg);
   }, []);
 
-  // Scene Canvas Animation Loop + Web Audio sync
+  // Scene Canvas Animation Loop + Web Audio sync (ambient music + scheduled scene SFX cues)
   useEffect(() => {
-    if (isCodeRuntime || activeTab !== 'preview') return;
+    if (isCodeRuntime || activeTab !== 'preview') {
+      audioControllerRef.current?.stop();
+      return;
+    }
+
+    if (playing && project.audio.musicStyle !== 'none') {
+      if (!audioControllerRef.current) {
+        audioControllerRef.current = new AmbientAudioController();
+      }
+      if (
+        !audioControllerRef.current.isRunning() ||
+        audioControllerRef.current.getStyle() !== project.audio.musicStyle
+      ) {
+        audioControllerRef.current.start(project.audio.musicStyle, project.audio.musicVolume);
+      } else {
+        audioControllerRef.current.setVolume(project.audio.musicVolume);
+      }
+    } else {
+      audioControllerRef.current?.stop();
+    }
+
+    const unlockAudioOnGesture = () => {
+      audioControllerRef.current?.resumeIfSuspended();
+    };
+    window.addEventListener('pointerdown', unlockAudioOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockAudioOnGesture, { passive: true });
+
     let raf = 0;
     let last = performance.now();
+
+    const triggerScheduledSceneSfx = (timeSec: number) => {
+      if (!playing || project.scenes.length === 0) return;
+      if (timeSec < prevLoopTimeRef.current - 0.25) {
+        firedSfxKeysRef.current.clear();
+      }
+      prevLoopTimeRef.current = timeSec;
+
+      let sceneStart = 0;
+      const masterSfxVol = Math.max(0.05, Math.min(1, project.audio.sfxVolume ?? 0.75));
+      for (let sIdx = 0; sIdx < project.scenes.length; sIdx++) {
+        const sc = project.scenes[sIdx];
+        const dur = Math.max(1, sc.durationSec);
+        if (timeSec >= sceneStart && timeSec < sceneStart + dur) {
+          const localT = timeSec - sceneStart;
+          const cues =
+            Array.isArray(sc.sfx) && sc.sfx.length > 0
+              ? sc.sfx
+              : sc.audioCue || sc.soundEffect
+                ? [{ type: String(sc.audioCue || sc.soundEffect), at: 0.05, volume: 0.7 }]
+                : [];
+          for (let cIdx = 0; cIdx < cues.length; cIdx++) {
+            const cue = cues[cIdx];
+            if (!cue?.type || cue.type === 'none') continue;
+            const cueAt = Math.max(0, Math.min(dur - 0.05, Number(cue.at ?? 0.05)));
+            const key = `${sc.id || sIdx}:${cIdx}:${cue.type}`;
+            if (localT >= cueAt && localT <= cueAt + 0.45 && !firedSfxKeysRef.current.has(key)) {
+              firedSfxKeysRef.current.add(key);
+              const cueVol =
+                typeof cue.volume === 'number'
+                  ? cue.volume
+                  : typeof (cue as { vol?: number }).vol === 'number'
+                    ? (cue as { vol?: number }).vol!
+                    : 0.7;
+              playSfxSample(cue.type, cueVol * masterSfxVol);
+            }
+          }
+          break;
+        }
+        sceneStart += dur;
+      }
+    };
 
     const drawLoop = (now: number) => {
       const dt = (now - last) / 1000;
       last = now;
       setCurrentTime((prev) => {
         const next = playing ? (prev + dt) % totalDurationSec : prev;
+        triggerScheduledSceneSfx(next);
         const canvas = canvasRef.current;
         if (canvas) {
           const ctx = canvas.getContext('2d');
@@ -287,7 +371,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       raf = requestAnimationFrame(drawLoop);
     };
     raf = requestAnimationFrame(drawLoop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointerdown', unlockAudioOnGesture);
+      window.removeEventListener('keydown', unlockAudioOnGesture);
+    };
   }, [isCodeRuntime, activeTab, playing, project, totalDurationSec]);
 
   // Cleanup Web Audio on unmount
@@ -322,6 +410,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   };
 
   const handleRestart = () => {
+    firedSfxKeysRef.current.clear();
+    prevLoopTimeRef.current = -1;
     setCurrentTime(0);
     if (isCodeRuntime) {
       iframeRef.current?.contentWindow?.postMessage(
@@ -336,6 +426,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   };
 
   const handleSeek = (sec: number) => {
+    firedSfxKeysRef.current.clear();
+    prevLoopTimeRef.current = sec;
     setCurrentTime(sec);
     if (isCodeRuntime) {
       iframeRef.current?.contentWindow?.postMessage(
@@ -939,6 +1031,33 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   >
                     {copy.editor.animateWithAiBtn}
                   </button>
+                </div>
+              )}
+
+              {!isCodeRuntime && project.scenes.length === 0 && (
+                <div className="rounded-xl bg-red-950/50 border border-red-500/35 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-red-200">
+                  <div className="flex items-center gap-2 font-semibold text-red-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      বর্ণমোশন প্রজেক্টে কোনো সিন (scenes) পাওয়া যায়নি। সিন যোগ করতে বা JSON পরীক্ষা করতে নিচের বাটনে ক্লিক করুন।
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('scenes')}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 text-[#04120C] font-semibold cursor-pointer"
+                    >
+                      {copy.editor.tabs.scenes}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('json')}
+                      className="px-3 py-1.5 rounded-lg bg-[#102A21] border border-emerald-500/30 text-emerald-300 font-semibold cursor-pointer"
+                    >
+                      {copy.editor.tabs.json}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -2247,12 +2366,43 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    const attempt = extractBornoSceneJsonAttempt(jsonText);
+                    if (attempt.errorBn) {
+                      setJsonStatus({ ok: false, msg: attempt.errorBn });
+                      return;
+                    }
                     try {
-                      const parsed = JSON.parse(jsonText) as BornoProject;
-                      setProject(parsed);
+                      const rawObj = JSON.parse(jsonText) as Record<string, unknown>;
+                      const normalized = normalizeImportedBornoSceneProject(rawObj, {
+                        fallbackName: project.name,
+                      });
+                      const nextProj: BornoProject = {
+                        ...project,
+                        ...(rawObj as Partial<BornoProject>),
+                        id: project.id,
+                        name: normalized.name || project.name,
+                        description: normalized.description || project.description,
+                        projectType: 'bornomotion-scenes',
+                        entryFile: 'project.json',
+                        theme: normalized.theme || project.theme,
+                        language: normalized.language || project.language,
+                        visual: normalized.visual,
+                        audio: normalized.audio,
+                        scenes: normalized.scenes,
+                      };
+                      setProject(nextProj);
+                      setJsonText(JSON.stringify(nextProj, null, 2));
+                      firedSfxKeysRef.current.clear();
+                      prevLoopTimeRef.current = -1;
                       setJsonStatus({ ok: true, msg: copy.editor.appliedJson });
                     } catch (err) {
-                      setJsonStatus({ ok: false, msg: err instanceof Error ? err.message : 'Invalid JSON' });
+                      setJsonStatus({
+                        ok: false,
+                        msg:
+                          err instanceof Error
+                            ? `JSON সিনট্যাক্স ত্রুটি: ${err.message}`
+                            : 'JSON ফরম্যাটটি সঠিক নয়।',
+                      });
                     }
                   }}
                   className="min-h-[36px] px-3.5 rounded-lg bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"

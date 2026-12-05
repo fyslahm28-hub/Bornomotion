@@ -2,6 +2,14 @@
  * Borno Motion Agent — Complete Catalog + Instructions + Normalization Helpers
  * Shared across Server (AI Agent / Orchestrator) and Client (Audio Engine, Canvas Engine, Editor).
  */
+import type {
+  AspectRatio,
+  ContentLanguage,
+  ProjectAudioSettings,
+  ProjectTheme,
+  ProjectVisualSettings,
+  SceneItem,
+} from '../types/bornomotion';
 
 export const SFX_TYPES = [
   'whoosh', 'whoosh_soft', 'ding', 'chime', 'bell', 'drop', 'water', 'wind', 'birds', 'rain',
@@ -332,7 +340,19 @@ export function normalizeCameraId(raw: string | undefined | null): CameraCatalog
 
 export function normalizeTransitionId(raw: string | undefined | null): TransitionCatalogId {
   const s = String(raw || '').trim().toLowerCase();
-  if (s === 'slide') return 'slide_left';
+  const aliasMap: Record<string, TransitionCatalogId> = {
+    slide: 'slide_left',
+    'slide-left': 'slide_left',
+    'slide-right': 'slide_right',
+    'slide-up': 'slide_up',
+    'slide-down': 'slide_down',
+    zoom: 'zoom',
+    'zoom-in': 'zoom',
+    'zoom-out': 'zoom',
+    'cross-fade': 'dissolve',
+    crossfade: 'dissolve',
+  };
+  if (aliasMap[s]) return aliasMap[s];
   const underscored = s.replace(/-/g, '_') as TransitionCatalogId;
   if ((TRANSITIONS as readonly string[]).includes(underscored)) {
     return underscored;
@@ -345,7 +365,22 @@ export function normalizeTextAnimId(raw: string | undefined | null): TextAnimCat
   if ((TEXT_ANIMS as readonly string[]).includes(s)) {
     return s as TextAnimCatalogId;
   }
-  const underscored = s.toLowerCase().replace(/-/g, '_') as TextAnimCatalogId;
+  const lower = s.toLowerCase();
+  const aliasMap: Record<string, TextAnimCatalogId> = {
+    'fade-in': 'fade',
+    fade_in: 'fade',
+    'fade-up': 'fade_up',
+    'slide-up': 'slide_up',
+    'slide-down': 'slide_down',
+    'slide-left': 'slide_left',
+    'slide-right': 'slide_right',
+    'zoom-in': 'zoom_in',
+    'zoom-out': 'zoom_out_fade',
+    zoom_out: 'zoom_out_fade',
+    'title-in-out': 'title_in_out',
+  };
+  if (aliasMap[lower]) return aliasMap[lower];
+  const underscored = lower.replace(/-/g, '_') as TextAnimCatalogId;
   if ((TEXT_ANIMS as readonly string[]).includes(underscored)) {
     return underscored;
   }
@@ -363,6 +398,10 @@ export function normalizeCaptionStyleId(raw: string | undefined | null): Caption
     'word-pop': 'word_pop',
     'word-grow': 'word_grow',
     'highlight-sweep': 'highlight_sweep',
+    fade: 'soft_slide_up',
+    slide_up: 'soft_slide_up',
+    'slide-up': 'soft_slide_up',
+    pop: 'word_pop',
   };
   if (aliasMap[s]) return aliasMap[s];
   const underscored = s.replace(/-/g, '_') as CaptionStyleCatalogId;
@@ -394,6 +433,23 @@ export function normalizeMusicStyleId(raw: string | undefined | null): (typeof M
 
 export function normalizeSfxId(raw: string | undefined | null): SfxCatalogId | null {
   const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if (!s || s === 'none') return null;
+  const aliasMap: Record<string, SfxCatalogId> = {
+    soft_chime: 'chime',
+    chime_soft: 'chime',
+    gentle_chime: 'chime',
+    bell_chime: 'bell',
+    soft_bell: 'bell',
+    soft_whoosh: 'whoosh_soft',
+    whoosh_gentle: 'whoosh_soft',
+    swoosh: 'whoosh_soft',
+    ding_soft: 'ding',
+    pop_soft: 'ui_pop',
+    birds_chirp: 'birds',
+    rain_soft: 'rain',
+    water_flow: 'stream',
+  };
+  if (aliasMap[s]) return aliasMap[s];
   if ((SFX_TYPES as readonly string[]).includes(s)) {
     return s as SfxCatalogId;
   }
@@ -402,6 +458,22 @@ export function normalizeSfxId(raw: string | undefined | null): SfxCatalogId | n
 
 export function normalizeFxId(raw: string | undefined | null): FxCatalogId | null {
   const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if (!s || s === 'none') return null;
+  const aliasMap: Record<string, FxCatalogId> = {
+    particles: 'particles_burst',
+    particle: 'particles_burst',
+    particle_burst: 'particles_burst',
+    starfield: 'stars',
+    light_rays: 'god_rays',
+    sun_rays: 'rays',
+    fog: 'fog_ground',
+    leaves: 'falling_leaves',
+    grid: 'neon_grid',
+    bokeh_lights: 'bokeh',
+    sparkle: 'sparkles',
+    flower_petals: 'petals',
+  };
+  if (aliasMap[s]) return aliasMap[s];
   if ((FX_TYPES as readonly string[]).includes(s)) {
     return s as FxCatalogId;
   }
@@ -410,6 +482,17 @@ export function normalizeFxId(raw: string | undefined | null): FxCatalogId | nul
 
 export function normalizeElementId(raw: string | undefined | null): ElementCatalogId | null {
   const s = String(raw || '').trim().toLowerCase().replace(/-/g, '_');
+  if (!s || s === 'none') return null;
+  const aliasMap: Record<string, ElementCatalogId> = {
+    star_8: 'star',
+    star_5: 'star5',
+    moon: 'crescent',
+    crescent_moon: 'crescent',
+    stickman: 'stick_figure',
+    tick: 'check',
+    checkmark: 'check',
+  };
+  if (aliasMap[s]) return aliasMap[s];
   if ((EL_TYPES as readonly string[]).includes(s)) {
     return s as ElementCatalogId;
   }
@@ -421,7 +504,7 @@ export function normalizeElementAnimId(raw: string | undefined | null): ElementA
   if ((EL_ANIMS as readonly string[]).includes(s)) {
     return s as ElementAnimCatalogId;
   }
-  return 'fade';
+  return 'pop';
 }
 
 export function normalizeSceneLookId(raw: string | undefined | null): SceneLookCatalogId | undefined {
@@ -430,6 +513,582 @@ export function normalizeSceneLookId(raw: string | undefined | null): SceneLookC
     return s as SceneLookCatalogId;
   }
   return undefined;
+}
+
+/**
+ * Checks if a parsed JSON object represents a BornoMotion Scene JSON project.
+ */
+export function isBornoSceneJsonObject(obj: unknown): obj is Record<string, any> {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  const rec = obj as Record<string, any>;
+  if (rec.projectType === 'bornomotion-scenes') return true;
+  if (Array.isArray(rec.scenes)) return true;
+  return false;
+}
+
+/**
+ * Inspects raw pasted text or file content to determine if it is an attempt to provide JSON
+ * (specifically BornoMotion Scene JSON) and returns either the parsed object or a clear Bengali error.
+ */
+export function extractBornoSceneJsonAttempt(rawText: string): {
+  isJsonAttempt: boolean;
+  isSceneJsonAttempt: boolean;
+  jsonString: string | null;
+  parsed?: Record<string, any>;
+  errorBn?: string;
+} {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) {
+    return { isJsonAttempt: false, isSceneJsonAttempt: false, jsonString: null };
+  }
+
+  let candidate = trimmed;
+  let fencedAsJson = false;
+
+  // Check if wrapped in a single markdown fence ```json ... ```
+  const singleFence = trimmed.match(/^```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)```\s*$/);
+  if (singleFence) {
+    const lang = (singleFence[1] || '').toLowerCase();
+    fencedAsJson = lang === 'json' || lang === 'jsonc';
+    candidate = singleFence[2].trim();
+  }
+
+  const mentionsSceneSignals =
+    /"bornomotion-scenes"|'bornomotion-scenes'|"scenes"\s*:|"onScreenText"\s*:|"subtitleText"\s*:|"durationSec"\s*:/i.test(
+      candidate,
+    );
+  const startsLikeJsonObj = candidate.startsWith('{');
+
+  if (!fencedAsJson && !startsLikeJsonObj && !mentionsSceneSignals) {
+    return { isJsonAttempt: false, isSceneJsonAttempt: false, jsonString: null };
+  }
+
+  // Guard against JSX/JS/CSS that starts with '{'
+  if (
+    !fencedAsJson &&
+    !mentionsSceneSignals &&
+    (/function\s+|const\s+|let\s+|import\s+|export\s+|=>/.test(candidate) ||
+      !/^\s*\{\s*"/.test(candidate))
+  ) {
+    return { isJsonAttempt: false, isSceneJsonAttempt: false, jsonString: null };
+  }
+
+  try {
+    const parsed = JSON.parse(candidate);
+    if (isBornoSceneJsonObject(parsed)) {
+      if (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0) {
+        return {
+          isJsonAttempt: true,
+          isSceneJsonAttempt: true,
+          jsonString: candidate,
+          parsed,
+          errorBn:
+            'JSON ফাইলে কোনো দৃশ্য (scenes) পাওয়া যায়নি। অন্তত ১টি বৈধ দৃশ্য (scene) থাকতে হবে।',
+        };
+      }
+      return {
+        isJsonAttempt: true,
+        isSceneJsonAttempt: true,
+        jsonString: candidate,
+        parsed,
+      };
+    }
+    return {
+      isJsonAttempt: true,
+      isSceneJsonAttempt: mentionsSceneSignals,
+      jsonString: candidate,
+      parsed: parsed && typeof parsed === 'object' ? parsed : undefined,
+      errorBn: mentionsSceneSignals
+        ? 'JSON ফাইলে কোনো দৃশ্য (scenes অ্যারে) পাওয়া যায়নি। দয়া করে বৈধ BornoMotion Scene JSON দিন।'
+        : undefined,
+    };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Invalid JSON syntax';
+    return {
+      isJsonAttempt: true,
+      isSceneJsonAttempt: mentionsSceneSignals || fencedAsJson || startsLikeJsonObj,
+      jsonString: candidate,
+      errorBn: `JSON কোডটি সঠিক নয় (Syntax Error: ${detail})। দয়া করে বৈধ BornoMotion Scene JSON দিন।`,
+    };
+  }
+}
+
+const DEFAULT_ELEMENT_POSITIONS: Array<{ x: number; y: number }> = [
+  { x: 0.5, y: 0.24 },
+  { x: 0.22, y: 0.28 },
+  { x: 0.78, y: 0.28 },
+  { x: 0.24, y: 0.66 },
+  { x: 0.76, y: 0.66 },
+];
+
+/**
+ * Normalizes a single scene object from any BornoMotion JSON schema variant, preserving all
+ * Bengali text, timing, camera, transition, elements, effects/fx, textAnimation, captionAnimation, and sfx/audioCue/soundEffect.
+ */
+export function normalizeImportedSceneItem(scRaw: Record<string, any>, idx: number) {
+  const sc = scRaw && typeof scRaw === 'object' ? scRaw : {};
+  const durationSec = Math.max(1, Number(sc.durationSec ?? sc.duration ?? 4) || 4);
+  const title = String(sc.title ?? sc.name ?? `দৃশ্য ${idx + 1}`).trim() || `দৃশ্য ${idx + 1}`;
+  const onScreenText = String(sc.onScreenText ?? sc.text ?? sc.heading ?? title);
+  const narration = String(
+    sc.narration ?? sc.voiceover ?? sc.script ?? sc.subtitleText ?? sc.subtitle ?? sc.caption ?? '',
+  );
+  const subtitleText = String(
+    sc.subtitleText ?? sc.subtitle ?? sc.caption ?? sc.narration ?? '',
+  );
+
+  // Normalize FX / Effects (supports string, array of strings, or array of objects under fx / effects / backgroundEffect)
+  const rawFxSources: unknown[] = [];
+  if (sc.fx !== undefined) rawFxSources.push(sc.fx);
+  if (sc.effects !== undefined) rawFxSources.push(sc.effects);
+  if (sc.backgroundEffect !== undefined) rawFxSources.push(sc.backgroundEffect);
+
+  const normalizedEffects: string[] = [];
+  for (const src of rawFxSources) {
+    const items = Array.isArray(src) ? src : [src];
+    for (const item of items) {
+      const rawId =
+        typeof item === 'string'
+          ? item
+          : item && typeof item === 'object'
+            ? (item as Record<string, any>).type ||
+              (item as Record<string, any>).id ||
+              (item as Record<string, any>).name ||
+              (item as Record<string, any>).fx
+            : '';
+      const norm = normalizeFxId(rawId);
+      if (norm && !normalizedEffects.includes(norm)) {
+        normalizedEffects.push(norm);
+      } else if (typeof rawId === 'string' && rawId.trim() && rawId.trim() !== 'none') {
+        const clean = rawId.trim().toLowerCase().replace(/-/g, '_');
+        if (!normalizedEffects.includes(clean)) {
+          normalizedEffects.push(clean);
+        }
+      }
+    }
+  }
+
+  // Normalize Elements (supports array of strings ["star", "crescent"] or array of objects [{ type: "star", ... }])
+  const rawElements = Array.isArray(sc.elements) ? sc.elements : [];
+  const normalizedElements = rawElements
+    .map((elRaw: unknown, elIdx: number) => {
+      const defaultPos = DEFAULT_ELEMENT_POSITIONS[elIdx % DEFAULT_ELEMENT_POSITIONS.length];
+      if (typeof elRaw === 'string') {
+        const normType = normalizeElementId(elRaw) || elRaw.trim().toLowerCase().replace(/-/g, '_');
+        if (!normType) return null;
+        return {
+          type: normType,
+          animation: 'pop',
+          x: defaultPos.x,
+          y: defaultPos.y,
+          size: 0.14,
+        };
+      }
+      if (elRaw && typeof elRaw === 'object') {
+        const obj = elRaw as Record<string, any>;
+        const rawType = obj.type ?? obj.element ?? obj.id ?? obj.name ?? 'star';
+        const normType =
+          normalizeElementId(rawType) || String(rawType).trim().toLowerCase().replace(/-/g, '_') || 'star';
+        return {
+          type: normType,
+          animation: normalizeElementAnimId(obj.animation ?? obj.anim ?? 'pop'),
+          text: obj.text !== undefined ? String(obj.text) : undefined,
+          label: obj.label !== undefined ? String(obj.label) : undefined,
+          x: typeof obj.x === 'number' ? obj.x : defaultPos.x,
+          y: typeof obj.y === 'number' ? obj.y : defaultPos.y,
+          size: typeof obj.size === 'number' ? obj.size : 0.14,
+          color: typeof obj.color === 'string' ? obj.color : undefined,
+          start: typeof obj.start === 'number' ? obj.start : undefined,
+          end: typeof obj.end === 'number' ? obj.end : undefined,
+          from: typeof obj.from === 'number' ? obj.from : undefined,
+          to: typeof obj.to === 'number' ? obj.to : undefined,
+          suffix: typeof obj.suffix === 'string' ? obj.suffix : undefined,
+          value: typeof obj.value === 'number' ? obj.value : undefined,
+        };
+      }
+      return null;
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  // Normalize SFX / audioCue / soundEffect (never drop audioCue or soundEffect!)
+  const rawSfxCandidates: unknown[] = [];
+  if (Array.isArray(sc.sfx)) rawSfxCandidates.push(...sc.sfx);
+  else if (sc.sfx) rawSfxCandidates.push(sc.sfx);
+  if (Array.isArray(sc.soundEffects)) rawSfxCandidates.push(...sc.soundEffects);
+  else if (sc.soundEffects) rawSfxCandidates.push(sc.soundEffects);
+  if (sc.soundEffect) rawSfxCandidates.push(sc.soundEffect);
+  if (sc.audioCue) rawSfxCandidates.push(sc.audioCue);
+
+  const normalizedSfx: Array<{ type: string; at: number; volume: number; duration?: number }> = [];
+  const seenSfxKeys = new Set<string>();
+
+  for (const cand of rawSfxCandidates) {
+    if (typeof cand === 'string') {
+      // Handle comma/slash separated or single string
+      const parts = cand
+        .split(/[,/]+/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      for (const part of parts) {
+        const norm = normalizeSfxId(part);
+        if (norm) {
+          const key = `${norm}@0.08`;
+          if (!seenSfxKeys.has(key)) {
+            seenSfxKeys.add(key);
+            normalizedSfx.push({ type: norm, at: 0.08, volume: 0.65 });
+          }
+        }
+      }
+    } else if (cand && typeof cand === 'object') {
+      const obj = cand as Record<string, any>;
+      const rawType = obj.type ?? obj.id ?? obj.sound ?? obj.name ?? obj.sfx;
+      const norm = normalizeSfxId(rawType);
+      if (norm) {
+        const at = typeof obj.at === 'number' ? Math.max(0, obj.at) : 0.08;
+        const volume = typeof obj.volume === 'number' ? Math.max(0.05, Math.min(1.5, obj.volume)) : 0.65;
+        const key = `${norm}@${at.toFixed(2)}`;
+        if (!seenSfxKeys.has(key)) {
+          seenSfxKeys.add(key);
+          normalizedSfx.push({
+            type: norm,
+            at,
+            volume,
+            ...(typeof obj.duration === 'number' ? { duration: obj.duration } : {}),
+          });
+        }
+      }
+    }
+  }
+
+  const primaryAudioCue =
+    normalizedSfx[0]?.type ||
+    (typeof sc.audioCue === 'string' ? sc.audioCue : undefined) ||
+    (typeof sc.soundEffect === 'string' ? sc.soundEffect : undefined);
+
+  const rawTransition = sc.transition ?? sc.transitions ?? 'fade';
+  const rawCamera = sc.camera ?? sc.cameraMotion ?? 'zoom-in';
+
+  return {
+    id: String(sc.id || `sc-${idx + 1}`),
+    title,
+    durationSec,
+    narration,
+    onScreenText,
+    ...(sc.arabicText ? { arabicText: String(sc.arabicText) } : {}),
+    ...(sc.referenceText ? { referenceText: String(sc.referenceText) } : {}),
+    subtitleText,
+    camera: rawCamera,
+    visualPrompt: String(sc.visualPrompt ?? sc.prompt ?? ''),
+    backgroundType: (sc.backgroundType === 'solid' ||
+    sc.backgroundType === 'image' ||
+    sc.backgroundType === 'video-frame'
+      ? sc.backgroundType
+      : 'gradient') as 'gradient' | 'solid' | 'image' | 'video-frame',
+    backgroundColor: String(sc.backgroundColor ?? sc.bgColor ?? '#062018'),
+    accentColor: String(sc.accentColor ?? sc.accent ?? '#34D399'),
+    ...(sc.mediaDataUrl ? { mediaDataUrl: String(sc.mediaDataUrl) } : {}),
+    transition: String(rawTransition),
+    textAnimation: String(sc.textAnimation ?? sc.textAnim ?? 'title_in_out'),
+    ...(sc.captionAnimation || sc.captionStyle
+      ? { captionAnimation: String(sc.captionAnimation ?? sc.captionStyle) }
+      : {}),
+    ...(normalizedEffects[0] ? { fx: normalizedEffects[0] } : {}),
+    ...(normalizedEffects.length > 0 ? { effects: normalizedEffects } : {}),
+    ...(typeof sc.fxIntensity === 'number' ? { fxIntensity: sc.fxIntensity } : {}),
+    ...(sc.look ? { look: normalizeSceneLookId(sc.look) || String(sc.look) } : {}),
+    ...(normalizedElements.length > 0 ? { elements: normalizedElements } : {}),
+    ...(normalizedSfx.length > 0 ? { sfx: normalizedSfx } : {}),
+    ...(sc.highlightedKeyword ? { highlightedKeyword: String(sc.highlightedKeyword) } : {}),
+    ...(sc.pose ? { pose: String(sc.pose) } : {}),
+    ...(Array.isArray(sc.motionKeyframes) ? { motionKeyframes: sc.motionKeyframes.map(String) } : {}),
+    ...(primaryAudioCue ? { audioCue: primaryAudioCue, soundEffect: primaryAudioCue } : {}),
+  };
+}
+
+/**
+ * Normalizes a full BornoMotion Scene JSON payload into a complete, ready-to-render BornoProject structure.
+ */
+export function normalizeImportedBornoSceneProject(
+  rawObj: Record<string, any>,
+  options?: {
+    id?: string;
+    fallbackName?: string;
+    overrideName?: string;
+    projectName?: string;
+    overrideAspectRatio?: AspectRatio;
+    aspectRatio?: AspectRatio;
+    files?: Array<{
+      path: string;
+      content: string;
+      language: any;
+      sizeBytes?: number;
+      isBinaryDataUrl?: boolean;
+      mimeType?: string;
+    }>;
+    sourceType?: 'paste' | 'file' | 'zip' | 'github' | 'url' | 'ai-code' | 'template' | 'prompt';
+    sourceOrigin?: string;
+  },
+): {
+  id: string;
+  name: string;
+  description: string;
+  projectType: 'bornomotion-scenes';
+  entryFile: string;
+  theme: ProjectTheme;
+  language: ContentLanguage;
+  createdAt: string;
+  updatedAt: string;
+  visual: ProjectVisualSettings;
+  audio: ProjectAudioSettings;
+  scenes: SceneItem[];
+  files: Array<{
+    path: string;
+    content: string;
+    language: any;
+    sizeBytes?: number;
+    isBinaryDataUrl?: boolean;
+    mimeType?: string;
+  }>;
+  checkpoints: any[];
+  importMeta: any;
+} {
+  const safeObj = rawObj && typeof rawObj === 'object' ? rawObj : {};
+  const rawScenes = Array.isArray(safeObj.scenes) ? safeObj.scenes : [];
+  const now = new Date().toISOString();
+  const scenes: SceneItem[] = rawScenes.map((sc: any, idx: number) =>
+    normalizeImportedSceneItem(sc, idx),
+  );
+  const rawVisual = (
+    safeObj.visual && typeof safeObj.visual === 'object' ? safeObj.visual : {}
+  ) as Record<string, any>;
+  const rawAudio = (
+    safeObj.audio && typeof safeObj.audio === 'object' ? safeObj.audio : {}
+  ) as Record<string, any>;
+
+  const resolvedTitle =
+    options?.overrideName?.trim() ||
+    options?.projectName?.trim() ||
+    (typeof safeObj.name === 'string' && safeObj.name.trim()) ||
+    (typeof rawVisual.title === 'string' && rawVisual.title.trim()) ||
+    options?.fallbackName?.trim() ||
+    'BornoMotion Scene Project';
+
+  const rawAr =
+    options?.overrideAspectRatio ||
+    options?.aspectRatio ||
+    rawVisual.aspectRatio ||
+    safeObj.aspectRatio ||
+    '9:16';
+  const aspectRatio: AspectRatio =
+    rawAr === '16:9' || rawAr === '1:1' || rawAr === '4:5' || rawAr === '9:16'
+      ? rawAr
+      : '9:16';
+
+  const hasAnySubtitleOrNarration = scenes.some((s) =>
+    Boolean(s.subtitleText?.trim() || s.narration?.trim()),
+  );
+  const captionEnabled =
+    typeof rawVisual.captionEnabled === 'boolean'
+      ? rawVisual.captionEnabled
+      : typeof safeObj.captionEnabled === 'boolean'
+        ? safeObj.captionEnabled
+        : hasAnySubtitleOrNarration || true;
+
+  const firstSceneCaptionAnim = scenes.find((s) => s.captionAnimation)?.captionAnimation;
+  const rawCaptionStyle =
+    rawVisual.captionStyle ||
+    rawVisual.captionAnimation ||
+    safeObj.captionStyle ||
+    safeObj.captionAnimation ||
+    firstSceneCaptionAnim ||
+    'word-highlight';
+
+  const visual: ProjectVisualSettings = {
+    title: resolvedTitle,
+    topic: String(rawVisual.topic ?? safeObj.topic ?? safeObj.description ?? resolvedTitle),
+    aspectRatio,
+    fps: (rawVisual.fps === 24 || safeObj.fps === 24 ? 24 : 30) as 24 | 30,
+    primaryColor: String(rawVisual.primaryColor ?? '#10B981'),
+    secondaryGoldColor: String(rawVisual.secondaryGoldColor ?? '#E5B84B'),
+    backgroundColor: String(rawVisual.backgroundColor ?? '#06140F'),
+    textColor: String(rawVisual.textColor ?? '#ECFDF5'),
+    accentColor: String(rawVisual.accentColor ?? '#34D399'),
+    highlightColor: String(rawVisual.highlightColor ?? '#FDE68A'),
+    autoColorPalette: Boolean(rawVisual.autoColorPalette ?? false),
+    captionEnabled,
+    captionSize: Number(rawVisual.captionSize) || 28,
+    captionBackground: String(rawVisual.captionBackground ?? 'rgba(6, 20, 15, 0.82)'),
+    captionTextColor: String(rawVisual.captionTextColor ?? '#ECFDF5'),
+    captionStyle: rawCaptionStyle as any,
+    captionAlign: (rawVisual.captionAlign === 'left' || rawVisual.captionAlign === 'right'
+      ? rawVisual.captionAlign
+      : 'center') as 'left' | 'center' | 'right',
+    // End card is enabled ONLY if explicitly set to true in the imported JSON so scene durations sum accurately
+    endCardEnabled: Boolean(rawVisual.endCardEnabled === true),
+    endCardText: String(rawVisual.endCardText ?? 'BornoMotion Studio দিয়ে তৈরি'),
+    endCardDurationSec: Number(rawVisual.endCardDurationSec) || 2,
+    logoDataUrl: typeof rawVisual.logoDataUrl === 'string' ? rawVisual.logoDataUrl : undefined,
+    logoPosition: (rawVisual.logoPosition === 'top-left' ||
+    rawVisual.logoPosition === 'bottom-left' ||
+    rawVisual.logoPosition === 'bottom-right'
+      ? rawVisual.logoPosition
+      : 'top-right') as 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
+    fontFamily: (rawVisual.fontFamily || safeObj.fontFamily || 'Hind Siliguri') as any,
+  };
+
+  const rawMusicStyle = rawAudio.musicStyle ?? safeObj.musicStyle ?? 'ambient-pad';
+  const audio: ProjectAudioSettings = {
+    narrationProvider: (rawAudio.narrationProvider === 'elevenlabs' ||
+    rawAudio.narrationProvider === 'cartesia'
+      ? rawAudio.narrationProvider
+      : 'none') as 'none' | 'elevenlabs' | 'cartesia',
+    voiceId: String(rawAudio.voiceId ?? ''),
+    voiceModel: String(rawAudio.voiceModel ?? ''),
+    voiceoverDataUrl:
+      typeof rawAudio.voiceoverDataUrl === 'string' ? rawAudio.voiceoverDataUrl : undefined,
+    voiceoverFileName:
+      typeof rawAudio.voiceoverFileName === 'string' ? rawAudio.voiceoverFileName : undefined,
+    musicStyle: rawMusicStyle as any,
+    musicVolume: typeof rawAudio.musicVolume === 'number' ? rawAudio.musicVolume : 0.35,
+    sfxVolume: typeof rawAudio.sfxVolume === 'number' ? rawAudio.sfxVolume : 0.6,
+    autoSfx: typeof rawAudio.autoSfx === 'boolean' ? rawAudio.autoSfx : true,
+    fadeOutEnabled: typeof rawAudio.fadeOutEnabled === 'boolean' ? rawAudio.fadeOutEnabled : true,
+    fadeStartSec: typeof rawAudio.fadeStartSec === 'number' ? rawAudio.fadeStartSec : 1.5,
+  };
+
+  const id =
+    options?.id ||
+    (typeof safeObj.id === 'string' && safeObj.id.trim()) ||
+    `bm-scene-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+
+  const serializedJson = JSON.stringify(
+    {
+      name: resolvedTitle,
+      description: safeObj.description || '',
+      projectType: 'bornomotion-scenes',
+      entryFile: 'project.json',
+      theme: safeObj.theme || 'Creative',
+      language: safeObj.language || 'Bengali',
+      visual,
+      audio,
+      scenes,
+    },
+    null,
+    2,
+  );
+
+  const files =
+    options?.files && options.files.length > 0
+      ? options.files.map((f) =>
+          f.path.replace(/^\/+/, '') === 'project.json' ? { ...f, content: serializedJson } : f,
+        )
+      : [{ path: 'project.json', content: serializedJson, language: 'json' as const }];
+
+  return {
+    id,
+    name: resolvedTitle,
+    description:
+      (typeof safeObj.description === 'string' && safeObj.description.trim()) ||
+      `Imported BornoMotion Scene JSON (${scenes.length} scenes)`,
+    projectType: 'bornomotion-scenes' as const,
+    entryFile: 'project.json',
+    theme: (safeObj.theme || 'Creative') as ProjectTheme,
+    language: (safeObj.language || 'Bengali') as ContentLanguage,
+    createdAt: typeof safeObj.createdAt === 'string' ? safeObj.createdAt : now,
+    updatedAt: now,
+    visual,
+    audio,
+    scenes,
+    files,
+    checkpoints: [
+      {
+        id: `chk-import-${Date.now().toString(36)}`,
+        createdAt: now,
+        label: 'Initial Scene JSON Import',
+        author: 'system' as const,
+        summary: `Imported BornoMotion Scene JSON (${scenes.length} scenes, ${aspectRatio})`,
+        snapshot: {
+          projectType: 'bornomotion-scenes' as const,
+          entryFile: 'project.json',
+          scenes: structuredClone(scenes),
+          files: structuredClone(files),
+          visual: structuredClone(visual),
+          audio: structuredClone(audio),
+        },
+      },
+    ],
+    importMeta: {
+      sourceType: options?.sourceType || 'paste',
+      sourceOrigin: options?.sourceOrigin,
+      detectedFramework: 'BornoMotion Scene JSON',
+      isStaticContent: false,
+      dependencies: {},
+      warnings: [],
+    },
+  };
+}
+
+/**
+ * Ensures any BornoProject whose projectType is 'bornomotion-scenes' (or that has a scene JSON in project.files)
+ * has its scenes, visual, and audio fully hydrated and normalized.
+ */
+export function hydrateBornoSceneProjectIfNeeded<T extends Record<string, any>>(project: T): T {
+  if (!project || typeof project !== 'object') {
+    return project;
+  }
+
+  // If project already has scenes, normalize each scene item so elements/effects/sfx/audioCue are never dropped
+  if (Array.isArray(project.scenes) && project.scenes.length > 0) {
+    const normalizedScenes = project.scenes.map((sc: any, idx: number) =>
+      normalizeImportedSceneItem(sc, idx),
+    );
+    return {
+      ...project,
+      scenes: normalizedScenes,
+    };
+  }
+
+  // If project has scenes: [] (for example from an un-reloaded server or raw file import), look inside project.files
+  const files: Array<{ path: string; content: string; language?: any }> = Array.isArray(
+    project.files,
+  )
+    ? project.files
+    : [];
+  const jsonFile =
+    files.find((f) => f.path.replace(/^\/+/, '').toLowerCase().endsWith('project.json')) ||
+    files.find((f) => f.path.toLowerCase().endsWith('.json'));
+
+  if (jsonFile && typeof jsonFile.content === 'string') {
+    const attempt = extractBornoSceneJsonAttempt(jsonFile.content);
+    if (
+      attempt.parsed &&
+      isBornoSceneJsonObject(attempt.parsed) &&
+      Array.isArray(attempt.parsed.scenes) &&
+      attempt.parsed.scenes.length > 0
+    ) {
+      const norm = normalizeImportedBornoSceneProject(attempt.parsed, {
+        id: project.id,
+        projectName: project.name,
+        files: project.files,
+        sourceType: project.importMeta?.sourceType || 'paste',
+        sourceOrigin: project.importMeta?.sourceOrigin,
+      });
+      return {
+        ...project,
+        name: norm.name,
+        description: norm.description,
+        projectType: 'bornomotion-scenes',
+        entryFile: project.entryFile || 'project.json',
+        theme: norm.theme,
+        language: norm.language,
+        visual: norm.visual,
+        audio: norm.audio,
+        scenes: norm.scenes,
+      };
+    }
+  }
+
+  return project;
 }
 
 export const BORNO_AGENT_CATALOG_INSTRUCTIONS = `

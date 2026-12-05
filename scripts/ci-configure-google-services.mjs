@@ -115,7 +115,7 @@ function readExistingObject() {
 }
 
 function writeNormalized(parsed) {
-  const withDebug = process.env.CI === 'true' ? ensureDebugClientVariant(parsed) : parsed;
+  const withDebug = ensureDebugClientVariant(parsed);
   fs.writeFileSync(TARGET_PATH, JSON.stringify(withDebug, null, 2) + '\n', { mode: 0o600 });
 }
 
@@ -129,9 +129,7 @@ if (rawSecret) {
 
   const existingObj = readExistingObject();
   if (existingObj) {
-    if (process.env.CI === 'true') {
-      writeNormalized(existingObj);
-    }
+    writeNormalized(existingObj);
     console.log(
       '::warning::GOOGLE_SERVICES_JSON_BASE64 secret could not be parsed as valid google-services.json; keeping existing android/app/google-services.json from repository.',
     );
@@ -146,9 +144,7 @@ if (rawSecret) {
 
 const existingObj = readExistingObject();
 if (existingObj) {
-  if (process.env.CI === 'true') {
-    writeNormalized(existingObj);
-  }
+  writeNormalized(existingObj);
   console.log('android/app/google-services.json present and valid in repository.');
   process.exit(0);
 }

@@ -751,7 +751,7 @@ function drawCatalogCaptions(
   if (!cleanText) return;
 
   const u = Math.min(W, H) / 1080;
-  const style = normalizeCaptionStyleId(visual.captionStyle);
+  const style = normalizeCaptionStyleId(scene.captionAnimation || visual.captionStyle);
   const capSize = Math.round((visual.captionSize || 34) * (W / 720));
   const font = `600 ${capSize}px "${visual.fontFamily}", "Noto Sans Bengali", sans-serif`;
 
@@ -947,17 +947,27 @@ function drawSingleScene(
   ctx.fillStyle = orb;
   ctx.fillRect(0, 0, width, height);
 
-  // Catalog Background FX (93 effects)
-  drawProceduralFx(
-    ctx,
-    scene.fx,
-    width,
-    height,
-    localTime,
-    accent,
-    scene.fxIntensity ?? 1,
-    hashStr(`${scene.id}:${scene.fx || 'fx'}:${sceneIdx}`),
-  );
+  // Catalog Background FX (93 effects — supports single fx or multiple effects array)
+  const fxList =
+    Array.isArray(scene.effects) && scene.effects.length > 0
+      ? scene.effects
+      : scene.fx
+        ? [scene.fx]
+        : [];
+  for (let fxIdx = 0; fxIdx < fxList.length; fxIdx++) {
+    const fxId = fxList[fxIdx];
+    if (!fxId || fxId === 'none') continue;
+    drawProceduralFx(
+      ctx,
+      fxId,
+      width,
+      height,
+      localTime,
+      accent,
+      scene.fxIntensity ?? 1,
+      hashStr(`${scene.id}:${fxId}:${sceneIdx}:${fxIdx}`),
+    );
+  }
 
   // Catalog Scene Look (9 colour grades)
   applySceneLook(ctx, scene.look, width, height);

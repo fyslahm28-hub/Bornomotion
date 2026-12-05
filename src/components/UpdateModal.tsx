@@ -205,7 +205,12 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) =
           )}
 
           {/* Download Progress Bar */}
-          {(status === 'downloading' || status === 'paused' || status === 'verifying' || status === 'ready_to_install' || status === 'installing') && (
+          {(status === 'downloading' ||
+            status === 'paused' ||
+            status === 'verifying' ||
+            status === 'ready_to_install' ||
+            status === 'needs_permission' ||
+            status === 'installing') && (
             <div className="rounded-xl bg-[#06140F] border border-emerald-500/20 p-3.5 space-y-2">
               <div className="flex items-center justify-between text-[11px] font-mono-tabular">
                 <span className="text-[#ECFDF5] flex items-center gap-1.5">
@@ -217,14 +222,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) =
                   <span>
                     {status === 'verifying'
                       ? copy.updates.verifyingIntegrity
-                      : status === 'ready_to_install'
+                      : status === 'ready_to_install' || status === 'needs_permission'
                         ? copy.updates.readyToInstall
                         : status === 'installing'
                           ? copy.updates.installingNotice
                           : copy.updates.backgroundDownloading}
                   </span>
                 </span>
-                <span className="text-emerald-300 font-semibold">{progress.percent}%</span>
+                <span className="text-emerald-300 font-semibold">{progress.percent || 100}%</span>
               </div>
 
               <div className="h-2 w-full rounded-full bg-[#102A21] overflow-hidden">
@@ -365,12 +370,22 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) =
             </button>
           )}
 
+          {status === 'needs_permission' && (
+            <button
+              type="button"
+              onClick={() => void openInstallPermissionSettings()}
+              className="min-h-[42px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-[#E5B84B] hover:bg-[#ecc563] text-[#06140F] font-bold text-xs cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+              <span>{copy.updates.openPermissionSettings}</span>
+            </button>
+          )}
+
           {(status === 'ready_to_install' || status === 'installing') && (
             <button
               type="button"
-              disabled={status === 'installing'}
               onClick={() => void installUpdateNow()}
-              className="min-h-[42px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-[#E5B84B] hover:bg-[#ecc563] disabled:opacity-60 text-[#06140F] font-bold text-xs cursor-pointer"
+              className="min-h-[42px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 rounded-xl bg-[#E5B84B] hover:bg-[#ecc563] text-[#06140F] font-bold text-xs cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>{copy.updates.installNow}</span>

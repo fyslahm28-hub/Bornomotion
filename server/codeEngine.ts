@@ -7,6 +7,11 @@ import type {
   ProjectFile,
   ProjectType,
 } from '../src/types/bornomotion.ts';
+import {
+  extractBornoSceneJsonAttempt,
+  isBornoSceneJsonObject,
+  normalizeImportedBornoSceneProject,
+} from '../src/utils/bornoCatalog.ts';
 
 function inferLanguageFromPath(filePath: string): ProjectFile['language'] {
   const lower = filePath.toLowerCase();
@@ -29,6 +34,18 @@ function inferLanguageFromPath(filePath: string): ProjectFile['language'] {
 export function parseRawPastedCodeToFiles(rawText: string): ProjectFile[] {
   const text = rawText.trim();
   if (!text) return [];
+
+  // First check if the pasted text is a BornoMotion scene JSON (raw or inside markdown fence)
+  const sceneAttempt = extractBornoSceneJsonAttempt(text);
+  if (sceneAttempt.isSceneJsonAttempt) {
+    return [
+      {
+        path: 'project.json',
+        content: sceneAttempt.jsonString || text,
+        language: 'json',
+      },
+    ];
+  }
 
   // Check for multiple fenced markdown code blocks from Claude / ChatGPT / Gemini
   const fenceRegex = /```([a-zA-Z0-9_-]*)(?:\s+([^\n]+))?\n([\s\S]*?)```/g;
@@ -66,7 +83,7 @@ export function parseRawPastedCodeToFiles(rawText: string): ProjectFile[] {
           filePath = `script${idx > 0 ? idx + 1 : ''}.js`;
         } else if (b.lang === 'svg') {
           filePath = 'animation.svg';
-        } else if (b.lang === 'json') {
+        } else if (b.lang === 'json' || extractBornoSceneJsonAttempt(b.code).isSceneJsonAttempt) {
           filePath = b.code.includes('"dependencies"') ? 'package.json' : 'project.json';
         } else {
           filePath = `snippet-${idx + 1}.txt`;
@@ -92,7 +109,7 @@ export function parseRawPastedCodeToFiles(rawText: string): ProjectFile[] {
   if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
     try {
       const obj = JSON.parse(trimmed) as Record<string, unknown>;
-      if (Array.isArray(obj.scenes) && obj.visual) {
+      if (isBornoSceneJsonObject(obj)) {
         return [{ path: 'project.json', content: trimmed, language: 'json' }];
       }
       return [{ path: 'data.json', content: trimmed, language: 'json' }];
@@ -197,10 +214,22 @@ export function detectProjectStructure(files: ProjectFile[]): {
     .map((f) => f.content)
     .join('\n');
 
-  // Check BornoMotion JSON
-  const bmJson = normalized.find(
-    (f) => f.path === 'project.json' && f.content.includes('"scenes"') && f.content.includes('"visual"'),
-  );
+  // Check BornoMotion JSON (project.json or any .json file containing scene JSON structure)
+  const bmJson =
+    normalized.find(
+      (f) =>
+        !f.isBinaryDataUrl &&
+        (f.path.toLowerCase().endsWith('project.json') || f.path.toLowerCase().endsWith('.json')) &&
+        !f.path.toLowerCase().endsWith('package.json') &&
+        !f.path.toLowerCase().endsWith('tsconfig.json') &&
+        extractBornoSceneJsonAttempt(f.content).isSceneJsonAttempt,
+    ) ??
+    normalized.find(
+      (f) =>
+        !f.isBinaryDataUrl &&
+        f.path === 'project.json' &&
+        (f.content.includes('"scenes"') || f.content.includes('"bornomotion-scenes"')),
+    );
   if (bmJson) {
     return {
       projectType: 'bornomotion-scenes',
@@ -444,6 +473,85 @@ export async function bundleProjectForSandbox(params: {
       assetMap[`./${f.path}`] = f.content;
       assetMap[`/${f.path}`] = f.content;
     }
+  }
+
+  // Case 0: BornoMotion Scene JSON -> validate JSON & scenes, return native scene engine bundle metadata
+  if (detected.projectType === 'bornomotion-scenes') {
+    const jsonFile = files.find((f) => f.path === detected.entryFile) ?? files[0];
+    const attempt = extractBornoSceneJsonAttempt(jsonFile?.content ?? '');
+    if (attempt.errorBn || !attempt.parsed) {
+      diagnostics.push({
+        file: detected.entryFile,
+        message:
+          attempt.errorBn ||
+          'বর্ণমোশন সিন JSON ফরম্যাটটি সঠিক নয় বা কোনো সিন (scenes) পাওয়া যায়নি।',
+        severity: 'error',
+      });
+      return {
+        ok: false,
+        projectType: 'bornomotion-scenes',
+        entryFile: detected.entryFile,
+        detectedFramework: detected.detectedFramework,
+        isStaticContent: false,
+        dependencies: detected.dependencies,
+        durationSec,
+        fps,
+        width,
+        height,
+        sandboxHtml: '',
+        diagnostics,
+        warnings: detected.warnings,
+      };
+    }
+
+    const normalizedSceneProj = normalizeImportedBornoSceneProject(attempt.parsed);
+    if (normalizedSceneProj.scenes.length === 0) {
+      diagnostics.push({
+        file: detected.entryFile,
+        message: 'বর্ণমোশন JSON ফাইলে কোনো সিন (scenes) পাওয়া যায়নি। অন্তত ১টি সিন যোগ করুন।',
+        severity: 'error',
+      });
+      return {
+        ok: false,
+        projectType: 'bornomotion-scenes',
+        entryFile: detected.entryFile,
+        detectedFramework: detected.detectedFramework,
+        isStaticContent: false,
+        dependencies: detected.dependencies,
+        durationSec,
+        fps,
+        width,
+        height,
+        sandboxHtml: '',
+        diagnostics,
+        warnings: detected.warnings,
+      };
+    }
+
+    const sceneSum = normalizedSceneProj.scenes.reduce((acc, s) => acc + s.durationSec, 0);
+    const totalSceneDur =
+      sceneSum + (normalizedSceneProj.visual.endCardEnabled ? 2.5 : 0);
+    const ar = normalizedSceneProj.visual.aspectRatio;
+    const resolvedWidth =
+      ar === '9:16' ? 720 : ar === '1:1' ? 1080 : ar === '4:5' ? 1080 : 1280;
+    const resolvedHeight =
+      ar === '9:16' ? 1280 : ar === '1:1' ? 1080 : ar === '4:5' ? 1350 : 720;
+
+    return {
+      ok: true,
+      projectType: 'bornomotion-scenes',
+      entryFile: detected.entryFile,
+      detectedFramework: detected.detectedFramework,
+      isStaticContent: false,
+      dependencies: detected.dependencies,
+      durationSec: Math.max(1, totalSceneDur),
+      fps: normalizedSceneProj.visual.fps,
+      width: resolvedWidth,
+      height: resolvedHeight,
+      sandboxHtml: '',
+      diagnostics,
+      warnings: detected.warnings,
+    };
   }
 
   // Case 1: Remotion or React TSX/JSX -> bundle in-memory with esbuild

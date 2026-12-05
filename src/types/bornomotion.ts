@@ -235,7 +235,9 @@ export interface SceneItem {
   mediaDataUrl?: string;
   transition: string;
   textAnimation?: string;
+  captionAnimation?: string;
   fx?: string;
+  effects?: string[];
   fxIntensity?: number;
   look?: string;
   elements?: SceneElementItem[];
@@ -244,6 +246,7 @@ export interface SceneItem {
   pose?: string;
   motionKeyframes?: string[];
   audioCue?: string;
+  soundEffect?: string;
 }
 
 export interface ProjectVisualSettings {

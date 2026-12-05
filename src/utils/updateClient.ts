@@ -160,7 +160,26 @@ export async function checkPostUpdateCompletion(): Promise<string | null> {
     if (parsed.versionCode && env.versionCode >= parsed.versionCode) {
       localStorage.removeItem(PENDING_UPDATE_TARGET_KEY);
       const label = `v${env.versionName} (${env.versionCode})`;
-      setState((prev) => ({ ...prev, postUpdateSuccessVersion: label }));
+      setState((prev) => ({
+        ...prev,
+        modalOpen: false,
+        minimized: false,
+        checkResult: prev.checkResult
+          ? {
+              ...prev.checkResult,
+              updateAvailable: false,
+              mandatoryEffective: false,
+              currentVersionCode: env.versionCode,
+              currentVersionName: env.versionName,
+            }
+          : null,
+        progress: {
+          ...prev.progress,
+          status: 'up_to_date',
+          percent: 100,
+        },
+        postUpdateSuccessVersion: label,
+      }));
       return label;
     }
   } catch {
@@ -304,19 +323,41 @@ export async function checkAppUpdates(options?: {
   }
 }
 
+let resumeListenersAttached = false;
+
+function ensureForegroundResumeListeners(): void {
+  if (resumeListenersAttached || typeof window === 'undefined') return;
+  resumeListenersAttached = true;
+
+  const onAppResume = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    void checkPostUpdateCompletion();
+    if (state.progress.status === 'needs_permission' || state.progress.status === 'ready_to_install') {
+      void refreshInstallPermissionOnResume();
+    }
+  };
+
+  window.addEventListener('focus', onAppResume);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onAppResume);
+  }
+}
+
 async function ensureNativeDownloadListener(): Promise<void> {
+  ensureForegroundResumeListeners();
   if (!isNativeAndroid() || nativeListenerCleanup) return;
   const handle = await getBornoNativePlugin().addListener('updateDownloadProgress', (event) => {
     const nativeStatus = event.status || 'downloading';
     const status = (nativeStatus === 'completed' ? 'verifying' : nativeStatus) as UpdateDownloadStatus;
+    const resolvedFilePath = event.filePath || state.progress.filePath;
     setState((prev) => ({
       ...prev,
       progress: {
         status,
-        downloadedBytes: Number(event.downloadedBytes) || 0,
+        downloadedBytes: Number(event.downloadedBytes) || prev.progress.downloadedBytes || 0,
         totalBytes: Number(event.totalBytes) || prev.manifest?.apkSizeBytes || 0,
-        percent: Number(event.percent) || 0,
-        filePath: event.filePath || prev.progress.filePath,
+        percent: status === 'verifying' ? 100 : Number(event.percent) || 0,
+        filePath: resolvedFilePath,
         errorMessage: event.errorMessage,
         canResume: true,
       },
@@ -324,8 +365,8 @@ async function ensureNativeDownloadListener(): Promise<void> {
       lastErrorMessage: status === 'error' ? event.errorMessage || 'Download error' : prev.lastErrorMessage,
     }));
 
-    if (status === 'verifying' && event.filePath) {
-      void verifyAndPrepareInstall(event.filePath).then((result) => {
+    if (status === 'verifying' && resolvedFilePath) {
+      void verifyAndPrepareInstall(resolvedFilePath).then((result) => {
         if (result?.valid && state.progress.status === 'ready_to_install') {
           return installUpdateNow();
         }
@@ -561,6 +602,7 @@ export async function cancelUpdateDownload(): Promise<void> {
 }
 
 export async function verifyAndPrepareInstall(explicitFilePath?: string): Promise<UpdateVerificationResult | null> {
+  ensureForegroundResumeListeners();
   const manifest = state.manifest;
   if (!manifest) return null;
 
@@ -579,6 +621,8 @@ export async function verifyAndPrepareInstall(explicitFilePath?: string): Promis
         const errCode = (result.errorCode as ClientUpdateState['lastErrorCode']) || 'invalid_apk';
         setState((prev) => ({
           ...prev,
+          modalOpen: true,
+          minimized: false,
           verification: result as UpdateVerificationResult,
           lastErrorCode: errCode,
           lastErrorMessage: result.reason || 'APK verification failed.',
@@ -590,16 +634,20 @@ export async function verifyAndPrepareInstall(explicitFilePath?: string): Promis
       const nextStatus: UpdateDownloadStatus = env.canRequestPackageInstalls ? 'ready_to_install' : 'needs_permission';
       setState((prev) => ({
         ...prev,
+        modalOpen: true,
+        minimized: false,
         verification: result as UpdateVerificationResult,
         lastErrorCode: env.canRequestPackageInstalls ? null : 'needs_permission',
         lastErrorMessage: null,
-        progress: { ...prev.progress, status: nextStatus, filePath },
+        progress: { ...prev.progress, status: nextStatus, percent: 100, filePath },
       }));
       return result as UpdateVerificationResult;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Verification failed.';
       setState((prev) => ({
         ...prev,
+        modalOpen: true,
+        minimized: false,
         lastErrorCode: 'invalid_apk',
         lastErrorMessage: msg,
         progress: { ...prev.progress, status: 'error', errorMessage: msg },
@@ -717,14 +765,18 @@ export async function refreshInstallPermissionOnResume(): Promise<void> {
   if (state.progress.status === 'needs_permission' && env.canRequestPackageInstalls && state.verification?.valid) {
     setState((prev) => ({
       ...prev,
+      modalOpen: true,
+      minimized: false,
       lastErrorCode: null,
       lastErrorMessage: null,
       progress: { ...prev.progress, status: 'ready_to_install' },
     }));
+    await installUpdateNow();
   }
 }
 
 export async function installUpdateNow(): Promise<void> {
+  ensureForegroundResumeListeners();
   const manifest = state.manifest;
   if (!manifest) return;
 
@@ -748,6 +800,8 @@ export async function installUpdateNow(): Promise<void> {
     try {
       setState((prev) => ({
         ...prev,
+        modalOpen: true,
+        minimized: false,
         progress: { ...prev.progress, status: 'installing' },
       }));
       const res = await getBornoNativePlugin().installVerifiedApk({
@@ -759,15 +813,44 @@ export async function installUpdateNow(): Promise<void> {
       if (res.needsPermission) {
         setState((prev) => ({
           ...prev,
+          modalOpen: true,
+          minimized: false,
           lastErrorCode: 'needs_permission',
           progress: { ...prev.progress, status: 'needs_permission' },
         }));
+        await openInstallPermissionSettings();
+        return;
       }
+
+      if (!res.started) {
+        const failReason = res.reason || 'Android Package Installer did not start.';
+        logClientDiagnostic('error', 'update.install_blocked', failReason);
+        setState((prev) => ({
+          ...prev,
+          modalOpen: true,
+          minimized: false,
+          lastErrorCode: 'invalid_apk',
+          lastErrorMessage: failReason,
+          progress: { ...prev.progress, status: 'error', errorMessage: failReason },
+        }));
+        return;
+      }
+
+      // Restore status to ready_to_install after a short delay so "Install Now" remains clickable if user dismisses OS prompt
+      setTimeout(() => {
+        setState((prev) =>
+          prev.progress.status === 'installing'
+            ? { ...prev, progress: { ...prev.progress, status: 'ready_to_install' } }
+            : prev,
+        );
+      }, 1500);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to launch Android Package Installer.';
       logClientDiagnostic('error', 'update.install', msg);
       setState((prev) => ({
         ...prev,
+        modalOpen: true,
+        minimized: false,
         lastErrorCode: 'invalid_apk',
         lastErrorMessage: msg,
         progress: { ...prev.progress, status: 'error', errorMessage: msg },

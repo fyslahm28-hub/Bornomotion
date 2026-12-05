@@ -12,8 +12,8 @@ import { validateExternalHttpsUrl } from './providerManager.ts';
 import { appendOwnerAuditLog } from './licenseService.ts';
 import { loadStore, saveStore } from './storage.ts';
 
-export const BUNDLED_APP_VERSION_NAME = '18.0.0';
-export const BUNDLED_APP_VERSION_CODE = 18;
+export const BUNDLED_APP_VERSION_NAME = '19.0.0';
+export const BUNDLED_APP_VERSION_CODE = 19;
 export const APP_PACKAGE_ID = 'com.bornomotion.studio';
 
 const RELEASES_DIR = path.resolve(process.cwd(), 'data', 'releases');

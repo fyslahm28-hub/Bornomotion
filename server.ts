@@ -32,6 +32,11 @@ import {
   parseRawPastedCodeToFiles,
 } from './server/codeEngine.ts';
 import {
+  extractBornoSceneJsonAttempt,
+  hydrateBornoSceneProjectIfNeeded,
+  normalizeImportedBornoSceneProject,
+} from './src/utils/bornoCatalog.ts';
+import {
   fetchGitHubProjectFiles,
   fetchPublicUrlSource,
 } from './server/importRoutes.ts';
@@ -231,6 +236,24 @@ async function startServer() {
   // Bootstrap all initial state
   app.get('/api/bootstrap', (_req, res) => {
     const store = loadStore();
+    let hydratedAny = false;
+    for (let i = 0; i < store.projects.length; i++) {
+      const p = store.projects[i];
+      if (p.projectType === 'bornomotion-scenes') {
+        const hydrated = hydrateBornoSceneProjectIfNeeded(p);
+        if (
+          hydrated.scenes.length !== p.scenes.length ||
+          hydrated.visual.aspectRatio !== p.visual.aspectRatio ||
+          hydrated.visual.captionEnabled !== p.visual.captionEnabled
+        ) {
+          store.projects[i] = hydrated;
+          hydratedAny = true;
+        }
+      }
+    }
+    if (hydratedAny) {
+      saveStore(store);
+    }
     res.json({
       projects: store.projects.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       templates: BUILTIN_TEMPLATES,
@@ -248,7 +271,7 @@ async function startServer() {
       const body = req.body as Partial<BornoProject>;
       const now = new Date().toISOString();
       const id = body.id || `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const project: BornoProject = {
+      const rawProject: BornoProject = {
         id,
         name: (body.name || 'Untitled Project').trim(),
         description: body.description || '',
@@ -283,6 +306,10 @@ async function startServer() {
         isUserTemplate: Boolean(body.isUserTemplate),
         ...(body.skillId ? { skillId: body.skillId } : {}),
       };
+      const project =
+        rawProject.projectType === 'bornomotion-scenes'
+          ? hydrateBornoSceneProjectIfNeeded(rawProject)
+          : rawProject;
       store.projects.unshift(project);
       saveStore(store);
       res.json({ project });
@@ -769,6 +796,24 @@ async function startServer() {
         createProject?: boolean;
       };
 
+      // Validate explicit BornoMotion scene JSON attempts upfront so invalid JSON or empty scenes fail loudly in Bengali
+      if (rawCode?.trim()) {
+        const pasteAttempt = extractBornoSceneJsonAttempt(rawCode);
+        if (pasteAttempt.isSceneJsonAttempt && pasteAttempt.errorBn) {
+          return res.status(400).json({ error: pasteAttempt.errorBn });
+        }
+      }
+      if (incomingFiles && incomingFiles.length > 0) {
+        for (const f of incomingFiles) {
+          if (!f.isBinaryDataUrl && f.path.toLowerCase().endsWith('.json') && !f.path.toLowerCase().endsWith('package.json')) {
+            const fileAttempt = extractBornoSceneJsonAttempt(f.content);
+            if (fileAttempt.isSceneJsonAttempt && fileAttempt.errorBn) {
+              return res.status(400).json({ error: `${f.path}: ${fileAttempt.errorBn}` });
+            }
+          }
+        }
+      }
+
       const files = incomingFiles && incomingFiles.length > 0
         ? incomingFiles
         : parseRawPastedCodeToFiles(rawCode || '');
@@ -779,72 +824,137 @@ async function startServer() {
 
       const bundle = await bundleProjectForSandbox({ files });
 
+      if (bundle.projectType === 'bornomotion-scenes' && !bundle.ok) {
+        const msg =
+          bundle.diagnostics[0]?.message ||
+          'বর্ণমোশন সিন JSON ফরম্যাটটি সঠিক নয় বা কোনো সিন (scenes) পাওয়া যায়নি।';
+        return res.status(400).json({ error: msg });
+      }
+
       let project: BornoProject | undefined;
       if (createProject !== false) {
         const store = loadStore();
         const now = new Date().toISOString();
         const ar = aspectRatio || (bundle.height > bundle.width ? '9:16' : '16:9');
         const id = `bm-code-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-        let importedProject: Record<string, any> | null = null;
-        if (bundle.projectType === 'bornomotion-scenes') {
-          const projectJson = files.find((f) => f.path.replace(/^\/+/, '') === bundle.entryFile);
-          if (projectJson) {
-            try { importedProject = JSON.parse(projectJson.content); } catch { importedProject = null; }
-          }
-        }
-        const importedScenes = Array.isArray(importedProject?.scenes) ? importedProject.scenes : [];
-        const defaultVisual = {
-          ...structuredClone(BUILTIN_TEMPLATES[1].visual),
-          ...(importedProject?.visual || {}),
-        };
-        defaultVisual.title = projectName?.trim() || importedProject?.name || defaultVisual.title || `${bundle.detectedFramework} Import`;
-        defaultVisual.aspectRatio = aspectRatio || importedProject?.visual?.aspectRatio || ar;
-        defaultVisual.fps = importedProject?.visual?.fps === 24 ? 24 : 30;
-        const importedAudio = {
-          ...structuredClone(BUILTIN_TEMPLATES[1].audio),
-          ...(importedProject?.audio || {}),
-        };
 
-        project = {
-          id,
-          name: defaultVisual.title,
-          description: importedProject?.description || `Imported via ${sourceType || 'paste'} (${bundle.detectedFramework})`,
-          projectType: bundle.projectType,
-          entryFile: bundle.entryFile,
-          theme: importedProject?.theme || 'Tech',
-          language: importedProject?.language || 'Bengali+English',
-          createdAt: now,
-          updatedAt: now,
-          visual: defaultVisual,
-          audio: importedAudio,
-          scenes: importedScenes,
-          files,
-          checkpoints: [
-            {
-              id: `chk-import-${Date.now().toString(36)}`,
-              createdAt: now,
-              label: 'Initial Code Import',
-              author: 'system',
-              summary: `Auto-detected ${bundle.detectedFramework} (${files.length} files)`,
-              snapshot: {
-                projectType: bundle.projectType,
-                entryFile: bundle.entryFile,
-                scenes: structuredClone(importedScenes),
-                files: structuredClone(files),
-                visual: structuredClone(defaultVisual),
-                audio: structuredClone(importedAudio),
+        if (bundle.projectType === 'bornomotion-scenes') {
+          const projectJsonFile =
+            files.find((f) => f.path.replace(/^\/+/, '') === bundle.entryFile) ??
+            files.find((f) => !f.isBinaryDataUrl && extractBornoSceneJsonAttempt(f.content).parsed);
+          const attempt = extractBornoSceneJsonAttempt(projectJsonFile?.content || '');
+          if (attempt.errorBn || !attempt.parsed) {
+            return res.status(400).json({
+              error:
+                attempt.errorBn ||
+                'বর্ণমোশন সিন JSON ফরম্যাটটি সঠিক নয় বা কোনো সিন (scenes) পাওয়া যায়নি।',
+            });
+          }
+          const normalized = normalizeImportedBornoSceneProject(attempt.parsed, {
+            fallbackName: projectName?.trim() || `${bundle.detectedFramework} Import`,
+            overrideName: projectName?.trim() || undefined,
+            overrideAspectRatio: aspectRatio,
+          });
+          if (normalized.scenes.length === 0) {
+            return res.status(400).json({
+              error: 'বর্ণমোশন JSON ফাইলে কোনো সিন (scenes) পাওয়া যায়নি। অন্তত ১টি সিন যোগ করুন।',
+            });
+          }
+          const canonicalFiles = files.map((f) =>
+            f.path.replace(/^\/+/, '') === bundle.entryFile ? { ...f, path: 'project.json' } : f,
+          );
+          project = {
+            id,
+            name: normalized.name,
+            description:
+              normalized.description ||
+              `Imported via ${sourceType || 'paste'} (${bundle.detectedFramework})`,
+            projectType: 'bornomotion-scenes',
+            entryFile: 'project.json',
+            theme: normalized.theme,
+            language: normalized.language,
+            createdAt: now,
+            updatedAt: now,
+            visual: normalized.visual,
+            audio: normalized.audio,
+            scenes: normalized.scenes,
+            files: canonicalFiles,
+            checkpoints: [
+              {
+                id: `chk-import-${Date.now().toString(36)}`,
+                createdAt: now,
+                label: 'Initial Scene JSON Import',
+                author: 'system',
+                summary: `Imported ${normalized.scenes.length} scenes (${normalized.visual.aspectRatio})`,
+                snapshot: {
+                  projectType: 'bornomotion-scenes',
+                  entryFile: 'project.json',
+                  scenes: structuredClone(normalized.scenes),
+                  files: structuredClone(canonicalFiles),
+                  visual: structuredClone(normalized.visual),
+                  audio: structuredClone(normalized.audio),
+                },
               },
+            ],
+            importMeta: {
+              sourceType: sourceType || 'paste',
+              sourceOrigin,
+              detectedFramework: bundle.detectedFramework,
+              isStaticContent: false,
+              dependencies: bundle.dependencies,
+              warnings: bundle.warnings,
             },
-          ],
-          importMeta: {
-            sourceType: sourceType || 'paste',
-            sourceOrigin,
-            detectedFramework: bundle.detectedFramework,
-            isStaticContent: bundle.isStaticContent,
-            dependencies: bundle.dependencies,
-            warnings: bundle.warnings,
-          },
-        };
+          };
+        } else {
+          const defaultVisual = {
+            ...structuredClone(BUILTIN_TEMPLATES[1].visual),
+          };
+          defaultVisual.title = projectName?.trim() || defaultVisual.title || `${bundle.detectedFramework} Import`;
+          defaultVisual.aspectRatio = aspectRatio || ar;
+          defaultVisual.fps = 30;
+          const importedAudio = structuredClone(BUILTIN_TEMPLATES[1].audio);
+
+          project = {
+            id,
+            name: defaultVisual.title,
+            description: `Imported via ${sourceType || 'paste'} (${bundle.detectedFramework})`,
+            projectType: bundle.projectType,
+            entryFile: bundle.entryFile,
+            theme: 'Tech',
+            language: 'Bengali+English',
+            createdAt: now,
+            updatedAt: now,
+            visual: defaultVisual,
+            audio: importedAudio,
+            scenes: [],
+            files,
+            checkpoints: [
+              {
+                id: `chk-import-${Date.now().toString(36)}`,
+                createdAt: now,
+                label: 'Initial Code Import',
+                author: 'system',
+                summary: `Auto-detected ${bundle.detectedFramework} (${files.length} files)`,
+                snapshot: {
+                  projectType: bundle.projectType,
+                  entryFile: bundle.entryFile,
+                  scenes: [],
+                  files: structuredClone(files),
+                  visual: structuredClone(defaultVisual),
+                  audio: structuredClone(importedAudio),
+                },
+              },
+            ],
+            importMeta: {
+              sourceType: sourceType || 'paste',
+              sourceOrigin,
+              detectedFramework: bundle.detectedFramework,
+              isStaticContent: bundle.isStaticContent,
+              dependencies: bundle.dependencies,
+              warnings: bundle.warnings,
+            },
+          };
+        }
         store.projects.unshift(project);
         saveStore(store);
       }
@@ -865,12 +975,19 @@ async function startServer() {
       };
       const gh = await fetchGitHubProjectFiles({ repoUrl, branch, subPath, token });
       const bundle = await bundleProjectForSandbox({ files: gh.files });
+      if (bundle.projectType === 'bornomotion-scenes' && !bundle.ok) {
+        return res.status(400).json({
+          error:
+            bundle.diagnostics[0]?.message ||
+            'বর্ণমোশন সিন JSON ফরম্যাটটি সঠিক নয় বা কোনো সিন (scenes) পাওয়া যায়নি।',
+        });
+      }
       const store = loadStore();
       const now = new Date().toISOString();
       const defaultVisual = structuredClone(BUILTIN_TEMPLATES[1].visual);
       defaultVisual.title = gh.repoName;
 
-      const project: BornoProject = {
+      const rawProject: BornoProject = {
         id: `bm-gh-${Date.now().toString(36)}`,
         name: gh.repoName,
         description: `GitHub (${gh.resolvedBranch}) · ${bundle.detectedFramework}`,
@@ -910,6 +1027,10 @@ async function startServer() {
           warnings: bundle.warnings,
         },
       };
+      const project =
+        rawProject.projectType === 'bornomotion-scenes'
+          ? hydrateBornoSceneProjectIfNeeded(rawProject)
+          : rawProject;
       store.projects.unshift(project);
       saveStore(store);
       res.json({ project, bundle });
@@ -925,13 +1046,20 @@ async function startServer() {
       const { url } = req.body as { url: string };
       const fetched = await fetchPublicUrlSource(url);
       const bundle = await bundleProjectForSandbox({ files: fetched.files });
+      if (bundle.projectType === 'bornomotion-scenes' && !bundle.ok) {
+        return res.status(400).json({
+          error:
+            bundle.diagnostics[0]?.message ||
+            'বর্ণমোশন সিন JSON ফরম্যাটটি সঠিক নয় বা কোনো সিন (scenes) পাওয়া যায়নি।',
+        });
+      }
       const store = loadStore();
       const now = new Date().toISOString();
       const parsedHost = new URL(fetched.originUrl).hostname;
       const defaultVisual = structuredClone(BUILTIN_TEMPLATES[2].visual);
       defaultVisual.title = `Source: ${parsedHost}`;
 
-      const project: BornoProject = {
+      const rawProject: BornoProject = {
         id: `bm-url-${Date.now().toString(36)}`,
         name: `Source: ${parsedHost}`,
         description: `Imported from ${fetched.originUrl}`,
@@ -971,6 +1099,10 @@ async function startServer() {
           warnings: bundle.warnings,
         },
       };
+      const project =
+        rawProject.projectType === 'bornomotion-scenes'
+          ? hydrateBornoSceneProjectIfNeeded(rawProject)
+          : rawProject;
       store.projects.unshift(project);
       saveStore(store);
       res.json({ project, bundle });
