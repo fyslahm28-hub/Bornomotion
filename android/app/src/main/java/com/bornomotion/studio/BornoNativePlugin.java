@@ -233,59 +233,74 @@ public class BornoNativePlugin extends Plugin {
         }
     }
 
+    // Permission checks must never crash the app. Capacitor's
+    // getPermissionStates() can throw (e.g. NPE when the bridge context is
+    // not ready during an update relaunch), so every permission path here
+    // uses direct ContextCompat checks inside try/catch and resolves
+    // granted:false instead of letting an exception kill the process.
+    private boolean isPermissionGranted(String manifestPermission) {
+        try {
+            android.content.Context ctx = getContext();
+            if (ctx == null) return false;
+            return androidx.core.content.ContextCompat.checkSelfPermission(ctx, manifestPermission)
+                == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private void resolveGranted(PluginCall call, boolean granted) {
+        JSObject ok = new JSObject();
+        ok.put("granted", granted);
+        call.resolve(ok);
+    }
+
+    private void checkAndRequestPermission(PluginCall call, String alias, String manifestPermission) {
+        try {
+            if (isPermissionGranted(manifestPermission)) {
+                resolveGranted(call, true);
+                return;
+            }
+            if (getActivity() == null) {
+                resolveGranted(call, false);
+                return;
+            }
+            requestPermissionForAlias(alias, call, "handleSinglePermissionResult");
+        } catch (Exception ex) {
+            resolveGranted(call, false);
+        }
+    }
+
     @PluginMethod
     public void checkAndRequestMicPermission(PluginCall call) {
-        if (getPermissionState("microphone") == PermissionState.GRANTED) {
-            JSObject ok = new JSObject();
-            ok.put("granted", true);
-            call.resolve(ok);
-            return;
-        }
-        requestPermissionForAlias("microphone", call, "handleSinglePermissionResult");
+        checkAndRequestPermission(call, "microphone", Manifest.permission.RECORD_AUDIO);
     }
 
     @PluginMethod
     public void checkAndRequestCameraPermission(PluginCall call) {
-        if (getPermissionState("camera") == PermissionState.GRANTED) {
-            JSObject ok = new JSObject();
-            ok.put("granted", true);
-            call.resolve(ok);
-            return;
-        }
-        requestPermissionForAlias("camera", call, "handleSinglePermissionResult");
+        checkAndRequestPermission(call, "camera", Manifest.permission.CAMERA);
     }
 
     @PluginMethod
     public void checkAndRequestNotificationPermission(PluginCall call) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            JSObject ok = new JSObject();
-            ok.put("granted", true);
-            call.resolve(ok);
+            resolveGranted(call, true);
             return;
         }
-        if (getPermissionState("notifications") == PermissionState.GRANTED) {
-            JSObject ok = new JSObject();
-            ok.put("granted", true);
-            call.resolve(ok);
-            return;
-        }
-        requestPermissionForAlias("notifications", call, "handleSinglePermissionResult");
+        checkAndRequestPermission(call, "notifications", "android.permission.POST_NOTIFICATIONS");
     }
 
     @PermissionCallback
     private void handleSinglePermissionResult(PluginCall call) {
         if (call == null) return;
         String methodName = call.getMethodName();
-        String alias = "microphone";
+        String manifestPermission = Manifest.permission.RECORD_AUDIO;
         if ("checkAndRequestCameraPermission".equals(methodName)) {
-            alias = "camera";
+            manifestPermission = Manifest.permission.CAMERA;
         } else if ("checkAndRequestNotificationPermission".equals(methodName)) {
-            alias = "notifications";
+            manifestPermission = "android.permission.POST_NOTIFICATIONS";
         }
-        boolean granted = getPermissionState(alias) == PermissionState.GRANTED;
-        JSObject ret = new JSObject();
-        ret.put("granted", granted);
-        call.resolve(ret);
+        resolveGranted(call, isPermissionGranted(manifestPermission));
     }
 
     @PluginMethod
