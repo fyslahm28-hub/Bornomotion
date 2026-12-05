@@ -1,12 +1,18 @@
 import type { ClientLicenseState, FeaturePermissions } from '../types/bornomotion';
 import { getAppCheckHeaders, getLastAppCheckDiagnostic } from '../firebaseAppCheck';
 import { hasConfiguredApiBackend, resolveApiUrl } from './androidBridge';
+import {
+  formatLegacyLicenseKey,
+  isLegacyLicenseKey,
+  revalidateLegacyLicense,
+} from './legacyLicense';
 
 const DEVICE_ID_KEY = 'bornomotion_device_id_v1';
 const LICENSE_STATE_KEY = 'bornomotion_license_state_v1';
 
 /**
- * Normalizes a BornoMotion license key (BMU-... or BMA-...) copied from mobile apps/browsers.
+ * Normalizes a BornoMotion license key (ABNG-..., BMU-... or BMA-...)
+ * copied from mobile apps/browsers.
  */
 export function normalizeLicenseKeyInput(rawKey: string): string {
   const cleaned = String(rawKey ?? '')
@@ -15,6 +21,7 @@ export function normalizeLicenseKeyInput(rawKey: string): string {
     .replace(/\s+/g, '')
     .toUpperCase();
   const compact = cleaned.replace(/-/g, '');
+  if (isLegacyLicenseKey(compact)) return formatLegacyLicenseKey(compact);
   if (/^(BMU|BMA)[A-F0-9]{16}$/.test(compact)) {
     return `${compact.slice(0, 3)}-${compact.slice(3, 7)}-${compact.slice(7, 11)}-${compact.slice(11, 15)}-${compact.slice(15, 19)}`;
   }
@@ -70,10 +77,15 @@ export function isOfflineLeaseStillValid(state: ClientLicenseState | null): bool
   return true;
 }
 
-export async function revalidateLicenseWithServer(): Promise<ClientLicenseState> {
+async function dormantRevalidateLicenseWithServer(): Promise<ClientLicenseState> {
   const stored = loadStoredLicenseState();
   if (!stored || !stored.licenseKey) {
     return { activated: false, licenseKey: '' };
+  }
+  if (stored.licenseKind === 'legacy-abng' || isLegacyLicenseKey(stored.licenseKey)) {
+    const fresh = await revalidateLegacyLicense(stored);
+    saveStoredLicenseState(fresh);
+    return fresh;
   }
   const normalizedKey = normalizeLicenseKeyInput(stored.licenseKey);
   const { deviceId } = getOrCreateDeviceInfo();
@@ -107,7 +119,7 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
       appCheckRequired?: boolean;
     };
     if (res.ok && data.activated) {
-      const fresh: ClientLicenseState = { ...data, offlineGraceMode: false };
+      const fresh: ClientLicenseState = { ...data, licenseKey: data.licenseKey || normalizedKey, offlineGraceMode: false };
       saveStoredLicenseState(fresh);
       return fresh;
     }
@@ -115,6 +127,7 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
       if (isOfflineLeaseStillValid(stored)) {
         return {
           ...stored,
+          licenseKey: stored.licenseKey,
           activated: true,
           offlineGraceMode: true,
         };
@@ -147,6 +160,7 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
     if (isOfflineLeaseStillValid(stored)) {
       const grace: ClientLicenseState = {
         ...stored,
+        licenseKey: stored.licenseKey,
         activated: true,
         offlineGraceMode: true,
       };
@@ -160,6 +174,26 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
         'Unable to reach the license server and your temporary offline grace window has expired. Reconnect to revalidate.',
     };
   }
+}
+
+export async function revalidateLicenseWithServer(): Promise<ClientLicenseState> {
+  const stored = loadStoredLicenseState();
+  if (!stored || !stored.licenseKey) return { activated: false, licenseKey: '' };
+  if (stored.licenseKind === 'legacy-abng' || isLegacyLicenseKey(stored.licenseKey)) {
+    const fresh = await revalidateLegacyLicense(stored);
+    saveStoredLicenseState(fresh);
+    return fresh;
+  }
+  // BMU/BMA server licence code dormant; current keys are not migrated/reused.
+  void dormantRevalidateLicenseWithServer;
+  const rejected: ClientLicenseState = {
+    activated: false,
+    licenseKey: '',
+    errorCode: 'invalid',
+    errorMessage: 'key ঠিক নয়। ABNG-XXXX-XXXX-XXXX ধরনের key দিন।',
+  };
+  saveStoredLicenseState(rejected);
+  return rejected;
 }
 
 export function hasFeaturePermission(
