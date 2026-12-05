@@ -21,6 +21,7 @@ import {
   saveStore,
 } from './server/storage.ts';
 import { decryptSecret, encryptSecret, redactSecretsFromText } from './server/cryptoVault.ts';
+import { startLicenseFirestoreSync } from './server/licenseFirestore.ts';
 import {
   discoverProviderModels,
   generateWithUnifiedProvider,
@@ -97,6 +98,11 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
+  // Hydrate license records from Firestore (when configured) so the
+  // generator and validator share one durable license database across
+  // restarts, then keep it refreshed in the background.
+  startLicenseFirestoreSync(loadStore, saveStore);
+
   // Startup security check & zero-downtime key rotation
   const startupSec = getServerSecurityConfigStatus();
   if (startupSec.isProduction && !startupSec.productionReady) {
@@ -159,7 +165,7 @@ async function startServer() {
     'http://localhost',
     'capacitor://localhost',
   ]);
-  const configuredAppUrl = process.env.APP_URL?.trim();
+  const configuredAppUrl = process.env.APP_URL?.trim() || process.env.RENDER_EXTERNAL_URL?.trim();
   if (configuredAppUrl) {
     try {
       allowedOrigins.add(new URL(configuredAppUrl).origin);

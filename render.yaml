@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: bornomotion-backend
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24"
+      - key: FIREBASE_APPCHECK_ENFORCE
+        value: "true"
+      - key: VITE_USE_CLOUD_FUNCTIONS
+        value: "false"
+      - key: VITE_FIREBASE_APPCHECK_SITE_KEY
+        value: 6Lf-tj8uAAAAAPgRW-PnEUhmh0ibIlTA5kWQK990
+      - key: MASTER_ENCRYPTION_KEY
+        sync: false
+      - key: MASTER_ENCRYPTION_KEY_PREVIOUS
+        sync: false
+      - key: LICENSE_HMAC_SECRET
+        sync: false
+      - key: LICENSE_HMAC_SECRET_PREVIOUS
+        sync: false
+      - key: BORNO_ADMIN_PASSCODE
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

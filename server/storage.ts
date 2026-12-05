@@ -25,6 +25,7 @@ import {
   reencryptIfNeeded,
   validateMasterEncryptionKey,
 } from './cryptoVault.ts';
+import { mirrorLicensesToFirestore } from './licenseFirestore.ts';
 
 interface StoredKeySecret {
   id: string;
@@ -196,6 +197,9 @@ export function saveStore(data: StoredData): void {
   } catch {
     // ignore
   }
+  // Write-through mirror of license data to Firestore when configured, so
+  // license records survive restarts on ephemeral filesystems.
+  mirrorLicensesToFirestore(data);
 }
 
 export function sanitizeProvidersForClient(store: StoredData): ProviderConfig[] {
