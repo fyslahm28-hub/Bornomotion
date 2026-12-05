@@ -52,6 +52,7 @@ import type {
 } from '../types/bornomotion';
 import { t } from '../i18n/translations';
 import { AdminUpdateManager } from './AdminUpdateManager';
+import { LegacyLicenseAdmin } from './LegacyLicenseAdmin';
 
 export interface VerifiedAdminSession {
   token: string;
@@ -122,7 +123,13 @@ interface ServerSecurityInfo {
   ownerEmail?: string;
 }
 
-export const AdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
+export const AdminLicensePanel: React.FC<AdminLicensePanelProps> = () => {
+  // Foysal-এর সিদ্ধান্ত: নতুন app-এ ABNG licence-ই প্রধান পথ। বিদ্যমান
+  // BMU/BMA server licence code delete না করে dormant রাখা হয়েছে।
+  return <LegacyLicenseAdmin />;
+};
+
+const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
   lang,
   session,
   onSessionChange,

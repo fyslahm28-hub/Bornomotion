@@ -18,6 +18,12 @@ import {
   saveStoredLicenseState,
 } from '../utils/licenseClient';
 import {
+  activateLegacyLicense,
+  isLegacyLicenseKey,
+  LegacyLicenseError,
+  normalizeLegacyKeyInput,
+} from '../utils/legacyLicense';
+import {
   getApiBaseUrl,
   hasConfiguredApiBackend,
   isNativeAndroid,
@@ -56,6 +62,7 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
   onActivated,
 }) => {
   const copy = t(lang);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const keyInputRef = useRef<HTMLInputElement | null>(null);
   const [licenseKey, setLicenseKey] = useState(initialState?.licenseKey || '');
   const [busy, setBusy] = useState(false);
@@ -103,6 +110,44 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
     }
     if (normalizedKey !== licenseKey) {
       setLicenseKey(normalizedKey);
+    }
+    if (!normalizeLegacyKeyInput(rawInput).startsWith('ABNG')) {
+      setErrorCode('invalid');
+      setTechnicalDetail(null);
+      setErrorMsg('key ঠিক নয়। ABNG-XXXX-XXXX-XXXX ধরনের key দিন।');
+      return;
+    }
+    {
+      setBusy(true);
+      setErrorMsg(null);
+      setErrorCode(undefined);
+      setTechnicalDetail(null);
+      try {
+        const activated = await activateLegacyLicense(rawInput);
+        saveStoredLicenseState(activated);
+        onActivated(activated);
+      } catch (err) {
+        const legacyError =
+          err instanceof LegacyLicenseError
+            ? err
+            : new LegacyLicenseError('network', 'যাচাই করা যায়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন।');
+        setErrorCode(
+          legacyError.code === 'cancelled'
+            ? 'revoked'
+            : legacyError.code === 'other_device'
+              ? 'already_activated'
+              : legacyError.code === 'setup_pending'
+                ? 'setup_pending'
+                : legacyError.code === 'network'
+                  ? 'network'
+                  : 'invalid',
+        );
+        setTechnicalDetail(null);
+        setErrorMsg(legacyError.message);
+      } finally {
+        setBusy(false);
+      }
+      return;
     }
     if (!hasConfiguredApiBackend()) {
       setErrorCode('network');
@@ -168,7 +213,7 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
       onActivated(data);
     } catch (err) {
       setErrorCode('network');
-      setTechnicalDetail(err instanceof Error ? err.message : null);
+      setTechnicalDetail(err instanceof Error ? (err as Error).message : null);
       setErrorMsg(copy.license.networkError);
       if (nativeAndroid) setShowServerConfig(true);
     } finally {
@@ -236,7 +281,7 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
             </p>
           </div>
 
-          <form onSubmit={handleActivate} className="space-y-3.5 sm:space-y-4">
+          <form ref={formRef} onSubmit={handleActivate} className="space-y-3.5 sm:space-y-4">
             <div>
               <label className="block text-xs font-medium text-[#ECFDF5]/90 mb-1.5">
                 {copy.license.keyLabel}
@@ -274,7 +319,14 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
                       {errorCode ? errorCode.replace(/_/g, ' ') : 'Error'}
                     </div>
                     <p className="mt-0.5 leading-relaxed">
-                      {errorCode ? localizeLicenseError(errorCode, errorMsg, lang) : errorMsg}
+                      {errorMsg.startsWith('key ') ||
+                      errorMsg.startsWith('এই key') ||
+                      errorMsg.startsWith('এই ডিভাইসের') ||
+                      errorMsg.startsWith('যাচাই করা যায়নি')
+                        ? errorMsg
+                        : errorCode
+                          ? localizeLicenseError(errorCode, errorMsg, lang)
+                          : errorMsg}
                     </p>
                     {technicalDetail && (
                       <p className="mt-1 text-[11px] font-mono-tabular text-red-300/80 break-words">
@@ -283,7 +335,8 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
                     )}
                   </div>
                 </div>
-                {(errorCode === 'expired' || errorCode === 'suspended' || errorCode === 'inactive') &&
+                {false &&
+                  (errorCode === 'expired' || errorCode === 'suspended' || errorCode === 'inactive') &&
                   !renewalSent && (
                     <button
                       type="button"
@@ -295,6 +348,16 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
                   )}
                 {renewalSent && (
                   <p className="text-xs text-emerald-300">{copy.license.renewalSent}</p>
+                )}
+                {normalizeLegacyKeyInput(licenseKey).startsWith('ABNG') && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => formRef.current?.requestSubmit()}
+                    className="block text-xs font-semibold text-[#E5B84B] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    আবার যাচাই করুন
+                  </button>
                 )}
               </div>
             )}
@@ -309,7 +372,7 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
             </button>
           </form>
 
-          {nativeAndroid && (
+          {false && nativeAndroid && (
             <div className="space-y-2">
               <button
                 type="button"

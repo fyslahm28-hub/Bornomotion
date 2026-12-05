@@ -290,12 +290,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDeactivateDevice = async () => {
-    const appCheckHeaders = await getAppCheckHeaders();
-    await fetch(resolveApiUrl('/api/license/deactivate'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
-      body: JSON.stringify({ licenseKey: licenseState.licenseKey, deviceId }),
-    });
+    if (licenseState.licenseKind !== 'legacy-abng') {
+      const appCheckHeaders = await getAppCheckHeaders();
+      await fetch(resolveApiUrl('/api/license/deactivate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
+        body: JSON.stringify({ licenseKey: licenseState.licenseKey, deviceId }),
+      });
+    }
     saveStoredLicenseState(null);
     onLicenseUpdated({ activated: false, licenseKey: '' });
   };
@@ -1041,6 +1043,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 )}
 
+                {false && (
                 <div className="pt-3 border-t border-emerald-500/10 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
@@ -1051,6 +1054,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                   {renewalMsg && <span className="text-xs text-emerald-300">{renewalMsg}</span>}
                 </div>
+                )}
               </div>
 
               {/* Update Check, Help & About */}
