@@ -3,7 +3,8 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
-import { createServer as createViteServer } from 'vite';
+// Vite is loaded lazily (dev only) so production startup never depends on
+// vite/esbuild being present in the pruned production install.
 import type {
   AppSettings,
   BornoProject,
@@ -1818,6 +1819,7 @@ async function startServer() {
 
   // Vite dev middleware or static dist serving
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
