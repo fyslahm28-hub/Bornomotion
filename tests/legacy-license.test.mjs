@@ -75,7 +75,9 @@ test('admin create data and totals use masked/unbound records', () => {
     label: 'Foysal',
     hint: 'ABCD',
     createdByUid: 'owner1',
+    keyScope: 'user',
   });
+  assert.equal(legacyAdminCreateData('Admin', 'EFGH', 'owner1', 'admin_grant').keyScope, 'admin_grant');
   const totals = summarizeLegacyLicenses([
     { id: '1', status: 'active', uid: 'u1', deviceName: 'Android', label: 'A', hint: 'ABCD' },
     { id: '2', status: 'cancelled', uid: null, deviceName: null, label: 'B', hint: 'EFGH' },
