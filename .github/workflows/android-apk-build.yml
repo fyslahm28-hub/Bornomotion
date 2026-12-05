@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-android-apk:
@@ -119,15 +119,19 @@ jobs:
           set -euo pipefail
           chmod +x android/gradlew
           (cd android && ./gradlew --version) 2>&1 | tee build-logs/07-gradle-version.log
-          VERSION_CODE=$(grep -E '^BORNO_VERSION_CODE=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
-          VERSION_NAME=$(grep -E '^BORNO_VERSION_NAME=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
-          if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
-            echo "ERROR: BORNO_VERSION_CODE or BORNO_VERSION_NAME missing in android/gradle.properties."
+          BASE_VERSION_NAME=$(grep -E '^BORNO_VERSION_NAME=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          if [ -z "$BASE_VERSION_NAME" ]; then
+            echo "ERROR: BORNO_VERSION_NAME missing in android/gradle.properties."
             exit 1
           fi
+          # Auto-versioning: every push gets a fresh, monotonically increasing
+          # version so the in-app auto-update always sees a newer build.
+          MAJOR_MINOR=$(echo "$BASE_VERSION_NAME" | cut -d. -f1-2)
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="${MAJOR_MINOR}.${GITHUB_RUN_NUMBER}"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "Preserved Android version: ${VERSION_NAME} (versionCode ${VERSION_CODE})"
+          echo "Auto Android version: ${VERSION_NAME} (versionCode ${VERSION_CODE})""
 
       - name: Evaluate release signing & Firebase Android secrets
         id: signing_config
@@ -195,7 +199,7 @@ jobs:
             echo "WARNING: GOOGLE_SERVICES_JSON_BASE64 not set; passing -PBORNO_ALLOW_NO_GOOGLE_SERVICES for signed release APK."
             EXTRA_FLAGS="-PBORNO_ALLOW_NO_GOOGLE_SERVICES"
           fi
-          (cd android && ./gradlew assembleRelease $EXTRA_FLAGS --no-daemon --stacktrace) 2>&1 | tee build-logs/08-gradle-apk.log
+          (cd android && ./gradlew assembleRelease $EXTRA_FLAGS -PBORNO_VERSION_CODE=${{ steps.version_info.outputs.version_code }} -PBORNO_VERSION_NAME=${{ steps.version_info.outputs.version_name }} --no-daemon --stacktrace) 2>&1 | tee build-logs/08-gradle-apk.log
 
           EXPECTED_APK="android/app/build/outputs/apk/release/app-release.apk"
           if [ -f "$EXPECTED_APK" ]; then
@@ -217,7 +221,7 @@ jobs:
         if: ${{ steps.signing_config.outputs.target_variant == 'debug' }}
         run: |
           set -euo pipefail
-          (cd android && ./gradlew assembleDebug --no-daemon --stacktrace) 2>&1 | tee build-logs/08-gradle-apk.log
+          (cd android && ./gradlew assembleDebug -PBORNO_VERSION_CODE=${{ steps.version_info.outputs.version_code }} -PBORNO_VERSION_NAME=${{ steps.version_info.outputs.version_name }} --no-daemon --stacktrace) 2>&1 | tee build-logs/08-gradle-apk.log
 
           EXPECTED_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           if [ -f "$EXPECTED_APK" ]; then
@@ -385,6 +389,27 @@ jobs:
             build-artifacts/build-info.txt
           retention-days: 30
           if-no-files-found: error
+
+      - name: Publish in-app auto-update
+        if: ${{ github.event_name == 'push' && steps.signing_config.outputs.target_variant == 'release' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BORNO_ADMIN_PASSCODE: ${{ secrets.BORNO_ADMIN_PASSCODE }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          VERSION_NAME="${{ steps.validate_apk.outputs.version_name }}"
+          VERSION_CODE="${{ steps.validate_apk.outputs.version_code }}"
+          APK_PATH="${{ steps.validate_apk.outputs.apk_path }}"
+          TAG="v${VERSION_NAME}"
+          ASSET_URL="${{ github.server_url }}/${{ github.repository }}/releases/download/${TAG}/app-release.apk"
+          COMMIT_SUBJECT=$(git log -1 --pretty=%s)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping release creation."
+          else
+            gh release create "$TAG" "$APK_PATH" --title "BornoMotion v${VERSION_NAME}" --notes "BornoMotion ${VERSION_NAME} (versionCode ${VERSION_CODE}). Auto-published by CI from commit ${{ github.sha }}. SHA-256: ${{ steps.validate_apk.outputs.apk_sha256 }}"
+          fi
+          APK_PATH="$APK_PATH" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" ASSET_URL="$ASSET_URL" COMMIT_SUBJECT="$COMMIT_SUBJECT" API_BASE_URL="${{ vars.BORNO_API_BASE_URL || 'https://bornomotion-backend.onrender.com' }}" node scripts/ci-publish-update.mjs
 
       - name: Upload Android Build Logs
         if: always()
