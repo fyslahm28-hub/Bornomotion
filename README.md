@@ -23,7 +23,7 @@ BornoMotion is a mobile-first **Autonomous Code-to-Video AI Studio** featuring u
 ```text
 ├── .github/workflows/
 │   ├── ci.yml                  # TypeScript, Firestore rules, i18n parity & Vite PWA build
-│   └── android-build.yml       # Debug & Signed Release Android APK build + Artifact upload
+│   └── android-apk-build.yml   # Release/Debug Android APK build, validation & Artifact upload
 ├── android/                    # Capacitor 7 Android project (minSdk 29, targetSdk 35, JDK 21)
 ├── public/                     # PWA icons, manifest assets, and static resources
 ├── scripts/
@@ -78,24 +78,23 @@ Runs on `push` / `pull_request` (`main`, `master`) and `workflow_dispatch`:
 - Web & PWA production build (`npm run build`)
 - Android scaffolding & Git secret hygiene check
 
-### 2. Android APK Build (`.github/workflows/android-build.yml`)
-Runs on `push` / `pull_request` (`main`, `master`) and manual `workflow_dispatch` (with selectable `build_type`: `debug`, `both`, or `release`, plus optional `api_base_url`):
-- Sets up **Node.js 22**, **Java JDK 21 (Temurin)**, **Android SDK**, and **Gradle**
-- Builds Vite web assets (`npm run build`) and runs `npx cap sync android`
-- Always builds the **Debug APK** (`./gradlew assembleDebug`), even when release signing secrets are not configured
-- Conditionally builds the **Signed Release APK** (`./gradlew assembleRelease`) when signing secrets are configured
-- Captures per-stage logs, generates SHA-256 checksums (`build-metadata.json`), cleans up temporary keystores, and writes a Markdown Build Summary
+### 2. Android APK Build (`.github/workflows/android-apk-build.yml`)
+Runs on `push` (`main`, `master`) and manual `workflow_dispatch` (with selectable `build_type`: `auto`, `debug`, or `release`, plus optional `api_base_url`):
+- Uses Node 24 compatible GitHub Actions (`checkout@v5`, `setup-node@v6`, `setup-java@v6`, `setup-android@v4`, `setup-gradle@v6`, `upload-artifact@v6`) with **Node.js 22**, **Java JDK 21 (Temurin)**, **Android SDK (API 35)**, and **Gradle 8.11.1**
+- Builds Vite web assets (`npm run build`) and synchronizes Capacitor Android (`npx cap sync android`)
+- Builds a **Signed Release APK** (`./gradlew assembleRelease`) when release signing secrets are configured, and automatically falls back to a **Debug APK** (`./gradlew assembleDebug`) when signing secrets are not yet configured
+- Validates APK existence, non-empty size, ZIP/web payload integrity, Android package ID, versionCode/versionName, architecture (`aapt2`), and signature (`apksigner`) before upload
+- Generates `build-info.json` and `build-info.txt` (version, commit SHA, SHA-256, package ID, Gradle output path) and cleans up temporary keystores in an `always()` step
 
 ---
 
 ## Where to Download Built APKs from GitHub
 
-1. Open your repository on GitHub and click the **Actions** tab.
-2. Select **BornoMotion Android APK Build** and open the latest completed workflow run.
+1. Open the Actions page: `https://github.com/fyslahm28-hub/Bornomotion/actions/workflows/android-apk-build.yml`
+2. Open the latest completed **BornoMotion Android APK Build** workflow run.
 3. Scroll down to **Artifacts**:
-   - **`bornomotion-debug-apk`** — Contains `BornoMotion-debug.apk` (installable directly on Android 10–16 devices) and `build-metadata.json`.
-   - **`bornomotion-release-apk`** — Contains `BornoMotion-release.apk` (present when Release signing secrets are configured) and `build-metadata.json`.
-   - **`bornomotion-android-build-logs`** — Contains complete per-stage Gradle and build logs for troubleshooting.
+   - **`BornoMotion-Android-APK`** — Contains the verified installable APK (`app-release.apk` when signing secrets are configured, or `app-debug.apk` fallback), plus `build-info.json` and `build-info.txt` (retained for 30 days).
+   - **`BornoMotion-Android-Build-Logs`** — Contains per-stage build, `aapt2`, and `apksigner` logs (retained for 14 days).
 
 ---
 
