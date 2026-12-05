@@ -62,6 +62,7 @@ export interface VerifiedAdminSession {
 
 interface AdminLicensePanelProps {
   lang: UILanguage;
+  keyScope?: LicenseKeyScope;
   session?: VerifiedAdminSession | null;
   onSessionChange?: (session: VerifiedAdminSession | null) => void;
 }
@@ -123,10 +124,10 @@ interface ServerSecurityInfo {
   ownerEmail?: string;
 }
 
-export const AdminLicensePanel: React.FC<AdminLicensePanelProps> = () => {
+export const AdminLicensePanel: React.FC<AdminLicensePanelProps> = ({ keyScope }) => {
   // Foysal-এর সিদ্ধান্ত: নতুন app-এ ABNG licence-ই প্রধান পথ। বিদ্যমান
   // BMU/BMA server licence code delete না করে dormant রাখা হয়েছে।
-  return <LegacyLicenseAdmin />;
+  return <LegacyLicenseAdmin keyScope={keyScope} />;
 };
 
 const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({

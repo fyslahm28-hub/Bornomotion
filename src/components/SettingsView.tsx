@@ -138,7 +138,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, []);
 
   const { deviceId } = getOrCreateDeviceInfo();
-  const hasVerifiedAdmin = Boolean(verifiedAdminSession?.token);
+  const hasVerifiedAdmin = Boolean(verifiedAdminSession?.token) || licenseState.keyScope === 'admin_grant';
 
   const updateGlobalSettings = async (patch: Partial<AppSettings>) => {
     if (patch.uiLanguage && onLanguageChanged) {
@@ -932,6 +932,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5">
               <AdminLicensePanel
                 lang={lang}
+                keyScope={licenseState.keyScope}
                 session={verifiedAdminSession}
                 onSessionChange={(next) => {
                   onAdminSessionChange?.(next);

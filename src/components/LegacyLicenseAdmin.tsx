@@ -18,6 +18,7 @@ import {
   formatLegacyLicenseKey,
   generateLegacyLicenseKey,
   LEGACY_LICENSE_COLLECTION,
+  legacyFirebase,
   legacyAdminCreateData,
   maskLegacyLicenseKey,
   sha256Hex,
@@ -30,13 +31,17 @@ function dateText(value: unknown): string {
   return timestamp?.toDate ? timestamp.toDate().toLocaleString('bn-BD') : '';
 }
 
-export const LegacyLicenseAdmin: React.FC = () => {
+export const LegacyLicenseAdmin: React.FC<{ keyScope?: 'user' | 'admin_grant' }> = ({ keyScope }) => {
+  const hasAdminKey = keyScope === 'admin_grant';
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
   const [email, setEmail] = useState(OWNER_EMAIL);
   const [password, setPassword] = useState('');
   const [records, setRecords] = useState<LegacyLicenseRecord[]>([]);
   const [customer, setCustomer] = useState('');
   const [count, setCount] = useState(1);
+  const [newKeyScope, setNewKeyScope] = useState<'user' | 'admin_grant'>('user');
+  const [adminDb, setAdminDb] = useState(db);
+  const [adminUid, setAdminUid] = useState<string | null>(null);
   const [newKeys, setNewKeys] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -46,16 +51,30 @@ export const LegacyLicenseAdmin: React.FC = () => {
   const isOwner = Boolean(
     user && !user.isAnonymous && user.emailVerified && user.email === OWNER_EMAIL,
   );
+  const canAdmin = isOwner || hasAdminKey;
   const totals = useMemo(() => summarizeLegacyLicenses(records), [records]);
 
   useEffect(() => onAuthStateChanged(auth, setUser), []);
 
   useEffect(() => {
-    if (!isOwner) {
+    if (!hasAdminKey) return;
+    let alive = true;
+    void legacyFirebase().then(async ({ auth: legacyAuth, authMod, db: legacyDb }) => {
+      await legacyAuth.authStateReady();
+      if (!legacyAuth.currentUser) await authMod.signInAnonymously(legacyAuth);
+      if (!alive) return;
+      setAdminDb(legacyDb);
+      setAdminUid(legacyAuth.currentUser?.uid ?? null);
+    }).catch(() => setError('Admin key যাচাই করা যায়নি।'));
+    return () => { alive = false; };
+  }, [hasAdminKey]);
+
+  useEffect(() => {
+    if (!canAdmin || (hasAdminKey && !adminUid)) {
       setRecords([]);
       return;
     }
-    const q = query(collection(db, LEGACY_LICENSE_COLLECTION), orderBy('createdAt', 'desc'));
+    const q = query(collection(adminDb, LEGACY_LICENSE_COLLECTION), orderBy('createdAt', 'desc'));
     return onSnapshot(
       q,
       (snap) =>
@@ -64,7 +83,7 @@ export const LegacyLicenseAdmin: React.FC = () => {
         ),
       () => setError('তালিকা আনা যায়নি। Firestore rules ও owner sign-in যাচাই করুন।'),
     );
-  }, [isOwner]);
+  }, [canAdmin, hasAdminKey, adminUid, adminDb]);
 
   const signIn = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -101,7 +120,8 @@ export const LegacyLicenseAdmin: React.FC = () => {
   };
 
   const createKeys = async () => {
-    if (!user || !isOwner) return;
+    const actorUid = hasAdminKey ? adminUid : user?.uid;
+    if (!actorUid || !canAdmin) return;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -110,8 +130,8 @@ export const LegacyLicenseAdmin: React.FC = () => {
       for (let i = 0; i < count; i += 1) {
         const key = generateLegacyLicenseKey();
         const hash = await sha256Hex(key);
-        await setDoc(doc(db, LEGACY_LICENSE_COLLECTION, hash), {
-          ...legacyAdminCreateData(customer, key.slice(-4), user.uid),
+        await setDoc(doc(adminDb, LEGACY_LICENSE_COLLECTION, hash), {
+          ...legacyAdminCreateData(customer, key.slice(-4), actorUid, newKeyScope),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -135,7 +155,7 @@ export const LegacyLicenseAdmin: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      const ref = doc(db, LEGACY_LICENSE_COLLECTION, record.id);
+      const ref = doc(adminDb, LEGACY_LICENSE_COLLECTION, record.id);
       if (kind === 'toggle') {
         await updateDoc(ref, {
           status: record.status === 'active' ? 'cancelled' : 'active',
@@ -160,7 +180,7 @@ export const LegacyLicenseAdmin: React.FC = () => {
     }
   };
 
-  if (!isOwner) {
+  if (!canAdmin) {
     return (
       <section className="max-w-lg mx-auto space-y-4" aria-label="ABNG licence admin">
         <div className="flex items-center gap-2.5 text-[#E5B84B]">
@@ -224,13 +244,15 @@ export const LegacyLicenseAdmin: React.FC = () => {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void signOutFirebase()}
-          className="min-h-[36px] px-3 rounded-lg bg-red-950/50 text-xs text-red-300"
-        >
-          সাইন আউট
-        </button>
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => void signOutFirebase()}
+            className="min-h-[36px] px-3 rounded-lg bg-red-950/50 text-xs text-red-300"
+          >
+            সাইন আউট
+          </button>
+        )}
       </div>
 
       <div className="rounded-xl bg-[#06140F] border border-emerald-500/20 p-4 space-y-3">
@@ -253,6 +275,17 @@ export const LegacyLicenseAdmin: React.FC = () => {
               {[1, 5, 10, 20].map((value) => (
                 <option key={value} value={value}>{value}</option>
               ))}
+            </select>
+          </label>
+          <label className="block text-xs text-[#93B8AA]">
+            key-এর ধরন
+            <select
+              value={newKeyScope}
+              onChange={(event) => setNewKeyScope(event.target.value as 'user' | 'admin_grant')}
+              className="mt-1 w-full min-h-[42px] rounded-xl bg-[#0B1F18] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5]"
+            >
+              <option value="user">সাধারণ user key</option>
+              <option value="admin_grant">Admin key</option>
             </select>
           </label>
         </div>
@@ -308,6 +341,9 @@ export const LegacyLicenseAdmin: React.FC = () => {
                     <strong className="text-sm text-[#ECFDF5] break-words">{record.label || '(নামহীন)'}</strong>
                     <span className={`text-[11px] px-2 py-0.5 rounded-full border ${active ? 'text-emerald-300 border-emerald-500/40' : 'text-red-300 border-red-500/40'}`}>
                       {active ? 'সক্রিয়' : 'বাতিল'}
+                    </span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full border text-[#E5B84B] border-[#E5B84B]/40">
+                      {record.keyScope === 'admin_grant' ? 'Admin key' : 'User key'}
                     </span>
                   </div>
                   <p className="text-xs font-mono-tabular text-[#93B8AA]">{maskLegacyLicenseKey(record.hint)}</p>
