@@ -560,6 +560,8 @@ export interface LicenseRenewalRequest {
 
 export interface ClientLicenseState {
   activated: boolean;
+  licenseKind?: 'legacy-abng' | 'server';
+  legacyKeyHash?: string;
   licenseId?: string;
   licenseKey: string;
   licenseKeyMasked?: string;
