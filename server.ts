@@ -168,6 +168,9 @@ async function startServer() {
           appCheckRequired: true,
         });
       }
+      if (req.path.startsWith('/api/license/')) {
+        console.log(`[appcheck] OK path=${req.path} ${verified.reason || ''}`);
+      }
     }
 
     next();
@@ -1158,6 +1161,9 @@ async function startServer() {
       userId?: string;
       userEmail?: string;
     };
+    console.log(
+      `[license-activate] received device=${deviceId || '(missing)'} keyMasked=${licenseKey ? maskLicenseKey(licenseKey) : '(missing)'} keyLen=${licenseKey?.length ?? 0}`,
+    );
     if (!licenseKey?.trim() || !deviceId?.trim()) {
       return res.status(400).json({ error: 'License key and device ID are required.' });
     }
@@ -1182,6 +1188,9 @@ async function startServer() {
       licenseKey?: string;
       deviceId?: string;
     };
+    console.log(
+      `[license-validate] received device=${deviceId || '(missing)'} keyMasked=${licenseKey ? maskLicenseKey(licenseKey) : '(missing)'} keyLen=${licenseKey?.length ?? 0}`,
+    );
     if (!licenseKey?.trim() || !deviceId?.trim()) {
       return res.status(400).json({ activated: false, errorCode: 'invalid', errorMessage: 'Missing key or device.' });
     }

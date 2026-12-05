@@ -126,8 +126,8 @@ export async function verifyFirebaseAppCheckToken(
     return { valid: false, reason: 'Firebase project configuration is missing.' };
   }
   try {
-    await getAppCheck(app).verifyToken(token.trim());
-    return { valid: true };
+    const decoded = await getAppCheck(app).verifyToken(token.trim());
+    return { valid: true, reason: `app:${decoded.appId}` };
   } catch (err) {
     return {
       valid: false,
