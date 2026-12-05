@@ -12929,7 +12929,9 @@ var copy = {
 				suspended: "এই লাইসেন্সটি সাময়িকভাবে স্থগিত করা হয়েছে।",
 				revoked: "এই লাইসেন্সটি স্থায়ীভাবে বাতিল করা হয়েছে।",
 				inactive: "এই লাইসেন্সটি বর্তমানে নিষ্ক্রিয় অবস্থায় রয়েছে।",
+				already_activated: "এই লাইসেন্স কী-টি ইতিমধ্যে অন্য একটি ডিভাইসে সক্রিয় রয়েছে।",
 				device_limit: "এই লাইসেন্সের সর্বোচ্চ ডিভাইস সীমা পূর্ণ হয়ে গেছে।",
+				device_deactivated: "এই ডিভাইসটির লাইসেন্স অনুমতি বিচ্ছিন্ন করা হয়েছে। অনুগ্রহ করে পুনরায় সক্রিয় করুন।",
 				wrong_user: "এই লাইসেন্সটি অন্য একটি অ্যাকাউন্টের সাথে যুক্ত।",
 				network: "সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।",
 				activation_failed: "লাইসেন্স সক্রিয় করা যায়নি।"
@@ -13369,7 +13371,9 @@ var copy = {
 				suspended: "This License Key has been temporarily suspended.",
 				revoked: "This License Key has been permanently revoked.",
 				inactive: "This License Key is currently inactive.",
+				already_activated: "This License Key is already activated on another device.",
 				device_limit: "The maximum device activation limit for this license has been reached.",
+				device_deactivated: "This device is no longer active for this license. Please reactivate.",
 				wrong_user: "This License Key is bound to another account.",
 				network: "Unable to reach the license verification server.",
 				activation_failed: "License activation failed."
@@ -13809,7 +13813,9 @@ var copy = {
 				suspended: "यह लाइसेंस कुंजी अस्थायी रूप से निलंबित कर दी गई है।",
 				revoked: "यह लाइसेंस कुंजी स्थायी रूप से रद्द कर दी गई है।",
 				inactive: "यह लाइसेंस कुंजी वर्तमान में निष्क्रिय है।",
+				already_activated: "यह लाइसेंस कुंजी पहले से ही किसी अन्य डिवाइस पर सक्रिय है।",
 				device_limit: "इस लाइसेंस की अधिकतम डिवाइस सीमा पूरी हो चुकी है।",
+				device_deactivated: "इस डिवाइस पर यह लाइसेंस निष्क्रिय कर दिया गया है। कृपया पुनः सक्रिय करें।",
 				wrong_user: "यह लाइसेंस कुंजी किसी अन्य खाते से जुड़ी हुई है।",
 				network: "लाइसेंस सत्यापन सर्वर से संपर्क नहीं हो सका।",
 				activation_failed: "लाइसेंस सक्रियण विफल रहा।"
@@ -14249,7 +14255,9 @@ var copy = {
 				suspended: "یہ لائسنس کلید عارضی طور پر معطل کر دی گئی ہے۔",
 				revoked: "یہ لائسنس کلید مستقل طور پر منسوخ کر دی گئی ہے۔",
 				inactive: "یہ لائسنس کلید فی الحال غیر فعال ہے۔",
+				already_activated: "یہ لائسنس کلید پہلے ہی کسی دوسری ڈیوائس پر فعال ہے۔",
 				device_limit: "اس لائسنس کی زیادہ سے زیادہ ڈیوائس کی حد پوری ہو چکی ہے۔",
+				device_deactivated: "اس ڈیوائس پر اس لائسنس کی اجازت ختم کر دی گئی ہے۔ براہ کرم دوبارہ فعال کریں۔",
 				wrong_user: "یہ لائسنس کلید کسی دوسرے اکاؤنٹ سے منسلک ہے۔",
 				network: "لائسنس تصدیقی سرور سے رابطہ نہیں ہو سکا۔",
 				activation_failed: "لائسنس فعال نہیں ہو سکا۔"
@@ -14689,7 +14697,9 @@ var copy = {
 				suspended: "यो इजाजतपत्र कुञ्जी अस्थायी रूपमा निलम्बन गरिएको छ।",
 				revoked: "यो इजाजतपत्र कुञ्जी स्थायी रूपमा रद्द गरिएको छ।",
 				inactive: "यो इजाजतपत्र कुञ्जी हाल निष्क्रिय छ।",
+				already_activated: "यो इजाजतपत्र कुञ्जी पहिले नै अर्को उपकरणमा सक्रिय भइसकेको छ।",
 				device_limit: "यस इजाजतपत्रको अधिकतम उपकरण सीमा पूरा भइसकेको छ।",
+				device_deactivated: "यस उपकरणको इजाजतपत्र अनुमति हटाइएको छ। कृपया पुनः सक्रिय गर्नुहोस्।",
 				wrong_user: "यो इजाजतपत्र कुञ्जी अर्को खातामा बाँधिएको छ।",
 				network: "इजाजतपत्र प्रमाणीकरण सर्भरमा सम्पर्क हुन सकेन।",
 				activation_failed: "इजाजतपत्र सक्रिय गर्न असफल भयो।"
@@ -15060,8 +15070,15 @@ function t(lang) {
 	return copy[lang] || copy.bn;
 }
 function localizeLicenseError(errorCode, fallbackMessage, lang) {
-	const dict = t(lang).license.statusErrors;
-	if (errorCode && errorCode in dict) return dict[errorCode];
+	const licenseCopy = t(lang).license;
+	const dict = licenseCopy.statusErrors;
+	if (errorCode === "setup_pending") return licenseCopy.setupPendingError;
+	const aliasMap = {
+		device_limit_reached: "device_limit",
+		user_mismatch: "wrong_user"
+	};
+	const resolvedKey = errorCode && errorCode in aliasMap ? aliasMap[errorCode] : errorCode;
+	if (resolvedKey && resolvedKey in dict) return dict[resolvedKey];
 	return fallbackMessage || dict.activation_failed;
 }
 // node_modules/react/cjs/react-jsx-runtime.production.js
@@ -57670,110 +57687,6 @@ async function signOutFirebase() {
 	await signOut(auth);
 }
 testConnection();
-// src/utils/licenseClient.ts
-var DEVICE_ID_KEY = "bornomotion_device_id_v1";
-var LICENSE_STATE_KEY = "bornomotion_license_state_v1";
-function getOrCreateDeviceInfo() {
-	let deviceId = localStorage.getItem(DEVICE_ID_KEY);
-	if (!deviceId) {
-		const rand = Math.random().toString(36).slice(2, 10).toUpperCase();
-		deviceId = `DEV-${Date.now().toString(36).toUpperCase()}-${rand}`;
-		localStorage.setItem(DEVICE_ID_KEY, deviceId);
-	}
-	const deviceLabel = `${navigator.platform || "Web"} (${`${window.innerWidth}x${window.innerHeight}`})`;
-	return {
-		deviceId,
-		deviceLabel
-	};
-}
-function loadStoredLicenseState() {
-	try {
-		const raw = localStorage.getItem(LICENSE_STATE_KEY);
-		if (!raw) return null;
-		return JSON.parse(raw);
-	} catch {
-		return null;
-	}
-}
-function saveStoredLicenseState(state) {
-	if (!state) {
-		localStorage.removeItem(LICENSE_STATE_KEY);
-		return;
-	}
-	localStorage.setItem(LICENSE_STATE_KEY, JSON.stringify(state));
-}
-function isOfflineLeaseStillValid(state) {
-	if (!state || !state.activated || !state.offlineLeaseToken || !state.offlineLeaseUntil) return false;
-	const now = Date.now();
-	const leaseEnd = new Date(state.offlineLeaseUntil).getTime();
-	if (Number.isNaN(leaseEnd) || leaseEnd <= now) return false;
-	if (state.expiresAt) {
-		const expEnd = new Date(state.expiresAt).getTime();
-		if (!Number.isNaN(expEnd) && expEnd <= now) return false;
-	}
-	return true;
-}
-async function revalidateLicenseWithServer() {
-	const stored = loadStoredLicenseState();
-	if (!stored || !stored.licenseKey) return {
-		activated: false,
-		licenseKey: ""
-	};
-	const { deviceId } = getOrCreateDeviceInfo();
-	try {
-		const appCheckHeaders = await getAppCheckHeaders();
-		const res = await fetch("/api/license/validate", {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				...appCheckHeaders
-			},
-			body: JSON.stringify({
-				licenseKey: stored.licenseKey,
-				deviceId
-			})
-		});
-		const data = await res.json();
-		if (res.ok && data.activated) {
-			const fresh = {
-				...data,
-				offlineGraceMode: false
-			};
-			saveStoredLicenseState(fresh);
-			return fresh;
-		}
-		if (res.status === 403 || res.status === 400) {
-			const rejected = {
-				activated: false,
-				licenseKey: stored.licenseKey,
-				status: data.status,
-				expiresAt: data.expiresAt,
-				errorCode: data.errorCode || "invalid",
-				errorMessage: data.errorMessage || "License is no longer active."
-			};
-			saveStoredLicenseState(rejected);
-			return rejected;
-		}
-		throw new Error(`HTTP ${res.status}`);
-	} catch {
-		if (isOfflineLeaseStillValid(stored)) return {
-			...stored,
-			activated: true,
-			offlineGraceMode: true
-		};
-		return {
-			activated: false,
-			licenseKey: stored.licenseKey,
-			errorCode: "network",
-			errorMessage: "Unable to reach the license server and your temporary offline grace window has expired. Reconnect to revalidate."
-		};
-	}
-}
-function hasFeaturePermission(license, feature) {
-	if (!license || !license.activated) return false;
-	if (!license.permissions) return true;
-	return Boolean(license.permissions[feature]);
-}
 // node_modules/@capacitor/core/dist/index.js
 /*! Capacitor: https://capacitorjs.com/ - MIT License */
 var ExceptionCode;
@@ -58330,7 +58243,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 	});
 };
 // node_modules/@capacitor/app/dist/esm/index.js
-var App$1 = registerPlugin("App", { web: () => __vitePreload(() => import("./web-LJLy1IWo.js").then((m) => new m.AppWeb()), []) });
+var App$1 = registerPlugin("App", { web: () => __vitePreload(() => import("./web-BZL-sSM9.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/synapse/dist/synapse.mjs
 function s(t) {
 	t.CapacitorUtils.Synapse = new Proxy({}, { get(e, n) {
@@ -58479,7 +58392,7 @@ var Encoding;
 	Encoding["UTF16"] = "utf16";
 })(Encoding || (Encoding = {}));
 // node_modules/@capacitor/filesystem/dist/esm/index.js
-var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-MyBVeLfy.js").then((m) => new m.FilesystemWeb()), []) });
+var Filesystem = registerPlugin("Filesystem", { web: () => __vitePreload(() => import("./web-Di8pLLjY.js").then((m) => new m.FilesystemWeb()), []) });
 f();
 // node_modules/@capacitor/keyboard/dist/esm/definitions.js
 var KeyboardStyle;
@@ -58553,9 +58466,9 @@ var Weekday;
 	Weekday[Weekday["Saturday"] = 7] = "Saturday";
 })(Weekday || (Weekday = {}));
 // node_modules/@capacitor/local-notifications/dist/esm/index.js
-var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-H2cEKalo.js").then((m) => new m.LocalNotificationsWeb()), []) });
+var LocalNotifications = registerPlugin("LocalNotifications", { web: () => __vitePreload(() => import("./web-DCj1E_Kr.js").then((m) => new m.LocalNotificationsWeb()), []) });
 // node_modules/@capacitor/share/dist/esm/index.js
-var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-DeTYhiui.js").then((m) => new m.ShareWeb()), []) });
+var Share = registerPlugin("Share", { web: () => __vitePreload(() => import("./web-DwN95t0B.js").then((m) => new m.ShareWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -58629,7 +58542,25 @@ function getApiBaseUrl() {
 		const saved = localStorage.getItem(API_BASE_KEY)?.trim();
 		if (saved) return saved.replace(/\/+$/, "");
 	} catch {}
+	const env = {
+		"BASE_URL": "/",
+		"DEV": false,
+		"MODE": "production",
+		"PROD": true,
+		"SSR": false,
+		"VITE_ANDROID_FALLBACK_API_URL": "https://ais-dev-p55fvd5n4ozaiucuwivoiq-362301453097.asia-east1.run.app"
+	};
+	const envUrl = env?.VITE_API_BASE_URL?.trim();
+	if (envUrl) return envUrl.replace(/\/+$/, "");
+	if (isNativeAndroid()) {
+		const fallbackUrl = env?.VITE_ANDROID_FALLBACK_API_URL?.trim();
+		if (fallbackUrl) return fallbackUrl.replace(/\/+$/, "");
+	}
 	return "";
+}
+function hasConfiguredApiBackend() {
+	if (!isNativeAndroid()) return true;
+	return Boolean(getApiBaseUrl());
 }
 function setCustomApiBaseUrl(url) {
 	const cleaned = url.trim().replace(/\/+$/, "");
@@ -59008,6 +58939,122 @@ async function uploadBlobInChunks(params) {
 		params.onProgress?.(Math.round((i + 1) / totalChunks * 45));
 	}
 	return uploadId;
+}
+// src/utils/licenseClient.ts
+var DEVICE_ID_KEY = "bornomotion_device_id_v1";
+var LICENSE_STATE_KEY = "bornomotion_license_state_v1";
+/**
+* Normalizes a BornoMotion license key (BMU-... or BMA-...) copied from mobile apps/browsers.
+*/
+function normalizeLicenseKeyInput(rawKey) {
+	const cleaned = String(rawKey ?? "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, "").toUpperCase();
+	const compact = cleaned.replace(/-/g, "");
+	if (/^(BMU|BMA)[A-F0-9]{16}$/.test(compact)) return `${compact.slice(0, 3)}-${compact.slice(3, 7)}-${compact.slice(7, 11)}-${compact.slice(11, 15)}-${compact.slice(15, 19)}`;
+	return cleaned;
+}
+function getOrCreateDeviceInfo() {
+	let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+	if (!deviceId) {
+		const rand = Math.random().toString(36).slice(2, 10).toUpperCase();
+		deviceId = `DEV-${Date.now().toString(36).toUpperCase()}-${rand}`;
+		localStorage.setItem(DEVICE_ID_KEY, deviceId);
+	}
+	const deviceLabel = `${navigator.platform || "Web"} (${`${window.innerWidth}x${window.innerHeight}`})`;
+	return {
+		deviceId,
+		deviceLabel
+	};
+}
+function loadStoredLicenseState() {
+	try {
+		const raw = localStorage.getItem(LICENSE_STATE_KEY);
+		if (!raw) return null;
+		return JSON.parse(raw);
+	} catch {
+		return null;
+	}
+}
+function saveStoredLicenseState(state) {
+	if (!state) {
+		localStorage.removeItem(LICENSE_STATE_KEY);
+		return;
+	}
+	localStorage.setItem(LICENSE_STATE_KEY, JSON.stringify(state));
+}
+function isOfflineLeaseStillValid(state) {
+	if (!state || !state.activated || !state.offlineLeaseToken || !state.offlineLeaseUntil) return false;
+	const now = Date.now();
+	const leaseEnd = new Date(state.offlineLeaseUntil).getTime();
+	if (Number.isNaN(leaseEnd) || leaseEnd <= now) return false;
+	if (state.expiresAt) {
+		const expEnd = new Date(state.expiresAt).getTime();
+		if (!Number.isNaN(expEnd) && expEnd <= now) return false;
+	}
+	return true;
+}
+async function revalidateLicenseWithServer() {
+	const stored = loadStoredLicenseState();
+	if (!stored || !stored.licenseKey) return {
+		activated: false,
+		licenseKey: ""
+	};
+	const normalizedKey = normalizeLicenseKeyInput(stored.licenseKey);
+	const { deviceId } = getOrCreateDeviceInfo();
+	try {
+		if (!hasConfiguredApiBackend()) throw new Error("Android backend API URL is not configured.");
+		const appCheckHeaders = await getAppCheckHeaders();
+		const res = await fetch(resolveApiUrl("/api/license/validate"), {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				...appCheckHeaders
+			},
+			body: JSON.stringify({
+				licenseKey: normalizedKey,
+				deviceId
+			})
+		});
+		if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error(`Unexpected non-JSON response (${res.status})`);
+		const data = await res.json();
+		if (res.ok && data.activated) {
+			const fresh = {
+				...data,
+				offlineGraceMode: false
+			};
+			saveStoredLicenseState(fresh);
+			return fresh;
+		}
+		if (res.status === 403 || res.status === 400) {
+			const rejected = {
+				activated: false,
+				licenseKey: normalizedKey,
+				status: data.status,
+				expiresAt: data.expiresAt,
+				errorCode: data.errorCode || "invalid",
+				errorMessage: data.errorMessage || "License is no longer active."
+			};
+			saveStoredLicenseState(rejected);
+			return rejected;
+		}
+		throw new Error(`HTTP ${res.status}`);
+	} catch {
+		if (isOfflineLeaseStillValid(stored)) return {
+			...stored,
+			activated: true,
+			offlineGraceMode: true
+		};
+		return {
+			activated: false,
+			licenseKey: normalizedKey,
+			errorCode: "network",
+			errorMessage: "Unable to reach the license server and your temporary offline grace window has expired. Reconnect to revalidate."
+		};
+	}
+}
+function hasFeaturePermission(license, feature) {
+	if (!license || !license.activated) return false;
+	if (!license.permissions) return true;
+	return Boolean(license.permissions[feature]);
 }
 // src/components/CreateView.tsx
 var SAMPLE_HTML_SNIPPET = `<!DOCTYPE html>
@@ -66149,7 +66196,7 @@ var SettingsView = ({ lang, settings, providers, narrationCredentials, licenseSt
 	};
 	const handleDeactivateDevice = async () => {
 		const appCheckHeaders = await getAppCheckHeaders();
-		await fetch("/api/license/deactivate", {
+		await fetch(resolveApiUrl("/api/license/deactivate"), {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -66168,7 +66215,7 @@ var SettingsView = ({ lang, settings, providers, narrationCredentials, licenseSt
 	};
 	const handleRequestRenewal = async () => {
 		const appCheckHeaders = await getAppCheckHeaders();
-		if ((await fetch("/api/license/request-renewal", {
+		if ((await fetch(resolveApiUrl("/api/license/request-renewal"), {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -67273,9 +67320,16 @@ var LicenseGateView = ({ lang, initialState, onChangeLang, onActivated }) => {
 	const { deviceId, deviceLabel } = getOrCreateDeviceInfo();
 	const handleActivate = async (e) => {
 		e.preventDefault();
-		if (!licenseKey.trim()) {
+		const normalizedKey = normalizeLicenseKeyInput(licenseKey);
+		if (!normalizedKey) {
 			setErrorCode("invalid");
 			setErrorMsg(copy.license.emptyKeyError);
+			return;
+		}
+		if (normalizedKey !== licenseKey) setLicenseKey(normalizedKey);
+		if (!hasConfiguredApiBackend()) {
+			setErrorCode("network");
+			setErrorMsg(copy.license.networkError);
 			return;
 		}
 		setBusy(true);
@@ -67283,18 +67337,23 @@ var LicenseGateView = ({ lang, initialState, onChangeLang, onActivated }) => {
 		setErrorCode(void 0);
 		try {
 			const appCheckHeaders = await getAppCheckHeaders();
-			const res = await fetch("/api/license/activate", {
+			const res = await fetch(resolveApiUrl("/api/license/activate"), {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 					...appCheckHeaders
 				},
 				body: JSON.stringify({
-					licenseKey: licenseKey.trim(),
+					licenseKey: normalizedKey,
 					deviceId,
 					deviceLabel
 				})
 			});
+			if (!(res.headers.get("content-type") || "").includes("application/json")) {
+				setErrorCode("network");
+				setErrorMsg(copy.license.networkError);
+				return;
+			}
 			const data = await res.json();
 			if (res.status === 503 || data.setupStatus === "setup_pending") {
 				setErrorCode("setup_pending");
@@ -67302,8 +67361,9 @@ var LicenseGateView = ({ lang, initialState, onChangeLang, onActivated }) => {
 				return;
 			}
 			if (!res.ok || !data.activated) {
-				setErrorCode(data.errorCode);
-				setErrorMsg(localizeLicenseError(data.errorCode, data.errorMessage || data.error, lang));
+				const resolvedCode = data.errorCode || (res.status >= 500 ? "network" : "invalid");
+				setErrorCode(resolvedCode);
+				setErrorMsg(localizeLicenseError(resolvedCode, data.errorMessage || data.error, lang));
 				return;
 			}
 			saveStoredLicenseState(data);
@@ -67316,16 +67376,17 @@ var LicenseGateView = ({ lang, initialState, onChangeLang, onActivated }) => {
 		}
 	};
 	const handleRequestRenewal = async () => {
-		if (!licenseKey.trim()) return;
+		const normalizedKey = normalizeLicenseKeyInput(licenseKey);
+		if (!normalizedKey || !hasConfiguredApiBackend()) return;
 		const appCheckHeaders = await getAppCheckHeaders();
-		await fetch("/api/license/request-renewal", {
+		await fetch(resolveApiUrl("/api/license/request-renewal"), {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 				...appCheckHeaders
 			},
 			body: JSON.stringify({
-				licenseKey: licenseKey.trim(),
+				licenseKey: normalizedKey,
 				deviceId,
 				requestedPlan: "30d",
 				message: "Requested renewal from activation screen"
@@ -67503,7 +67564,7 @@ var OwnerAuthModal = ({ lang, session, onSessionChange, onClose }) => {
 	});
 };
 // node_modules/@capacitor/network/dist/esm/index.js
-var Network = registerPlugin("Network", { web: () => __vitePreload(() => import("./web-Cv3uozz_.js").then((m) => new m.NetworkWeb()), []) });
+var Network = registerPlugin("Network", { web: () => __vitePreload(() => import("./web-C9riWIDL.js").then((m) => new m.NetworkWeb()), []) });
 // src/components/PWAMobileControls.tsx
 var PWAInstallButton = ({ lang }) => {
 	const copy = t(lang);

@@ -6,7 +6,18 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const androidFallbackApiUrl = (
+    process.env.VITE_API_BASE_URL ||
+    process.env.APP_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
   return {
+    define: {
+      'import.meta.env.VITE_ANDROID_FALLBACK_API_URL': JSON.stringify(androidFallbackApiUrl),
+    },
     plugins: [
       react(),
       tailwindcss(),

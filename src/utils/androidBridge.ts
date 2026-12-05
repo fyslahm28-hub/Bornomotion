@@ -142,9 +142,19 @@ export function getApiBaseUrl(): string {
   } catch {
     // ignore
   }
-  const envUrl = (import.meta as { env?: Record<string, string> }).env?.VITE_API_BASE_URL?.trim();
+  const env = (import.meta as { env?: Record<string, string> }).env;
+  const envUrl = env?.VITE_API_BASE_URL?.trim();
   if (envUrl) return envUrl.replace(/\/+$/, '');
+  if (isNativeAndroid()) {
+    const fallbackUrl = env?.VITE_ANDROID_FALLBACK_API_URL?.trim();
+    if (fallbackUrl) return fallbackUrl.replace(/\/+$/, '');
+  }
   return '';
+}
+
+export function hasConfiguredApiBackend(): boolean {
+  if (!isNativeAndroid()) return true;
+  return Boolean(getApiBaseUrl());
 }
 
 export function setCustomApiBaseUrl(url: string): void {

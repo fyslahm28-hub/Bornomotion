@@ -1,8 +1,25 @@
 import type { ClientLicenseState, FeaturePermissions } from '../types/bornomotion';
 import { getAppCheckHeaders } from '../firebase';
+import { hasConfiguredApiBackend, resolveApiUrl } from './androidBridge';
 
 const DEVICE_ID_KEY = 'bornomotion_device_id_v1';
 const LICENSE_STATE_KEY = 'bornomotion_license_state_v1';
+
+/**
+ * Normalizes a BornoMotion license key (BMU-... or BMA-...) copied from mobile apps/browsers.
+ */
+export function normalizeLicenseKeyInput(rawKey: string): string {
+  const cleaned = String(rawKey ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, '')
+    .toUpperCase();
+  const compact = cleaned.replace(/-/g, '');
+  if (/^(BMU|BMA)[A-F0-9]{16}$/.test(compact)) {
+    return `${compact.slice(0, 3)}-${compact.slice(3, 7)}-${compact.slice(7, 11)}-${compact.slice(11, 15)}-${compact.slice(15, 19)}`;
+  }
+  return cleaned;
+}
 
 export function getOrCreateDeviceInfo(): { deviceId: string; deviceLabel: string } {
   let deviceId = localStorage.getItem(DEVICE_ID_KEY);
@@ -58,15 +75,23 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
   if (!stored || !stored.licenseKey) {
     return { activated: false, licenseKey: '' };
   }
+  const normalizedKey = normalizeLicenseKeyInput(stored.licenseKey);
   const { deviceId } = getOrCreateDeviceInfo();
 
   try {
+    if (!hasConfiguredApiBackend()) {
+      throw new Error('Android backend API URL is not configured.');
+    }
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch('/api/license/validate', {
+    const res = await fetch(resolveApiUrl('/api/license/validate'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
-      body: JSON.stringify({ licenseKey: stored.licenseKey, deviceId }),
+      body: JSON.stringify({ licenseKey: normalizedKey, deviceId }),
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(`Unexpected non-JSON response (${res.status})`);
+    }
     const data = (await res.json()) as ClientLicenseState;
     if (res.ok && data.activated) {
       const fresh: ClientLicenseState = { ...data, offlineGraceMode: false };
@@ -76,7 +101,7 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
     if (res.status === 403 || res.status === 400) {
       const rejected: ClientLicenseState = {
         activated: false,
-        licenseKey: stored.licenseKey,
+        licenseKey: normalizedKey,
         status: data.status,
         expiresAt: data.expiresAt,
         errorCode: data.errorCode || 'invalid',
@@ -98,7 +123,7 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
     }
     return {
       activated: false,
-      licenseKey: stored.licenseKey,
+      licenseKey: normalizedKey,
       errorCode: 'network',
       errorMessage:
         'Unable to reach the license server and your temporary offline grace window has expired. Reconnect to revalidate.',

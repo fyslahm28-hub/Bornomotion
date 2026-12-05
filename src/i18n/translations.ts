@@ -97,7 +97,9 @@ const bn = {
       suspended: 'এই লাইসেন্সটি সাময়িকভাবে স্থগিত করা হয়েছে।',
       revoked: 'এই লাইসেন্সটি স্থায়ীভাবে বাতিল করা হয়েছে।',
       inactive: 'এই লাইসেন্সটি বর্তমানে নিষ্ক্রিয় অবস্থায় রয়েছে।',
+      already_activated: 'এই লাইসেন্স কী-টি ইতিমধ্যে অন্য একটি ডিভাইসে সক্রিয় রয়েছে।',
       device_limit: 'এই লাইসেন্সের সর্বোচ্চ ডিভাইস সীমা পূর্ণ হয়ে গেছে।',
+      device_deactivated: 'এই ডিভাইসটির লাইসেন্স অনুমতি বিচ্ছিন্ন করা হয়েছে। অনুগ্রহ করে পুনরায় সক্রিয় করুন।',
       wrong_user: 'এই লাইসেন্সটি অন্য একটি অ্যাকাউন্টের সাথে যুক্ত।',
       network: 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।',
       activation_failed: 'লাইসেন্স সক্রিয় করা যায়নি।',
@@ -550,7 +552,9 @@ const en: TranslationDict = {
       suspended: 'This License Key has been temporarily suspended.',
       revoked: 'This License Key has been permanently revoked.',
       inactive: 'This License Key is currently inactive.',
+      already_activated: 'This License Key is already activated on another device.',
       device_limit: 'The maximum device activation limit for this license has been reached.',
+      device_deactivated: 'This device is no longer active for this license. Please reactivate.',
       wrong_user: 'This License Key is bound to another account.',
       network: 'Unable to reach the license verification server.',
       activation_failed: 'License activation failed.',
@@ -1002,7 +1006,9 @@ const hi: TranslationDict = {
       suspended: 'यह लाइसेंस कुंजी अस्थायी रूप से निलंबित कर दी गई है।',
       revoked: 'यह लाइसेंस कुंजी स्थायी रूप से रद्द कर दी गई है।',
       inactive: 'यह लाइसेंस कुंजी वर्तमान में निष्क्रिय है।',
+      already_activated: 'यह लाइसेंस कुंजी पहले से ही किसी अन्य डिवाइस पर सक्रिय है।',
       device_limit: 'इस लाइसेंस की अधिकतम डिवाइस सीमा पूरी हो चुकी है।',
+      device_deactivated: 'इस डिवाइस पर यह लाइसेंस निष्क्रिय कर दिया गया है। कृपया पुनः सक्रिय करें।',
       wrong_user: 'यह लाइसेंस कुंजी किसी अन्य खाते से जुड़ी हुई है।',
       network: 'लाइसेंस सत्यापन सर्वर से संपर्क नहीं हो सका।',
       activation_failed: 'लाइसेंस सक्रियण विफल रहा।',
@@ -1454,7 +1460,9 @@ const ur: TranslationDict = {
       suspended: 'یہ لائسنس کلید عارضی طور پر معطل کر دی گئی ہے۔',
       revoked: 'یہ لائسنس کلید مستقل طور پر منسوخ کر دی گئی ہے۔',
       inactive: 'یہ لائسنس کلید فی الحال غیر فعال ہے۔',
+      already_activated: 'یہ لائسنس کلید پہلے ہی کسی دوسری ڈیوائس پر فعال ہے۔',
       device_limit: 'اس لائسنس کی زیادہ سے زیادہ ڈیوائس کی حد پوری ہو چکی ہے۔',
+      device_deactivated: 'اس ڈیوائس پر اس لائسنس کی اجازت ختم کر دی گئی ہے۔ براہ کرم دوبارہ فعال کریں۔',
       wrong_user: 'یہ لائسنس کلید کسی دوسرے اکاؤنٹ سے منسلک ہے۔',
       network: 'لائسنس تصدیقی سرور سے رابطہ نہیں ہو سکا۔',
       activation_failed: 'لائسنس فعال نہیں ہو سکا۔',
@@ -1906,7 +1914,9 @@ const ne: TranslationDict = {
       suspended: 'यो इजाजतपत्र कुञ्जी अस्थायी रूपमा निलम्बन गरिएको छ।',
       revoked: 'यो इजाजतपत्र कुञ्जी स्थायी रूपमा रद्द गरिएको छ।',
       inactive: 'यो इजाजतपत्र कुञ्जी हाल निष्क्रिय छ।',
+      already_activated: 'यो इजाजतपत्र कुञ्जी पहिले नै अर्को उपकरणमा सक्रिय भइसकेको छ।',
       device_limit: 'यस इजाजतपत्रको अधिकतम उपकरण सीमा पूरा भइसकेको छ।',
+      device_deactivated: 'यस उपकरणको इजाजतपत्र अनुमति हटाइएको छ। कृपया पुनः सक्रिय गर्नुहोस्।',
       wrong_user: 'यो इजाजतपत्र कुञ्जी अर्को खातामा बाँधिएको छ।',
       network: 'इजाजतपत्र प्रमाणीकरण सर्भरमा सम्पर्क हुन सकेन।',
       activation_failed: 'इजाजतपत्र सक्रिय गर्न असफल भयो।',
@@ -2297,9 +2307,18 @@ export function localizeLicenseError(
   fallbackMessage: string | undefined,
   lang: UILanguage,
 ): string {
-  const dict = t(lang).license.statusErrors;
-  if (errorCode && errorCode in dict) {
-    return dict[errorCode as keyof typeof dict];
+  const licenseCopy = t(lang).license;
+  const dict = licenseCopy.statusErrors;
+  if (errorCode === 'setup_pending') {
+    return licenseCopy.setupPendingError;
+  }
+  const aliasMap: Record<string, keyof typeof dict> = {
+    device_limit_reached: 'device_limit',
+    user_mismatch: 'wrong_user',
+  };
+  const resolvedKey = errorCode && errorCode in aliasMap ? aliasMap[errorCode] : errorCode;
+  if (resolvedKey && resolvedKey in dict) {
+    return dict[resolvedKey as keyof typeof dict];
   }
   return fallbackMessage || dict.activation_failed;
 }

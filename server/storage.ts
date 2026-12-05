@@ -63,6 +63,10 @@ export interface StoredData {
   ownerAuditLogs: OwnerAuditLog[];
   appReleases: AppReleaseRecord[];
   adminCredentialHash?: string;
+  /** Non-production preview HMAC key persisted in local store so license hashes survive restarts when LICENSE_HMAC_SECRET is unset. Never used in NODE_ENV=production. */
+  previewLicenseHmacKey?: string;
+  /** Non-production preview token signing key persisted in local store so offline leases/tokens survive restarts. Never used in NODE_ENV=production. */
+  previewSigningKey?: string;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -100,6 +104,7 @@ function createInitialStore(): StoredData {
 }
 
 let memoryStore: StoredData | null = null;
+let memoryStoreMtimeMs = 0;
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -108,10 +113,24 @@ function ensureDataDir() {
 }
 
 export function loadStore(): StoredData {
-  if (memoryStore) return memoryStore;
   ensureDataDir();
+  if (memoryStore) {
+    try {
+      if (fs.existsSync(STORE_PATH)) {
+        const stat = fs.statSync(STORE_PATH);
+        if (stat.mtimeMs === memoryStoreMtimeMs) {
+          return memoryStore;
+        }
+      } else {
+        return memoryStore;
+      }
+    } catch {
+      return memoryStore;
+    }
+  }
   if (fs.existsSync(STORE_PATH)) {
     try {
+      const stat = fs.statSync(STORE_PATH);
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw) as StoredData;
       // Ensure new default providers are merged if missing
@@ -140,6 +159,7 @@ export function loadStore(): StoredData {
         delete parsed.ownerBootstrap.ownerUid;
       }
       memoryStore = parsed;
+      memoryStoreMtimeMs = stat.mtimeMs;
       return memoryStore;
     } catch {
       if (fs.existsSync(BACKUP_PATH)) {
@@ -171,6 +191,11 @@ export function saveStore(data: StoredData): void {
   const tmpPath = `${STORE_PATH}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(tmpPath, STORE_PATH);
+  try {
+    memoryStoreMtimeMs = fs.statSync(STORE_PATH).mtimeMs;
+  } catch {
+    // ignore
+  }
 }
 
 export function sanitizeProvidersForClient(store: StoredData): ProviderConfig[] {

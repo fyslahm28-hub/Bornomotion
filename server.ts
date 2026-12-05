@@ -151,7 +151,7 @@ async function startServer() {
     next();
   };
 
-  // Allow Capacitor Android WebView origins & standard same-origin requests
+  // Allow Capacitor Android WebView origins, configured APP_URL origin & standard same-origin requests
   const allowedOrigins = new Set([
     'https://app.bornomotion.local',
     'http://app.bornomotion.local',
@@ -159,6 +159,14 @@ async function startServer() {
     'http://localhost',
     'capacitor://localhost',
   ]);
+  const configuredAppUrl = process.env.APP_URL?.trim();
+  if (configuredAppUrl) {
+    try {
+      allowedOrigins.add(new URL(configuredAppUrl).origin);
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
   app.use((req, res, next) => {
     const origin = req.headers.origin;
     if (origin && (allowedOrigins.has(origin) || origin.startsWith('http://localhost:') || origin.startsWith('https://localhost:'))) {

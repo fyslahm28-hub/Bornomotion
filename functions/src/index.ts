@@ -17,15 +17,28 @@ const adminAuth = getAuth(app);
 
 type PlanType = 'trial' | '7d' | '30d' | '90d' | '1y' | 'lifetime' | 'custom';
 
+function normalizeLicenseKey(rawKey: string): string {
+  const cleaned = String(rawKey ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, '')
+    .toUpperCase();
+  const compact = cleaned.replace(/-/g, '');
+  if (/^(BMU|BMA)[A-F0-9]{16}$/.test(compact)) {
+    return `${compact.slice(0, 3)}-${compact.slice(3, 7)}-${compact.slice(7, 11)}-${compact.slice(11, 15)}-${compact.slice(15, 19)}`;
+  }
+  return cleaned;
+}
+
 function hashLicenseKey(rawKey: string, hmacSecret: string): string {
   return crypto
     .createHmac('sha256', hmacSecret)
-    .update(rawKey.trim().toUpperCase())
+    .update(normalizeLicenseKey(rawKey))
     .digest('hex');
 }
 
 function maskKey(rawKey: string): string {
-  const k = rawKey.trim().toUpperCase();
+  const k = normalizeLicenseKey(rawKey);
   if (k.length <= 8) return '••••••••';
   return `${k.slice(0, 7)}••••${k.slice(-4)}`;
 }

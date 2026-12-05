@@ -518,8 +518,11 @@ export interface ClientLicenseState {
     | 'expired'
     | 'suspended'
     | 'revoked'
+    | 'already_activated'
     | 'device_limit_reached'
+    | 'device_deactivated'
     | 'user_mismatch'
+    | 'setup_pending'
     | 'network';
   errorMessage?: string;
 }

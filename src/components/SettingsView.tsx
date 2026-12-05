@@ -41,6 +41,7 @@ import {
   getLocalDiagnostics,
   isNativeAndroid,
   isPwaStandalone,
+  resolveApiUrl,
   setCustomApiBaseUrl,
   type LocalDiagnosticEntry,
 } from '../utils/androidBridge';
@@ -290,7 +291,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleDeactivateDevice = async () => {
     const appCheckHeaders = await getAppCheckHeaders();
-    await fetch('/api/license/deactivate', {
+    await fetch(resolveApiUrl('/api/license/deactivate'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify({ licenseKey: licenseState.licenseKey, deviceId }),
@@ -301,7 +302,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleRequestRenewal = async () => {
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch('/api/license/request-renewal', {
+    const res = await fetch(resolveApiUrl('/api/license/request-renewal'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify({

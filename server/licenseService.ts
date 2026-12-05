@@ -126,9 +126,18 @@ export async function verifyFirebaseAppCheckToken(
 }
 
 export const MIN_HMAC_SECRET_LENGTH = 32;
-// Ephemeral CSPRNG secrets used ONLY in non-production preview while real secrets are Setup Pending.
-const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32);
-const EPHEMERAL_HMAC_SECRET = crypto.randomBytes(32);
+
+function getOrCreatePersistedPreviewSecret(field: 'previewLicenseHmacKey' | 'previewSigningKey'): string {
+  const store = loadStore();
+  const existing = store[field]?.trim();
+  if (existing && existing.length >= MIN_HMAC_SECRET_LENGTH) {
+    return existing;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  store[field] = generated;
+  saveStore(store);
+  return generated;
+}
 
 function getActiveSigningSecret(): Buffer {
   const isProduction = process.env.NODE_ENV === 'production';
@@ -146,17 +155,26 @@ function getActiveSigningSecret(): Buffer {
   if (envSecret && envSecret.length >= 16) {
     return crypto.scryptSync(envSecret, 'bornomotion-license-signing', 32);
   }
-  return EPHEMERAL_SIGNING_SECRET;
+  const persistedPreview = getOrCreatePersistedPreviewSecret('previewSigningKey');
+  return crypto.scryptSync(persistedPreview, 'bornomotion-license-signing', 32);
 }
 
 function getSigningVerificationRing(): Buffer[] {
   const ring: Buffer[] = [getActiveSigningSecret()];
-  const prevKeys = (process.env.MASTER_ENCRYPTION_KEY_PREVIOUS ?? '')
-    .split(',')
+  const prevKeys = [
+    ...(process.env.LICENSE_HMAC_SECRET_PREVIOUS ?? '').split(','),
+    ...(process.env.MASTER_ENCRYPTION_KEY_PREVIOUS ?? '').split(','),
+  ]
     .map((s) => s.trim())
     .filter((s) => s.length >= 8);
   for (const prev of prevKeys) {
     ring.push(crypto.scryptSync(prev, 'bornomotion-license-signing', 32));
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    const store = loadStore();
+    if (store.previewSigningKey && store.previewSigningKey.length >= MIN_HMAC_SECRET_LENGTH) {
+      ring.push(crypto.scryptSync(store.previewSigningKey, 'bornomotion-license-signing', 32));
+    }
   }
   return ring;
 }
@@ -179,7 +197,57 @@ function getLicenseHmacKey(): string | Buffer {
   if (vaultSecret.length >= MIN_HMAC_SECRET_LENGTH) {
     return crypto.scryptSync(vaultSecret, 'bornomotion-license-hmac-preview', 32);
   }
-  return EPHEMERAL_HMAC_SECRET;
+  return getOrCreatePersistedPreviewSecret('previewLicenseHmacKey');
+}
+
+function getLicenseHmacVerificationKeys(): Array<string | Buffer> {
+  const keys: Array<string | Buffer> = [getLicenseHmacKey()];
+  const prevHmacs = (process.env.LICENSE_HMAC_SECRET_PREVIOUS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 16);
+  for (const prev of prevHmacs) {
+    keys.push(prev);
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    const store = loadStore();
+    if (store.previewLicenseHmacKey && store.previewLicenseHmacKey.length >= MIN_HMAC_SECRET_LENGTH) {
+      keys.push(store.previewLicenseHmacKey);
+    }
+    const vaultSecret = process.env.MASTER_ENCRYPTION_KEY?.trim() ?? '';
+    if (vaultSecret.length >= MIN_HMAC_SECRET_LENGTH) {
+      keys.push(crypto.scryptSync(vaultSecret, 'bornomotion-license-hmac-preview', 32));
+    }
+  }
+  return keys;
+}
+
+/**
+ * Normalizes a BornoMotion license key pasted from web, chat apps, or mobile keyboards:
+ * - Removes zero-width / invisible characters and all whitespace
+ * - Converts Unicode dash/hyphen variants to ASCII '-'
+ * - Uppercases and restores canonical BMU/BMA-XXXX-XXXX-XXXX-XXXX grouping when dashes were omitted
+ */
+export function normalizeLicenseKey(rawKey: string): string {
+  const cleaned = String(rawKey ?? '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\s+/g, '')
+    .toUpperCase();
+  const compact = cleaned.replace(/-/g, '');
+  if (/^(BMU|BMA)[A-F0-9]{16}$/.test(compact)) {
+    return `${compact.slice(0, 3)}-${compact.slice(3, 7)}-${compact.slice(7, 11)}-${compact.slice(11, 15)}-${compact.slice(15, 19)}`;
+  }
+  return cleaned;
+}
+
+export function inferLicenseKeyScope(rawKey: string): LicenseKeyScope {
+  const normalized = normalizeLicenseKey(rawKey);
+  return normalized.startsWith('BMA-') ? 'admin_grant' : 'user';
+}
+
+function hashLicenseKeyWithSecret(normalizedKey: string, secret: string | Buffer): string {
+  return crypto.createHmac('sha256', secret).update(normalizedKey).digest('hex');
 }
 
 /**
@@ -187,13 +255,13 @@ function getLicenseHmacKey(): string | Buffer {
  * Plaintext License Keys are NEVER persisted in Firestore or server storage.
  */
 export function hashLicenseKey(rawKey: string): string {
-  const normalized = rawKey.trim().toUpperCase();
+  const normalized = normalizeLicenseKey(rawKey);
   const secret = getLicenseHmacKey();
-  return crypto.createHmac('sha256', secret).update(normalized).digest('hex');
+  return hashLicenseKeyWithSecret(normalized, secret);
 }
 
 export function maskLicenseKey(rawKey: string): string {
-  const trimmed = rawKey.trim().toUpperCase();
+  const trimmed = normalizeLicenseKey(rawKey);
   if (trimmed.length <= 8) return '••••••••';
   return `${trimmed.slice(0, 7)}••••${trimmed.slice(-4)}`;
 }
@@ -983,21 +1051,32 @@ function computeEffectiveStatus(record: LicenseRecord): LicenseStatus {
 }
 
 function findLicenseByPlaintextKey(licenses: LicenseRecord[], rawKey: string): LicenseRecord | undefined {
-  const normalized = rawKey.trim().toUpperCase();
+  const normalized = normalizeLicenseKey(rawKey);
   if (!normalized) return undefined;
-  const candidateHash = hashLicenseKey(normalized);
-  const candidateBuf = Buffer.from(candidateHash, 'utf8');
+  const verificationKeys = getLicenseHmacVerificationKeys();
+  const activeHash = hashLicenseKeyWithSecret(normalized, verificationKeys[0]);
+  const candidateHashes = verificationKeys.map((secret, idx) => ({
+    isActive: idx === 0,
+    hash: idx === 0 ? activeHash : hashLicenseKeyWithSecret(normalized, secret),
+  }));
 
   return licenses.find((rec) => {
     if (rec.licenseKeyHash) {
       const targetBuf = Buffer.from(rec.licenseKeyHash, 'utf8');
-      if (candidateBuf.length === targetBuf.length && crypto.timingSafeEqual(candidateBuf, targetBuf)) {
-        return true;
+      for (const candidate of candidateHashes) {
+        const candidateBuf = Buffer.from(candidate.hash, 'utf8');
+        if (candidateBuf.length === targetBuf.length && crypto.timingSafeEqual(candidateBuf, targetBuf)) {
+          // Seamlessly upgrade hash to active HMAC secret when matched via rotated/previous key
+          if (!candidate.isActive) {
+            rec.licenseKeyHash = activeHash;
+          }
+          return true;
+        }
       }
     }
     // Migrate legacy plaintext records seamlessly if encountered
-    if (rec.key && rec.key.toUpperCase() === normalized) {
-      rec.licenseKeyHash = candidateHash;
+    if (rec.key && normalizeLicenseKey(rec.key) === normalized) {
+      rec.licenseKeyHash = activeHash;
       rec.licenseKeyMasked = maskLicenseKey(rec.key);
       delete rec.key;
       return true;
@@ -1048,7 +1127,7 @@ export function activateLicenseForDevice(params: {
 }): ClientLicenseState {
   const store = loadStore();
   if (!store.licenses) store.licenses = [];
-  const normalizedKey = params.licenseKey.trim().toUpperCase();
+  const normalizedKey = normalizeLicenseKey(params.licenseKey);
   const maskedAttempt = maskLicenseKey(normalizedKey || 'EMPTY');
   const record = findLicenseByPlaintextKey(store.licenses, normalizedKey);
 
@@ -1083,6 +1162,7 @@ export function activateLicenseForDevice(params: {
       licenseId: record.id,
       licenseKey: normalizedKey,
       licenseKeyMasked: record.licenseKeyMasked,
+      keyScope: record.keyScope || inferLicenseKeyScope(normalizedKey),
       status: effectiveStatus,
       expiresAt: record.expiresAt,
       errorCode: effectiveStatus,
@@ -1113,6 +1193,7 @@ export function activateLicenseForDevice(params: {
       licenseId: record.id,
       licenseKey: normalizedKey,
       licenseKeyMasked: record.licenseKeyMasked,
+      keyScope: record.keyScope || inferLicenseKeyScope(normalizedKey),
       errorCode: 'user_mismatch',
       errorMessage: 'This license key is bound to a different user and cannot be shared.',
     };
@@ -1130,6 +1211,7 @@ export function activateLicenseForDevice(params: {
       licenseId: record.id,
       licenseKey: normalizedKey,
       licenseKeyMasked: record.licenseKeyMasked,
+      keyScope: record.keyScope || inferLicenseKeyScope(normalizedKey),
       errorCode: 'user_mismatch',
       errorMessage: 'This license key belongs to a different assigned user email.',
     };
@@ -1139,13 +1221,40 @@ export function activateLicenseForDevice(params: {
   if (!record.activatedAt) record.activatedAt = now;
   if (!record.userId && incomingUid) record.userId = incomingUid;
 
+  const activeDevices = record.devices.filter((d) => d.status !== 'revoked');
   const existingDevice = record.devices.find((d) => d.deviceId === params.deviceId);
   if (existingDevice) {
+    if (existingDevice.status === 'revoked' && activeDevices.length >= record.maxDevices) {
+      const limitErrorCode = record.maxDevices <= 1 ? 'already_activated' : 'device_limit_reached';
+      appendLicenseLog(
+        record,
+        'rejected',
+        `Device limit (${record.maxDevices}) reached for previously deactivated device`,
+        params.deviceId,
+      );
+      saveStore(store);
+      return {
+        activated: false,
+        licenseId: record.id,
+        licenseKey: normalizedKey,
+        licenseKeyMasked: record.licenseKeyMasked,
+        keyScope: record.keyScope || inferLicenseKeyScope(normalizedKey),
+        status: 'active',
+        maxDevices: record.maxDevices,
+        devices: record.devices,
+        errorCode: limitErrorCode,
+        errorMessage:
+          limitErrorCode === 'already_activated'
+            ? 'This License Key is already activated on another device. Deactivate that device or ask Admin to reset devices.'
+            : `Device limit (${record.maxDevices}) reached. Deactivate a device or ask Admin to reset devices.`,
+      };
+    }
     existingDevice.lastSeenAt = now;
     existingDevice.status = 'active';
     existingDevice.deviceLabel = params.deviceLabel || existingDevice.deviceLabel;
   } else {
-    if (record.devices.length >= record.maxDevices) {
+    if (activeDevices.length >= record.maxDevices) {
+      const limitErrorCode = record.maxDevices <= 1 ? 'already_activated' : 'device_limit_reached';
       appendLicenseLog(
         record,
         'rejected',
@@ -1158,11 +1267,15 @@ export function activateLicenseForDevice(params: {
         licenseId: record.id,
         licenseKey: normalizedKey,
         licenseKeyMasked: record.licenseKeyMasked,
+        keyScope: record.keyScope || inferLicenseKeyScope(normalizedKey),
         status: 'active',
         maxDevices: record.maxDevices,
         devices: record.devices,
-        errorCode: 'device_limit_reached',
-        errorMessage: `Device limit (${record.maxDevices}) reached. Deactivate a device or ask Admin to reset devices.`,
+        errorCode: limitErrorCode,
+        errorMessage:
+          limitErrorCode === 'already_activated'
+            ? 'This License Key is already activated on another device. Deactivate that device or ask Admin to reset devices.'
+            : `Device limit (${record.maxDevices}) reached. Deactivate a device or ask Admin to reset devices.`,
       };
     }
     record.devices.push({
@@ -1175,10 +1288,13 @@ export function activateLicenseForDevice(params: {
     });
   }
 
+  const resolvedScope = record.keyScope || inferLicenseKeyScope(normalizedKey);
+  record.keyScope = resolvedScope;
+
   appendLicenseLog(
     record,
     'activated',
-    `Device activated (${record.devices.length}/${record.maxDevices})`,
+    `Device activated (${record.devices.filter((d) => d.status !== 'revoked').length}/${record.maxDevices})`,
     params.deviceId,
   );
   saveStore(store);
@@ -1189,7 +1305,7 @@ export function activateLicenseForDevice(params: {
     licenseId: record.id,
     licenseKey: normalizedKey,
     licenseKeyMasked: record.licenseKeyMasked,
-    keyScope: record.keyScope || 'user',
+    keyScope: resolvedScope,
     plan: record.plan,
     status: 'active',
     expiresAt: record.expiresAt,
@@ -1207,7 +1323,7 @@ export function validateLicenseForDevice(params: {
 }): ClientLicenseState {
   const store = loadStore();
   if (!store.licenses) store.licenses = [];
-  const normalizedKey = params.licenseKey.trim().toUpperCase();
+  const normalizedKey = normalizeLicenseKey(params.licenseKey);
   const record = findLicenseByPlaintextKey(store.licenses, normalizedKey);
 
   if (!record) {
@@ -1219,6 +1335,7 @@ export function validateLicenseForDevice(params: {
     };
   }
 
+  const resolvedScope = record.keyScope || inferLicenseKeyScope(normalizedKey);
   const effectiveStatus = computeEffectiveStatus(record);
   if (effectiveStatus !== 'active') {
     record.status = effectiveStatus;
@@ -1228,6 +1345,7 @@ export function validateLicenseForDevice(params: {
       licenseId: record.id,
       licenseKey: normalizedKey,
       licenseKeyMasked: record.licenseKeyMasked,
+      keyScope: resolvedScope,
       status: effectiveStatus,
       expiresAt: record.expiresAt,
       errorCode: effectiveStatus,
@@ -1237,13 +1355,26 @@ export function validateLicenseForDevice(params: {
 
   const device = record.devices.find((d) => d.deviceId === params.deviceId && d.status !== 'revoked');
   if (!device) {
+    const activeCount = record.devices.filter((d) => d.status !== 'revoked').length;
+    const isAlreadyFull = activeCount >= record.maxDevices;
+    const errorCode = isAlreadyFull
+      ? record.maxDevices <= 1
+        ? 'already_activated'
+        : 'device_limit_reached'
+      : 'device_deactivated';
     return {
       activated: false,
       licenseId: record.id,
       licenseKey: normalizedKey,
       licenseKeyMasked: record.licenseKeyMasked,
-      errorCode: 'invalid',
-      errorMessage: 'This device is no longer authorized for this license (reset by Admin or deactivated).',
+      keyScope: resolvedScope,
+      status: 'active',
+      maxDevices: record.maxDevices,
+      devices: record.devices,
+      errorCode,
+      errorMessage: isAlreadyFull
+        ? 'This License Key is already activated on another device.'
+        : 'This device is no longer authorized for this license (reset by Admin or deactivated). Please reactivate.',
     };
   }
 
@@ -1257,7 +1388,7 @@ export function validateLicenseForDevice(params: {
     licenseId: record.id,
     licenseKey: normalizedKey,
     licenseKeyMasked: record.licenseKeyMasked,
-    keyScope: record.keyScope || 'user',
+    keyScope: resolvedScope,
     plan: record.plan,
     status: 'active',
     expiresAt: record.expiresAt,

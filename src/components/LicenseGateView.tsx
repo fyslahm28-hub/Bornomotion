@@ -11,7 +11,12 @@ import {
   localizeLicenseError,
   t,
 } from '../i18n/translations';
-import { getOrCreateDeviceInfo, saveStoredLicenseState } from '../utils/licenseClient';
+import {
+  getOrCreateDeviceInfo,
+  normalizeLicenseKeyInput,
+  saveStoredLicenseState,
+} from '../utils/licenseClient';
+import { hasConfiguredApiBackend, resolveApiUrl } from '../utils/androidBridge';
 import { getAppCheckHeaders } from '../firebase';
 import { BrandLogo } from './BrandLogo';
 
@@ -43,9 +48,18 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
 
   const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!licenseKey.trim()) {
+    const normalizedKey = normalizeLicenseKeyInput(licenseKey);
+    if (!normalizedKey) {
       setErrorCode('invalid');
       setErrorMsg(copy.license.emptyKeyError);
+      return;
+    }
+    if (normalizedKey !== licenseKey) {
+      setLicenseKey(normalizedKey);
+    }
+    if (!hasConfiguredApiBackend()) {
+      setErrorCode('network');
+      setErrorMsg(copy.license.networkError);
       return;
     }
     setBusy(true);
@@ -53,15 +67,21 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
     setErrorCode(undefined);
     try {
       const appCheckHeaders = await getAppCheckHeaders();
-      const res = await fetch('/api/license/activate', {
+      const res = await fetch(resolveApiUrl('/api/license/activate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
         body: JSON.stringify({
-          licenseKey: licenseKey.trim(),
+          licenseKey: normalizedKey,
           deviceId,
           deviceLabel,
         }),
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setErrorCode('network');
+        setErrorMsg(copy.license.networkError);
+        return;
+      }
       const data = (await res.json()) as ClientLicenseState & { error?: string; setupStatus?: string };
       if (res.status === 503 || data.setupStatus === 'setup_pending') {
         setErrorCode('setup_pending');
@@ -69,8 +89,9 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
         return;
       }
       if (!res.ok || !data.activated) {
-        setErrorCode(data.errorCode);
-        setErrorMsg(localizeLicenseError(data.errorCode, data.errorMessage || data.error, lang));
+        const resolvedCode = data.errorCode || (res.status >= 500 ? 'network' : 'invalid');
+        setErrorCode(resolvedCode);
+        setErrorMsg(localizeLicenseError(resolvedCode, data.errorMessage || data.error, lang));
         return;
       }
       saveStoredLicenseState(data);
@@ -84,13 +105,14 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
   };
 
   const handleRequestRenewal = async () => {
-    if (!licenseKey.trim()) return;
+    const normalizedKey = normalizeLicenseKeyInput(licenseKey);
+    if (!normalizedKey || !hasConfiguredApiBackend()) return;
     const appCheckHeaders = await getAppCheckHeaders();
-    await fetch('/api/license/request-renewal', {
+    await fetch(resolveApiUrl('/api/license/request-renewal'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify({
-        licenseKey: licenseKey.trim(),
+        licenseKey: normalizedKey,
         deviceId,
         requestedPlan: '30d',
         message: 'Requested renewal from activation screen',
