@@ -157,12 +157,22 @@ jobs:
           fi
 
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
-            chmod 600 android/app/google-services.json
+            node -e '
+              const fs = require("fs");
+              const raw = (process.env.GOOGLE_SERVICES_JSON_BASE64 || "").trim();
+              const text = raw.startsWith("{")
+                ? raw
+                : Buffer.from(raw.replace(/\s+/g, ""), "base64").toString("utf8");
+              JSON.parse(text);
+              fs.writeFileSync("android/app/google-services.json", text, { mode: 0o600 });
+            '
             HAS_GOOGLE_SERVICES="true"
-            echo "android/app/google-services.json decoded from GitHub Secret."
+            echo "android/app/google-services.json configured from GitHub Secret."
+          elif [ -s android/app/google-services.json ]; then
+            HAS_GOOGLE_SERVICES="true"
+            echo "android/app/google-services.json present in repository workspace."
           else
-            echo "GOOGLE_SERVICES_JSON_BASE64 secret not configured."
+            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 secret not configured. Play Integrity App Check will fail in the APK until added."
           fi
 
           TARGET_VARIANT="debug"
