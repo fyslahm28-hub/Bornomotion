@@ -1134,7 +1134,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>{copy.mobile.diagnosticsTitle}</span>
                   </div>
                   <span className="font-mono-tabular text-[11px] text-emerald-300">
-                    {copy.mobile.appVersionLabel}: {androidDeviceInfo?.versionName || '18.0.0'}
+                    {copy.mobile.appVersionLabel}: {androidDeviceInfo?.versionName || '19.0.0'}
                     {androidDeviceInfo?.versionCode ? ` (${androidDeviceInfo.versionCode})` : ''}{' '}
                     · {isNativeAndroid() ? 'Android APK' : isPwaStandalone() ? 'PWA' : 'Web'}
                   </span>

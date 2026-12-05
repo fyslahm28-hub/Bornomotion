@@ -15,8 +15,8 @@ import {
   resolveApiUrl,
 } from './androidBridge';
 
-export const BUNDLED_VERSION_NAME = '18.0.0';
-export const BUNDLED_VERSION_CODE = 18;
+export const BUNDLED_VERSION_NAME = '19.0.0';
+export const BUNDLED_VERSION_CODE = 19;
 const PENDING_UPDATE_TARGET_KEY = 'bm_pending_update_target';
 
 export interface UpdateEnvironmentInfo {

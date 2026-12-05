@@ -17,8 +17,8 @@ if (envKeystorePath) {
 }
 def hasReleaseSigning = resolvedKeystoreFile != null && resolvedKeystoreFile.exists() && envKeystorePass && envKeyAlias && envKeyPass
 
-def appVersionCode = (project.findProperty('BORNO_VERSION_CODE') ?: '18').toInteger()
-def appVersionName = (project.findProperty('BORNO_VERSION_NAME') ?: '18.0.0').toString()
+def appVersionCode = (project.findProperty('BORNO_VERSION_CODE') ?: '19').toInteger()
+def appVersionName = (project.findProperty('BORNO_VERSION_NAME') ?: '19.0.0').toString()
 
 android {
     namespace "com.bornomotion.studio"
