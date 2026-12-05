@@ -184,7 +184,10 @@ async function startServer() {
   }
   app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && (allowedOrigins.has(origin) || origin.startsWith('http://localhost:') || origin.startsWith('https://localhost:'))) {
+    // AI Studio previews run on *.run.app origins; allow them so the
+    // owner/admin portal in the preview can reach this API.
+    const isAiStudioPreview = !!origin && (origin.endsWith('.run.app') || origin === 'https://aistudio.google.com');
+    if (origin && (allowedOrigins.has(origin) || isAiStudioPreview || origin.startsWith('http://localhost:') || origin.startsWith('https://localhost:'))) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
