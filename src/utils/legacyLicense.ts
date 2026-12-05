@@ -1,7 +1,8 @@
-import type { ClientLicenseState, FeaturePermissions } from '../types/bornomotion';
+import type { ClientLicenseState, FeaturePermissions, LicenseKeyScope } from '../types/bornomotion';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const LEGACY_LICENSE_COLLECTION = 'legacyLicenses';
+export const LEGACY_ADMIN_ACCESS_COLLECTION = 'legacyAdminAccess';
 export const LEGACY_OFFLINE_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
 const LEGACY_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -27,6 +28,7 @@ export interface LegacyLicenseRecord {
   createdAt?: unknown;
   updatedAt?: unknown;
   createdByUid?: string;
+  keyScope?: LicenseKeyScope;
 }
 
 export class LegacyLicenseError extends Error {
@@ -142,6 +144,7 @@ export function legacySuccessState(
   hint: string,
   now = new Date(),
   offlineGraceMode = false,
+  keyScope: LicenseKeyScope = 'user',
 ): ClientLicenseState {
   return {
     activated: true,
@@ -150,7 +153,7 @@ export function legacySuccessState(
     legacyKeyHash: keyHash,
     licenseKey: maskLegacyLicenseKey(hint),
     licenseKeyMasked: maskLegacyLicenseKey(hint),
-    keyScope: 'user',
+    keyScope,
     plan: 'lifetime',
     status: 'active',
     expiresAt: null,
@@ -190,7 +193,7 @@ export function summarizeLegacyLicenses(records: LegacyLicenseRecord[]) {
   };
 }
 
-export function legacyAdminCreateData(label: string, hint: string, createdByUid: string) {
+export function legacyAdminCreateData(label: string, hint: string, createdByUid: string, keyScope: LicenseKeyScope = 'user') {
   return {
     status: 'active' as const,
     uid: null,
@@ -200,10 +203,11 @@ export function legacyAdminCreateData(label: string, hint: string, createdByUid:
     label: label.trim(),
     hint,
     createdByUid,
+    keyScope,
   };
 }
 
-async function legacyFirebase() {
+export async function legacyFirebase() {
   const [{ getApp, getApps, initializeApp }, authMod, firestoreMod] = await Promise.all([
     import('firebase/app'),
     import('firebase/auth'),
@@ -259,6 +263,8 @@ export async function activateLegacyLicense(rawKey: string): Promise<ClientLicen
     const uid = await legacyDeviceUid();
     const { db, firestoreMod } = await legacyFirebase();
     const ref = firestoreMod.doc(db, LEGACY_LICENSE_COLLECTION, keyHash);
+    const accessRef = firestoreMod.doc(db, LEGACY_ADMIN_ACCESS_COLLECTION, uid);
+    const scopeHolder: { keyScope: LicenseKeyScope } = { keyScope: 'user' };
     await firestoreMod.runTransaction(db, async (transaction) => {
       const snap = await transaction.get(ref);
       if (!snap.exists()) throw new LegacyLicenseError('invalid', 'key ভুল।');
@@ -272,6 +278,7 @@ export async function activateLegacyLicense(rawKey: string): Promise<ClientLicen
           'এই key অন্য ডিভাইসে চালু আছে। অ্যাডমিনকে রিসেট করতে বলুন।',
         );
       }
+      scopeHolder.keyScope = record.keyScope === 'admin_grant' ? 'admin_grant' : 'user';
       transaction.update(ref, {
         uid,
         deviceName: legacyDeviceLabel(),
@@ -280,7 +287,15 @@ export async function activateLegacyLicense(rawKey: string): Promise<ClientLicen
         updatedAt: firestoreMod.serverTimestamp(),
       });
     });
-    return legacySuccessState(keyHash, normalized.slice(-4));
+    if (scopeHolder.keyScope === 'admin_grant') {
+      await firestoreMod.setDoc(accessRef, {
+        keyHash,
+        updatedAt: firestoreMod.serverTimestamp(),
+      });
+    } else {
+      await firestoreMod.deleteDoc(accessRef).catch(() => undefined);
+    }
+    return legacySuccessState(keyHash, normalized.slice(-4), new Date(), false, scopeHolder.keyScope);
   } catch (error) {
     throw mapFirebaseError(error);
   }
@@ -307,6 +322,16 @@ export async function revalidateLegacyLicense(
     const record = snap.data() as LegacyLicenseRecord;
     const result = evaluateLegacyLicenseRecord(record, uid);
     if (!result.ok) return legacyRejectedState(previous, result.code, result.message);
+    const keyScope: LicenseKeyScope = record.keyScope === 'admin_grant' ? 'admin_grant' : 'user';
+    const accessRef = firestoreMod.doc(db, LEGACY_ADMIN_ACCESS_COLLECTION, uid);
+    if (keyScope === 'admin_grant') {
+      await firestoreMod.setDoc(accessRef, {
+        keyHash,
+        updatedAt: firestoreMod.serverTimestamp(),
+      }).catch(() => undefined);
+    } else {
+      await firestoreMod.deleteDoc(accessRef).catch(() => undefined);
+    }
     await firestoreMod
       .updateDoc(ref, {
         deviceName: legacyDeviceLabel(),
@@ -314,7 +339,7 @@ export async function revalidateLegacyLicense(
         updatedAt: firestoreMod.serverTimestamp(),
       })
       .catch(() => undefined);
-    return legacySuccessState(keyHash, record.hint || stored.licenseKeyMasked || '????');
+    return legacySuccessState(keyHash, record.hint || stored.licenseKeyMasked || '????', new Date(), false, keyScope);
   } catch (error) {
     const mapped = mapFirebaseError(error);
     if (mapped.code === 'network' && isLegacyOfflineGraceValid(previous)) {
