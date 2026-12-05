@@ -4,7 +4,6 @@ import {
   Globe,
   KeyRound,
   Loader2,
-  Sparkles,
 } from 'lucide-react';
 import type { ClientLicenseState, UILanguage } from '../types/bornomotion';
 import {
@@ -14,6 +13,7 @@ import {
 } from '../i18n/translations';
 import { getOrCreateDeviceInfo, saveStoredLicenseState } from '../utils/licenseClient';
 import { getAppCheckHeaders } from '../firebase';
+import { BrandLogo } from './BrandLogo';
 
 interface LicenseGateViewProps {
   lang: UILanguage;
@@ -100,69 +100,67 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#06140F] text-[#ECFDF5] flex flex-col justify-between p-4 sm:p-8">
-      <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4">
-        <div className="text-lg font-bold tracking-tight text-[#ECFDF5]">{copy.brand}</div>
-        <div className="flex items-center gap-2">
-          <div className="relative inline-flex items-center">
-            <Globe className="w-3.5 h-3.5 text-emerald-300 absolute start-3 pointer-events-none" />
-            <select
-              value={lang}
-              aria-label={copy.settings.interfaceLanguage}
-              onChange={(e) => onChangeLang(e.target.value as UILanguage)}
-              className="min-h-[36px] ps-8 pe-3 rounded-xl bg-[#0B1F18] border border-emerald-500/20 text-xs text-emerald-300 cursor-pointer focus:outline-none focus:border-emerald-400"
-            >
-              {LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {opt.nativeName}
-                </option>
-              ))}
-            </select>
-          </div>
+    <div className="flex-1 w-full flex flex-col min-h-0 bg-[#06140F] text-[#ECFDF5] px-3.5 py-2.5 sm:px-8 sm:py-5">
+      <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-2.5 shrink-0 py-1">
+        <BrandLogo size="sm" showTagline tagline={copy.tagline} />
+        <div className="relative inline-flex items-center shrink-0">
+          <Globe className="w-3.5 h-3.5 text-[#E5B84B] absolute start-2.5 pointer-events-none" />
+          <select
+            value={lang}
+            aria-label={copy.settings.interfaceLanguage}
+            onChange={(e) => onChangeLang(e.target.value as UILanguage)}
+            className="min-h-[36px] ps-7 pe-2.5 py-1 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/20 hover:border-[#E5B84B]/35 text-xs font-medium text-[#ECFDF5] cursor-pointer focus:outline-none focus:border-[#E5B84B]"
+          >
+            {LANGUAGE_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.nativeName}
+              </option>
+            ))}
+          </select>
         </div>
       </header>
 
-      <main className="max-w-5xl w-full mx-auto my-8">
-        <div className="max-w-lg mx-auto rounded-2xl bg-[#0B1F18] border border-emerald-500/20 p-6 sm:p-8 space-y-6">
-          <div>
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#E5B84B] mb-2">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{copy.license.badge}</span>
-            </div>
-            <h1 className="text-2xl font-bold text-[#ECFDF5] headline-balance">
+      <main className="max-w-5xl w-full mx-auto flex-1 min-h-0 overflow-y-auto flex flex-col py-2.5 sm:py-5">
+        <div className="my-auto max-w-md sm:max-w-lg w-full mx-auto rounded-2xl bg-[#0B1F18] border border-[#E5B84B]/22 p-5 sm:p-7 space-y-4 sm:space-y-5">
+          <div className="text-center">
+            <BrandLogo layout="stacked" size="md" />
+            <p className="mt-2.5 text-xs font-semibold tracking-wide text-[#E5B84B]">
+              {copy.license.badge}
+            </p>
+            <h1 className="mt-1 text-lg sm:text-2xl font-bold text-[#ECFDF5] headline-balance">
               {copy.license.title}
             </h1>
-            <p className="mt-2 text-xs sm:text-sm text-[#93B8AA] leading-relaxed">
+            <p className="mt-1.5 text-xs sm:text-sm text-[#93B8AA] leading-relaxed">
               {copy.license.subtitle}
             </p>
           </div>
 
-          <form onSubmit={handleActivate} className="space-y-4">
+          <form onSubmit={handleActivate} className="space-y-3.5 sm:space-y-4">
             <div>
-              <label className="block text-xs font-medium text-[#93B8AA] mb-1.5">
+              <label className="block text-xs font-medium text-[#ECFDF5]/90 mb-1.5">
                 {copy.license.keyLabel}
               </label>
               <div className="relative">
-                <KeyRound className="w-4 h-4 text-[#7FA697] absolute start-3.5 top-1/2 -translate-y-1/2" />
+                <KeyRound className="w-4 h-4 text-[#E5B84B]/80 absolute start-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={licenseKey}
                   onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}
                   placeholder={copy.license.placeholder}
-                  className="w-full min-h-[46px] rounded-xl bg-[#06140F] border border-emerald-500/25 focus:border-emerald-400 focus:outline-none ps-10 pe-4 text-sm font-mono-tabular text-[#ECFDF5] tracking-wider"
+                  className="w-full min-h-[46px] rounded-xl bg-[#06140F] border border-emerald-500/25 focus:border-[#E5B84B] focus:outline-none ps-10 pe-4 text-sm font-mono-tabular text-[#ECFDF5] tracking-wider placeholder:text-[#63887A]"
                 />
               </div>
             </div>
 
             {errorMsg && (
-              <div className="rounded-xl bg-red-950/40 border border-red-500/35 p-3.5 space-y-2">
+              <div className="rounded-xl bg-red-950/40 border border-red-500/35 p-3 space-y-1.5">
                 <div className="flex items-start gap-2 text-xs text-red-200">
                   <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                   <div>
                     <div className="font-semibold text-red-300 uppercase text-[11px]">
                       {errorCode ? errorCode.replace(/_/g, ' ') : 'Error'}
                     </div>
-                    <p className="mt-0.5">
+                    <p className="mt-0.5 leading-relaxed">
                       {errorCode ? localizeLicenseError(errorCode, errorMsg, lang) : errorMsg}
                     </p>
                   </div>
@@ -186,23 +184,23 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
             <button
               type="submit"
               disabled={busy}
-              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-semibold text-sm transition-colors cursor-pointer"
+              className="w-full min-h-[46px] sm:min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-semibold text-sm transition-colors cursor-pointer"
             >
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}
               {busy ? copy.license.activatingBtn : copy.license.activateBtn}
             </button>
           </form>
 
-          <div className="pt-4 border-t border-emerald-500/10 text-[11px] font-mono-tabular text-[#7FA697] flex flex-wrap justify-between gap-2">
-            <span>
+          <div className="pt-3 border-t border-emerald-500/12 text-[11px] font-mono-tabular text-[#7FA697] flex flex-wrap items-center justify-between gap-1.5">
+            <span className="truncate max-w-full">
               {copy.license.deviceIdLabel}: {deviceId}
             </span>
-            <span>{deviceLabel}</span>
+            <span className="truncate max-w-full">{deviceLabel}</span>
           </div>
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto text-center text-xs text-[#63887A]">
+      <footer className="max-w-5xl w-full mx-auto shrink-0 pt-2 pb-1 text-center text-[11px] sm:text-xs text-[#7FA697]">
         {copy.license.footerText}
       </footer>
     </div>

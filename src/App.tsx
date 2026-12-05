@@ -36,6 +36,7 @@ import { EditorWorkspace, type EditorTabId } from './components/EditorWorkspace'
 import { SettingsView } from './components/SettingsView';
 import { LicenseGateView } from './components/LicenseGateView';
 import { OwnerAuthModal } from './components/OwnerAuthModal';
+import { BrandLogo } from './components/BrandLogo';
 import type { VerifiedAdminSession } from './components/AdminLicensePanel';
 import {
   hasFeaturePermission,
@@ -153,9 +154,16 @@ export default function App() {
   }, [lang]);
 
   useEffect(() => {
+    const preferred = settings.preferredBengaliFont;
     document.documentElement.style.setProperty(
       '--bm-font-bn',
-      `"${settings.preferredBengaliFont}", "Plus Jakarta Sans", sans-serif`,
+      `"${preferred}", "Hind Siliguri", "Plus Jakarta Sans", sans-serif`,
+    );
+    document.documentElement.style.setProperty(
+      '--bm-font-bn-display',
+      preferred === 'Noto Sans Bengali'
+        ? '"Hind Siliguri", "Anek Bangla", "Noto Sans Bengali", sans-serif'
+        : `"${preferred}", "Hind Siliguri", "Plus Jakarta Sans", sans-serif`,
     );
   }, [settings.preferredBengaliFont]);
 
@@ -426,9 +434,12 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen bg-[#06140F] flex items-center justify-center gap-3 text-emerald-300 text-sm">
-        <Loader2 className="w-5 h-5 animate-spin" />
-        <span>{copy.brand}...</span>
+      <div className="min-h-dvh-safe bg-[#06140F] flex flex-col items-center justify-center px-4 py-6 text-center">
+        <BrandLogo layout="stacked" size="lg" showTagline tagline={copy.tagline} />
+        <div className="mt-5 inline-flex items-center gap-2 text-xs text-[#93B8AA]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#E5B84B]" />
+          <span>{copy.common.loading}</span>
+        </div>
       </div>
     );
   }
@@ -463,9 +474,9 @@ export default function App() {
   // First-launch / Unactivated License Gate
   if (!licenseState.activated) {
     return (
-      <div className="min-h-screen bg-[#06140F] flex flex-col pt-safe pb-safe">
+      <div className="min-h-dvh-safe bg-[#06140F] flex flex-col pt-safe pb-safe">
         <OfflineIndicator lang={lang} />
-        <div className="flex-1">
+        <div className="flex-1 flex flex-col min-h-0">
           <LicenseGateView
             lang={lang}
             initialState={licenseState}
@@ -513,15 +524,16 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#06140F] text-[#ECFDF5] flex flex-col">
-      {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 min-h-14 pt-safe px-4 sm:px-6 lg:px-8 border-b border-emerald-500/15 bg-[#06140F]/90 backdrop-blur-md flex items-center justify-between gap-4 sm:gap-8">
+    <div className="min-h-dvh-safe bg-[#06140F] text-[#ECFDF5] flex flex-col">
+      {/* Premium Branded Top Bar */}
+      <header className="sticky top-0 z-30 min-h-[54px] sm:min-h-[60px] pt-safe px-3.5 sm:px-6 lg:px-8 border-b border-[#E5B84B]/15 bg-[#06140F]/95 backdrop-blur-md flex items-center justify-between gap-2.5 sm:gap-6">
         <button
           type="button"
           onClick={() => navigateTo('home')}
-          className="text-lg font-bold tracking-tight text-[#ECFDF5] whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label={copy.brand}
+          className="py-1.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none"
         >
-          {copy.brand}
+          <BrandLogo size="sm" showTagline tagline={copy.tagline} />
         </button>
 
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
@@ -530,10 +542,10 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
+              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1.5 ${
                 activeNav === item.id
-                  ? 'text-emerald-400 border-b-2 border-emerald-400'
-                  : 'text-[#93B8AA] hover:text-[#ECFDF5]'
+                  ? 'text-[#ECFDF5] border-b-2 border-[#E5B84B]'
+                  : 'text-[#93B8AA] hover:text-[#ECFDF5] border-b-2 border-transparent'
               }`}
             >
               {item.label}
@@ -544,12 +556,12 @@ export default function App() {
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <PWAInstallButton lang={lang} />
           <div className="relative inline-flex items-center">
-            <Globe className="w-3.5 h-3.5 text-emerald-300 absolute start-3 pointer-events-none" />
+            <Globe className="w-3.5 h-3.5 text-[#E5B84B] absolute start-3 pointer-events-none" />
             <select
               value={lang}
               aria-label={copy.settings.interfaceLanguage}
               onChange={(e) => handleChangeLanguage(e.target.value as UILanguage)}
-              className="min-h-[36px] ps-8 pe-3 py-1.5 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/20 text-xs font-medium text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus:border-emerald-400"
+              className="min-h-[38px] ps-8 pe-3 py-1.5 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/20 hover:border-[#E5B84B]/35 text-xs font-medium text-[#ECFDF5] whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus:border-[#E5B84B]"
             >
               {LANGUAGE_OPTIONS.map((opt) => (
                 <option key={opt.code} value={opt.code}>
@@ -598,7 +610,7 @@ export default function App() {
       )}
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:pb-12">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-10">
         {activeNav === 'home' && (
           <HomeView
             lang={lang}
@@ -668,7 +680,7 @@ export default function App() {
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-[#0B1F18]/95 backdrop-blur-md border-t border-emerald-500/15 grid grid-cols-5 items-center">
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-[60px] pb-safe bg-[#0B1F18]/95 backdrop-blur-md border-t border-[#E5B84B]/15 grid grid-cols-5 items-center">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeNav === item.id;
@@ -677,12 +689,19 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => navigateTo(item.id)}
-              className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
-                active ? 'text-emerald-400' : 'text-[#7FA697]'
+              className={`relative flex flex-col items-center justify-center min-h-[56px] py-1.5 transition-colors cursor-pointer ${
+                active ? 'text-[#E5B84B]' : 'text-[#7FA697] hover:text-[#ECFDF5]'
               }`}
             >
+              {active && (
+                <span className="absolute top-0 w-7 h-0.5 rounded-full bg-[#E5B84B]" />
+              )}
               <Icon className="w-5 h-5" />
-              <span className="text-[10px] font-medium mt-1 truncate max-w-[64px]">
+              <span
+                className={`text-[11px] font-medium mt-1 truncate max-w-[64px] ${
+                  active ? 'text-[#ECFDF5]' : ''
+                }`}
+              >
                 {item.label}
               </span>
             </button>

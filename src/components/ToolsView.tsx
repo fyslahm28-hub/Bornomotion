@@ -267,7 +267,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
   };
 
   return (
-    <div className="space-y-6 pb-12 max-w-5xl mx-auto">
+    <div className="space-y-5 sm:space-y-6 max-w-5xl mx-auto">
       <div>
         <h1 className="text-xl font-bold text-[#ECFDF5]">{copy.tools.title}</h1>
         <p className="text-xs text-[#93B8AA] mt-1">{copy.tools.subtitle}</p>

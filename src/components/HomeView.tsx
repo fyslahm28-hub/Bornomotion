@@ -71,18 +71,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const recent = projects.slice(0, 4);
 
   return (
-    <div className="space-y-10 pb-12">
+    <div className="space-y-6 sm:space-y-8">
       {/* Hero & Quick Code-to-Preview Launch */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-6 sm:p-8">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch">
+        <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl bg-[#0B1F18] border border-[#E5B84B]/18 p-5 sm:p-8">
           <div>
-            <p className="text-xs font-medium tracking-wide text-[#E5B84B] mb-3">
+            <p className="text-xs font-semibold tracking-wide text-[#E5B84B] mb-2.5">
               {copy.home.studioLabel}
             </p>
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-[#ECFDF5] leading-tight headline-balance">
               {copy.home.heroTitle}
             </h1>
-            <p className="mt-4 text-sm sm:text-base text-[#93B8AA] leading-relaxed max-w-2xl">
+            <p className="mt-3.5 text-sm sm:text-base text-[#93B8AA] leading-relaxed max-w-2xl">
               {copy.home.heroSubtitle}
             </p>
           </div>

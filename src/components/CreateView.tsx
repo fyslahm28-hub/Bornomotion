@@ -470,7 +470,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-12 max-w-5xl mx-auto">
+    <div className="space-y-5 sm:space-y-6 max-w-5xl mx-auto">
       {/* Mode Switcher */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <button

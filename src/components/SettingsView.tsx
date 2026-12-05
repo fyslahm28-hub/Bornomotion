@@ -317,7 +317,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-12 max-w-5xl mx-auto">
+    <div className="space-y-5 sm:space-y-6 max-w-5xl mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-bold text-[#ECFDF5]">{copy.settings.title}</h1>
         <span className="text-xs font-mono-tabular text-[#7FA697]">
@@ -884,6 +884,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
             <span>{copy.settings.autoRepairLabel}</span>
           </label>
+
+          <div className="rounded-xl bg-[#06140F] border border-[#E5B84B]/18 p-4 space-y-1.5">
+            <div className="text-[11px] font-mono-tabular text-[#E5B84B]">
+              {settings.preferredBengaliFont} · {lang.toUpperCase()}
+            </div>
+            <div className="text-base sm:text-lg font-bold text-[#ECFDF5] bm-heading">
+              {copy.home.heroTitle}
+            </div>
+            <p className="text-xs sm:text-sm text-[#93B8AA] leading-relaxed">
+              {copy.tagline} — বাংলা · English · हिन्दी · اردو · नेपाली
+            </p>
+          </div>
         </div>
       )}
 
