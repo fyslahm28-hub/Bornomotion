@@ -160,6 +160,7 @@ async function startServer() {
       if (!verified.valid) {
         return res.status(401).json({
           error: verified.reason || 'Unauthorized: Valid Firebase App Check token is required in production.',
+          errorCode: 'appcheck_required',
           appCheckRequired: true,
         });
       }

@@ -17,7 +17,7 @@ import {
   saveStoredLicenseState,
 } from '../utils/licenseClient';
 import { hasConfiguredApiBackend, resolveApiUrl } from '../utils/androidBridge';
-import { getAppCheckHeaders } from '../firebaseAppCheck';
+import { getAppCheckDiagnostics, getAppCheckHeaders } from '../firebaseAppCheck';
 import { BrandLogo } from './BrandLogo';
 
 interface LicenseGateViewProps {
@@ -82,7 +82,7 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
         setErrorMsg(copy.license.networkError);
         return;
       }
-      const data = (await res.json()) as ClientLicenseState & { error?: string; setupStatus?: string };
+      const data = (await res.json()) as ClientLicenseState & { error?: string; setupStatus?: string; appCheckRequired?: boolean };
       if (res.status === 503 || data.setupStatus === 'setup_pending') {
         setErrorCode('setup_pending');
         setErrorMsg(copy.license.setupPendingError);
@@ -91,7 +91,12 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
       if (!res.ok || !data.activated) {
         const resolvedCode = data.errorCode || (res.status >= 500 ? 'network' : 'invalid');
         setErrorCode(resolvedCode);
-        setErrorMsg(localizeLicenseError(resolvedCode, data.errorMessage || data.error, lang));
+        let message = localizeLicenseError(resolvedCode, data.errorMessage || data.error, lang);
+        if ((resolvedCode as string) === 'appcheck_required' || data.appCheckRequired) {
+          const diag = getAppCheckDiagnostics();
+          message += ` [AppCheck: configured=${diag.configured} initialized=${diag.initialized} error=${diag.lastError || 'none'}]`;
+        }
+        setErrorMsg(message);
         return;
       }
       saveStoredLicenseState(data);

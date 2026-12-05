@@ -103,6 +103,7 @@ const bn = {
       wrong_user: 'এই লাইসেন্সটি অন্য একটি অ্যাকাউন্টের সাথে যুক্ত।',
       network: 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।',
       activation_failed: 'লাইসেন্স সক্রিয় করা যায়নি।',
+      appcheck_required: 'অ্যাপ যাচাইকরণ (App Check) ব্যর্থ হয়েছে — key ঠিক থাকলেও সার্ভার অনুরোধটি গ্রহণ করেনি। অ্যাপটি আপডেট করে আবার চেষ্টা করুন।',
     },
   },
   home: {
@@ -568,6 +569,7 @@ const en: TranslationDict = {
       wrong_user: 'This License Key is bound to another account.',
       network: 'Unable to reach the license verification server.',
       activation_failed: 'License activation failed.',
+      appcheck_required: 'App verification (App Check) failed — the server rejected the request even though the key may be correct. Please update the app and try again.',
     },
   },
   home: {
@@ -1032,6 +1034,7 @@ const hi: TranslationDict = {
       wrong_user: 'यह लाइसेंस कुंजी किसी अन्य खाते से जुड़ी हुई है।',
       network: 'लाइसेंस सत्यापन सर्वर से संपर्क नहीं हो सका।',
       activation_failed: 'लाइसेंस सक्रियण विफल रहा।',
+      appcheck_required: 'ऐप सत्यापन (App Check) विफल रहा — कुंजी सही होने पर भी सर्वर ने अनुरोध स्वीकार नहीं किया। कृपया ऐप अपडेट करके पुनः प्रयास करें।',
     },
   },
   home: {
@@ -1496,6 +1499,7 @@ const ur: TranslationDict = {
       wrong_user: 'یہ لائسنس کلید کسی دوسرے اکاؤنٹ سے منسلک ہے۔',
       network: 'لائسنس تصدیقی سرور سے رابطہ نہیں ہو سکا۔',
       activation_failed: 'لائسنس فعال نہیں ہو سکا۔',
+      appcheck_required: 'ایپ کی تصدیق (App Check) ناکام ہو گئی — کلید درست ہونے کے باوجود سرور نے درخواست قبول نہیں کی۔ براہ کرم ایپ اپ ڈیٹ کر کے دوبارہ کوشش کریں۔',
     },
   },
   home: {
@@ -1960,6 +1964,7 @@ const ne: TranslationDict = {
       wrong_user: 'यो इजाजतपत्र कुञ्जी अर्को खातामा बाँधिएको छ।',
       network: 'इजाजतपत्र प्रमाणीकरण सर्भरमा सम्पर्क हुन सकेन।',
       activation_failed: 'इजाजतपत्र सक्रिय गर्न असफल भयो।',
+      appcheck_required: 'एप प्रमाणीकरण (App Check) असफल भयो — कुञ्जी सही भए पनि सर्भरले अनुरोध स्वीकार गरेन। कृपया एप अपडेट गरेर फेरि प्रयास गर्नुहोस्।',
     },
   },
   home: {
