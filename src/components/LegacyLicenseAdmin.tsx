@@ -13,7 +13,7 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { Copy, KeyRound, Loader2, Lock, ShieldCheck } from 'lucide-react';
-import { auth, db, OWNER_EMAIL, signInWithEmailPassword, signOutFirebase } from '../firebase';
+import { auth, db, OWNER_EMAIL, signInWithEmailPassword, signInWithFirebaseGoogle, signOutFirebase } from '../firebase';
 import {
   formatLegacyLicenseKey,
   generateLegacyLicenseKey,
@@ -79,6 +79,22 @@ export const LegacyLicenseAdmin: React.FC = () => {
       setPassword('');
     } catch {
       setError('ইমেইল বা পাসওয়ার্ড ঠিক নয়।');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signInGoogle = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const signedIn = await signInWithFirebaseGoogle();
+      if (signedIn.email !== OWNER_EMAIL || !signedIn.emailVerified) {
+        setError('শুধু verified owner অ্যাকাউন্ট দিয়ে ABNG admin খুলবে।');
+      }
+    } catch {
+      setError('Google সাইন ইন হয়নি। আবার চেষ্টা করুন।');
     } finally {
       setBusy(false);
     }
@@ -183,6 +199,14 @@ export const LegacyLicenseAdmin: React.FC = () => {
             {busy ? 'সাইন ইন হচ্ছে…' : 'সাইন ইন'}
           </button>
           {error && <p className="text-xs text-red-300">{error}</p>}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void signInGoogle()}
+            className="w-full min-h-[42px] rounded-xl border border-emerald-500/30 text-[#ECFDF5] font-semibold text-sm disabled:opacity-50"
+          >
+            Google দিয়ে owner সাইন ইন
+          </button>
         </form>
       </section>
     );
