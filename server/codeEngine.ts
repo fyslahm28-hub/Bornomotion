@@ -1,4 +1,5 @@
-import * as esbuild from 'esbuild';
+// esbuild is loaded lazily inside buildWithEsbuild so server startup never
+// depends on it being present in a pruned production install.
 import path from 'path';
 import type {
   BundledPreviewResult,
@@ -541,6 +542,7 @@ if (rootEl) {
 `;
 
     try {
+      const esbuild = await import('esbuild');
       const result = await esbuild.build({
         stdin: {
           contents: virtualEntryCode,
