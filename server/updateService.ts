@@ -584,7 +584,9 @@ export function getPublicUpdateCheck(params: {
     versionName: active.versionName,
     versionCode: active.versionCode,
     channel: active.channel,
-    apkUrl: resolvePublicApkUrl(active.apkUrl, params.requestOrigin),
+    // Always serve the APK through our own endpoint: external hosts (GitHub
+    // release assets) send no CORS headers, so in-app fetch() downloads fail.
+    apkUrl: resolvePublicApkUrl(`/api/updates/apk/${active.id}`, params.requestOrigin),
     apkSizeBytes: active.apkSizeBytes,
     sha256: active.sha256,
     signingCertSha256: active.signingCertSha256,
@@ -604,6 +606,30 @@ export function getPublicUpdateCheck(params: {
     mandatoryEffective,
     belowMinSupported,
     manifest,
+  };
+}
+
+export function getExternalApkProxyInfo(releaseId: string, allowUnpublishedAdmin = false): {
+  url: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  versionName: string;
+} {
+  const safeId = sanitizeReleaseId(releaseId);
+  const rel = getReleaseById(safeId);
+  if (!rel || !/^https:\/\//i.test(rel.apkUrl || '')) {
+    throw new Error('External APK package not found.');
+  }
+  if (!allowUnpublishedAdmin && (rel.status !== 'published' || !rel.verified)) {
+    throw new Error('Requested APK release is not currently published.');
+  }
+  return {
+    url: rel.apkUrl,
+    fileName: `BornoMotion-v${rel.versionName}-${rel.versionCode}.apk`,
+    sizeBytes: rel.apkSizeBytes,
+    sha256: rel.sha256,
+    versionName: rel.versionName,
   };
 }
 

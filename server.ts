@@ -82,6 +82,7 @@ import {
   createDraftRelease,
   deleteUnpublishedRelease,
   disableRelease,
+  getExternalApkProxyInfo,
   getHostedApkStreamInfo,
   getPublicUpdateCheck,
   inspectApkBuffer,
@@ -1566,7 +1567,35 @@ async function startServer() {
   app.get('/api/updates/apk/:releaseId', async (req, res) => {
     try {
       const claims = await verifyAdminRequestAuth(req.headers.authorization);
-      const info = getHostedApkStreamInfo(req.params.releaseId, Boolean(claims));
+      let info: ReturnType<typeof getHostedApkStreamInfo>;
+      try {
+        info = getHostedApkStreamInfo(req.params.releaseId, Boolean(claims));
+      } catch (hostedErr) {
+        // External-URL release: proxy-stream the APK bytes through this
+        // server. GitHub release assets send no CORS headers, so a direct
+        // in-app fetch() of the external URL fails with "Failed to fetch".
+        const proxy = getExternalApkProxyInfo(req.params.releaseId, Boolean(claims));
+        const upstreamHeaders: Record<string, string> = {};
+        if (req.headers.range) upstreamHeaders.Range = String(req.headers.range);
+        const upstream = await fetch(proxy.url, { headers: upstreamHeaders, redirect: 'follow' });
+        if (!upstream.ok && upstream.status !== 206) {
+          throw new Error(`Upstream APK download failed (${upstream.status}).`);
+        }
+        res.status(upstream.status === 206 ? 206 : 200);
+        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+        res.setHeader('Content-Disposition', `attachment; filename="${proxy.fileName}"`);
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('X-Content-Sha256', proxy.sha256);
+        res.setHeader('Cache-Control', 'no-store');
+        const contentLength = upstream.headers.get('content-length');
+        if (contentLength) res.setHeader('Content-Length', contentLength);
+        const contentRange = upstream.headers.get('content-range');
+        if (contentRange) res.setHeader('Content-Range', contentRange);
+        if (!upstream.body) throw new Error('Upstream APK response had no body.');
+        const { Readable } = await import('stream');
+        Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
+        return;
+      }
 
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
       res.setHeader('Content-Disposition', `attachment; filename="${info.fileName}"`);

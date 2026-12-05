@@ -32,15 +32,44 @@ if (typeof window !== 'undefined' && configuredSiteKey) {
 
 export const appCheck = appCheckInstance;
 
+let lastAppCheckError = '';
+
+export function getAppCheckDiagnostics(): { configured: boolean; initialized: boolean; lastError: string } {
+  return {
+    configured: Boolean(configuredSiteKey),
+    initialized: Boolean(appCheckInstance),
+    lastError: lastAppCheckError,
+  };
+}
+
 export async function getAppCheckHeaders(): Promise<Record<string, string>> {
-  if (!appCheckInstance) return {};
+  if (!appCheckInstance) {
+    lastAppCheckError = configuredSiteKey ? 'appcheck-not-initialized' : 'appcheck-site-key-missing';
+    return {};
+  }
   try {
-    const res = await getToken(appCheckInstance, false);
+    let res = await getToken(appCheckInstance, false);
+    if (!res?.token) {
+      res = await getToken(appCheckInstance, true);
+    }
     if (res?.token) {
+      lastAppCheckError = '';
       return { 'X-Firebase-AppCheck': res.token };
     }
+    lastAppCheckError = 'appcheck-empty-token';
   } catch (err) {
+    const code = (err as { code?: string })?.code || (err instanceof Error ? err.message : String(err));
+    lastAppCheckError = String(code).slice(0, 160);
     console.warn('Firebase App Check token unavailable:', err);
+    try {
+      const res = await getToken(appCheckInstance, true);
+      if (res?.token) {
+        lastAppCheckError = '';
+        return { 'X-Firebase-AppCheck': res.token };
+      }
+    } catch {
+      // keep first error for diagnostics
+    }
   }
   return {};
 }

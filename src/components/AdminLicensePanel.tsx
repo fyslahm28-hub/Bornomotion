@@ -29,7 +29,7 @@ import {
   signInWithFirebaseGoogle,
   signOutFirebase,
 } from '../firebase';
-import { getAppCheckHeaders } from '../firebaseAppCheck';
+import { getAppCheckDiagnostics, getAppCheckHeaders } from '../firebaseAppCheck';
 import {
   bootstrapFirebaseOwnerRecords,
   deleteLicenseFromFirestore,
@@ -292,7 +292,12 @@ export const AdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
       if (data.security) {
         setAuthStatus((prev) => ({ ...(prev || {}), security: data.security }));
       }
-      setAuthError(data.error || 'Access denied by backend verification.');
+      let message = data.error || 'Access denied by backend verification.';
+      if (!appCheckHeaders['X-Firebase-AppCheck']) {
+        const diag = getAppCheckDiagnostics();
+        message += ` [AppCheck: configured=${diag.configured} initialized=${diag.initialized} error=${diag.lastError || 'none'}]`;
+      }
+      setAuthError(message);
       return;
     }
     const verified: VerifiedAdminSession = {
