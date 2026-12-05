@@ -19,11 +19,23 @@ const META_DOC = 'state';
 
 let cachedDb: Firestore | null | undefined;
 
+function normalizeServiceAccount(parsed: Record<string, unknown>): Record<string, unknown> {
+  // Env-var paste flows (e.g. Render dashboard) often mangle the PEM
+  // private_key: literal "\n" sequences or double-escaped backslashes
+  // instead of real newlines make cert() fail with "Failed to parse
+  // private key". Normalize to real newlines before use.
+  const key = parsed.private_key;
+  if (typeof key === 'string') {
+    parsed.private_key = key.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n');
+  }
+  return parsed;
+}
+
 function readServiceAccount(): Record<string, unknown> | null {
   const inline = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (inline) {
     try {
-      return JSON.parse(inline) as Record<string, unknown>;
+      return normalizeServiceAccount(JSON.parse(inline) as Record<string, unknown>);
     } catch {
       console.error('[BornoMotion LicenseStore] FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON.');
       return null;
