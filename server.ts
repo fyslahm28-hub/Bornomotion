@@ -785,24 +785,39 @@ async function startServer() {
         const now = new Date().toISOString();
         const ar = aspectRatio || (bundle.height > bundle.width ? '9:16' : '16:9');
         const id = `bm-code-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-        const defaultVisual = structuredClone(BUILTIN_TEMPLATES[1].visual);
-        defaultVisual.title = projectName?.trim() || `${bundle.detectedFramework} Import`;
-        defaultVisual.aspectRatio = ar;
-        defaultVisual.fps = bundle.fps === 24 ? 24 : 30;
+        let importedProject: Record<string, any> | null = null;
+        if (bundle.projectType === 'bornomotion-scenes') {
+          const projectJson = files.find((f) => f.path.replace(/^\/+/, '') === bundle.entryFile);
+          if (projectJson) {
+            try { importedProject = JSON.parse(projectJson.content); } catch { importedProject = null; }
+          }
+        }
+        const importedScenes = Array.isArray(importedProject?.scenes) ? importedProject.scenes : [];
+        const defaultVisual = {
+          ...structuredClone(BUILTIN_TEMPLATES[1].visual),
+          ...(importedProject?.visual || {}),
+        };
+        defaultVisual.title = projectName?.trim() || importedProject?.name || defaultVisual.title || `${bundle.detectedFramework} Import`;
+        defaultVisual.aspectRatio = aspectRatio || importedProject?.visual?.aspectRatio || ar;
+        defaultVisual.fps = importedProject?.visual?.fps === 24 ? 24 : 30;
+        const importedAudio = {
+          ...structuredClone(BUILTIN_TEMPLATES[1].audio),
+          ...(importedProject?.audio || {}),
+        };
 
         project = {
           id,
           name: defaultVisual.title,
-          description: `Imported via ${sourceType || 'paste'} (${bundle.detectedFramework})`,
+          description: importedProject?.description || `Imported via ${sourceType || 'paste'} (${bundle.detectedFramework})`,
           projectType: bundle.projectType,
           entryFile: bundle.entryFile,
-          theme: 'Tech',
-          language: 'Bengali+English',
+          theme: importedProject?.theme || 'Tech',
+          language: importedProject?.language || 'Bengali+English',
           createdAt: now,
           updatedAt: now,
           visual: defaultVisual,
-          audio: structuredClone(BUILTIN_TEMPLATES[1].audio),
-          scenes: [],
+          audio: importedAudio,
+          scenes: importedScenes,
           files,
           checkpoints: [
             {
@@ -814,10 +829,10 @@ async function startServer() {
               snapshot: {
                 projectType: bundle.projectType,
                 entryFile: bundle.entryFile,
-                scenes: [],
+                scenes: structuredClone(importedScenes),
                 files: structuredClone(files),
                 visual: structuredClone(defaultVisual),
-                audio: structuredClone(BUILTIN_TEMPLATES[1].audio),
+                audio: structuredClone(importedAudio),
               },
             },
           ],
