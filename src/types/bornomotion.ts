@@ -119,6 +119,10 @@ export interface SceneItem {
   accentColor?: string;
   mediaDataUrl?: string;
   transition: 'fade' | 'slide' | 'cut' | 'zoom';
+  highlightedKeyword?: string;
+  pose?: string;
+  motionKeyframes?: string[];
+  audioCue?: string;
 }
 
 export interface ProjectVisualSettings {
@@ -227,6 +231,7 @@ export interface BornoProject {
   checkpoints: ProjectCheckpoint[];
   importMeta?: ImportMetadata;
   isUserTemplate?: boolean;
+  skillId?: string;
 }
 
 export interface ProjectTemplate {
@@ -393,6 +398,63 @@ export interface AgentTaskPlan {
     status: 'pending' | 'running' | 'done' | 'failed';
   }[];
   proposedScenes: SceneItem[];
+  skillId?: string;
+  skillName?: string;
+  skillReason?: string;
+  characterBible?: SkillCharacterBibleEntry[];
+  beats?: SkillBeatEntry[];
+  posePlan?: SkillPosePlanEntry[];
+}
+
+export interface SkillCharacterBibleEntry {
+  name: string;
+  role: string;
+  personality: string;
+  silhouette: string;
+  proportions: string;
+  facialFeatures: string;
+  hairOrHijab: string;
+  garmentAndPalette: string;
+  posture: string;
+  signatureExpressions: string[];
+}
+
+export interface SkillBeatEntry {
+  id: string;
+  title: string;
+  durationSec: number;
+  kineticText: string;
+  highlightKeyword: string;
+  visualConcept: string;
+}
+
+export interface SkillPosePlanEntry {
+  sceneId: string;
+  setName: string;
+  characters: Array<{
+    name: string;
+    pose: string;
+    movement: string;
+    appearance: string;
+  }>;
+}
+
+export interface PublicSkillSummary {
+  id: string;
+  nameEn: string;
+  nameBn: string;
+  descriptionBn: string;
+  useWhen: string[];
+  styleDefaults: {
+    aspectRatio?: AspectRatio;
+    fps?: 24 | 30;
+    durationSec?: number;
+    fontFamily?: BengaliFontFamily | string;
+    backgroundColor?: string;
+    accentColor?: string;
+    brandBoxText?: string;
+    styleName?: string;
+  };
 }
 
 export type LicensePlanType =

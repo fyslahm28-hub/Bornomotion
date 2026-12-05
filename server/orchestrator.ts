@@ -6,8 +6,17 @@ import type {
   DurationPreset,
   ProjectTheme,
   SceneItem,
+  SkillBeatEntry,
+  SkillCharacterBibleEntry,
+  SkillPosePlanEntry,
 } from '../src/types/bornomotion.ts';
 import { generateWithUnifiedProvider } from './providerManager.ts';
+import {
+  buildSkillPromptFence,
+  getPublicSkillList,
+  getSkillById,
+  selectSkillForTopic,
+} from './skills.ts';
 
 function parseDurationPresetToSec(preset: DurationPreset): number {
   const map: Record<DurationPreset, number> = {
@@ -39,6 +48,15 @@ function extractJsonObject<T>(raw: string): T {
   return JSON.parse(jsonSlice) as T;
 }
 
+function clampTwoLines(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length <= 2) return lines.join('\n');
+  return `${lines[0]}\n${lines.slice(1).join(' ')}`.trim();
+}
+
 export async function runMasterOrchestratorPlan(params: {
   topic: string;
   duration: DurationPreset;
@@ -48,6 +66,7 @@ export async function runMasterOrchestratorPlan(params: {
   srtOrNotes?: string;
   providerId?: string;
   modelId?: string;
+  skillId?: string;
 }): Promise<{
   plan: AgentTaskPlan;
   providerId: string;
@@ -56,11 +75,85 @@ export async function runMasterOrchestratorPlan(params: {
   latencyMs: number;
 }> {
   const totalSec = parseDurationPresetToSec(params.duration);
-  const targetScenes = totalSec <= 20 ? 3 : totalSec <= 60 ? 5 : 7;
+  const selection = selectSkillForTopic({
+    skillId: params.skillId,
+    topic: params.topic,
+    srtOrNotes: params.srtOrNotes,
+  });
+  const activeSkill = selection.skill;
+  const availableSkillSummary = getPublicSkillList()
+    .map((s) => `- "${s.id}": ${s.nameBn} (${s.nameEn})`)
+    .join('\n');
+
+  const defaultScenesForSkill =
+    activeSkill.id === 'motion-graphics'
+      ? 4
+      : activeSkill.id === 'stickman-animation'
+        ? 3
+        : totalSec <= 20
+          ? 4
+          : totalSec <= 60
+            ? 6
+            : 8;
+
+  const skillSpecificSchemaHint =
+    activeSkill.requiredPlanField === 'characterBible'
+      ? `"characterBible": [
+    {
+      "name": "Character name",
+      "role": "protagonist / foil / narrator",
+      "personality": "Core traits",
+      "silhouette": "Distinct outline & build visible at phone size",
+      "proportions": "Head-to-body ratio and stature",
+      "facialFeatures": "Eyes, brows, nose, mouth details",
+      "hairOrHijab": "Locked hair or hijab silhouette",
+      "garmentAndPalette": "Exact outfit + hex palette",
+      "posture": "Default stance and movement style",
+      "signatureExpressions": ["expr1", "expr2", "expr3"]
+    }
+  ],`
+      : activeSkill.requiredPlanField === 'beats'
+        ? `"beats": [
+    {
+      "id": "beat-1",
+      "title": "Short beat headline",
+      "durationSec": 15,
+      "kineticText": "Max 2-line punchy Bengali headline",
+      "highlightKeyword": "Exact single accented keyword on this screen",
+      "visualConcept": "Vector shapes, badges, cards, and slow push-in description"
+    }
+  ],`
+        : `"posePlan": [
+    {
+      "sceneId": "sc-1",
+      "setName": "Flat vector set (e.g. night/haunted house, jungle, room)",
+      "characters": [
+        {
+          "name": "Stickman Boy",
+          "pose": "stand | walk | wave | point | sit",
+          "movement": "Exact limb angles & horizontal movement rule",
+          "appearance": "Bright yellow/white 6-8px stroke stickman"
+        }
+      ]
+    }
+  ],`;
+
+  const overrideInstruction =
+    selection.mode === 'auto'
+      ? `Auto-selected skill is "${activeSkill.id}". Only override "skillId" if the topic unmistakably fits one of the other registered skills below, and explain why in "skillReason":\n${availableSkillSummary}`
+      : `User explicitly locked skillId "${activeSkill.id}". Do NOT override "skillId".`;
 
   const systemInstruction = `You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, and QA sub-agents.
+
+${buildSkillPromptFence(activeSkill)}
+
+${overrideInstruction}
+
 Return strictly valid JSON matching this schema:
 {
+  "skillId": "${activeSkill.id}",
+  "skillReason": "One crisp sentence in Bengali (বাংলা) explaining why this skill fits the topic",
+  ${skillSpecificSchemaHint}
   "summary": "1-2 sentence production summary in the target language",
   "steps": [
     { "id": "st-1", "agent": "research", "title": "short step title", "description": "concise description" },
@@ -75,30 +168,34 @@ Return strictly valid JSON matching this schema:
       "id": "sc-1",
       "title": "Scene title",
       "durationSec": 5,
-      "narration": "Voiceover script in ${params.language}",
-      "onScreenText": "Bold 2-line kinetic display text",
-      "subtitleText": "Subtitle line",
+      "narration": "Voiceover/narration line in ${params.language}",
+      "onScreenText": "Concise on-screen display text obeying ACTIVE SKILL rules",
+      "subtitleText": "Subtitle/caption line obeying ACTIVE SKILL rules",
+      "highlightedKeyword": "Single accent keyword if motion-graphics",
+      "pose": "Pose table entry & movement if stickman-animation",
+      "motionKeyframes": ["kf1: expression/pose change", "kf2: gesture/weight shift"],
+      "audioCue": "Emotion, SFX source & music mood cue",
       "camera": "zoom-in",
-      "visualPrompt": "Atmospheric visual description",
+      "visualPrompt": "Detailed visual + shot composition description obeying ACTIVE SKILL",
       "backgroundType": "gradient",
-      "backgroundColor": "#062018",
-      "accentColor": "#34D399",
-      "transition": "fade"
+      "backgroundColor": "${activeSkill.styleDefaults.backgroundColor || '#062018'}",
+      "accentColor": "${activeSkill.styleDefaults.accentColor || '#34D399'}",
+      "transition": "${activeSkill.id === 'motion-graphics' ? 'cut' : 'cut'}"
     }
   ]
 }
 Allowed camera values: "static", "zoom-in", "zoom-out", "pan-left", "pan-right", "drift-up", "kinetic-pulse".
 Allowed transition values: "fade", "slide", "cut", "zoom".
-Ensure the sum of scene durationSec approximates ${totalSec} seconds across ${targetScenes} scenes.
-Keep Bengali text natural, properly spelled, and concise for video legibility.`;
+Ensure the sum of scene durationSec approximates ${totalSec} seconds across ~${defaultScenesForSkill} scenes (unless script/SRT lines dictate one scene per line under Foysal Ultra Fusion).
+Keep Bengali text natural, properly spelled with accurate যুক্তাক্ষর, and fully compliant with the ACTIVE SKILL.`;
 
-  const prompt = `Create a complete multi-agent video production plan and scene storyboard.
+  const prompt = `Create a complete multi-agent video production plan and scene storyboard following the ACTIVE SKILL.
 Topic: ${params.topic}
 Target Duration: ${totalSec} seconds (${params.duration})
-Aspect Ratio: ${params.aspectRatio}
+Aspect Ratio: ${params.aspectRatio || activeSkill.styleDefaults.aspectRatio || '9:16'}
 Content Language: ${params.language}
 Visual Theme: ${params.theme}
-${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 3000)}` : ''}`;
+${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 4000)}` : ''}`;
 
   const res = await generateWithUnifiedProvider({
     systemInstruction,
@@ -109,26 +206,54 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 3000)}`
   });
 
   const parsed = extractJsonObject<{
+    skillId?: string;
+    skillReason?: string;
+    characterBible?: SkillCharacterBibleEntry[];
+    beats?: SkillBeatEntry[];
+    posePlan?: SkillPosePlanEntry[];
     summary: string;
     steps: AgentTaskPlan['steps'];
     proposedScenes: SceneItem[];
   }>(res.text);
 
+  // Resolve final skill (allow model override only in auto mode and only to a valid skill in SKILL_REGISTRY)
+  const modelPickedSkill =
+    selection.mode === 'auto' && parsed.skillId ? getSkillById(parsed.skillId) : undefined;
+  const finalSkill = modelPickedSkill || activeSkill;
+
   const taskId = `task-${Date.now().toString(36)}`;
-  const scenes: SceneItem[] = (parsed.proposedScenes ?? []).map((s, idx) => ({
-    id: s.id || `sc-${idx + 1}`,
-    title: s.title || `Scene ${idx + 1}`,
-    durationSec: Math.max(2, Math.min(60, Number(s.durationSec) || 5)),
-    narration: s.narration || '',
-    onScreenText: s.onScreenText || s.title || '',
-    subtitleText: s.subtitleText || s.narration || '',
-    camera: s.camera || 'zoom-in',
-    visualPrompt: s.visualPrompt || '',
-    backgroundType: 'gradient',
-    backgroundColor: s.backgroundColor || '#062018',
-    accentColor: s.accentColor || '#34D399',
-    transition: s.transition || 'fade',
-  }));
+  const scenes: SceneItem[] = (parsed.proposedScenes ?? []).map((s, idx) => {
+    const rawOnScreen = s.onScreenText || s.title || '';
+    const clampedOnScreen = clampTwoLines(rawOnScreen);
+    const narration = s.narration || '';
+    const subtitleText =
+      finalSkill.id === 'foysal-ultra-fusion'
+        ? (s.subtitleText || narration).trim()
+        : finalSkill.id === 'stickman-animation'
+          ? clampedOnScreen
+          : s.subtitleText || narration;
+
+    return {
+      id: s.id || `sc-${idx + 1}`,
+      title: s.title || `Scene ${idx + 1}`,
+      durationSec: Math.max(2, Math.min(60, Number(s.durationSec) || 5)),
+      narration,
+      onScreenText: clampedOnScreen,
+      subtitleText,
+      camera: s.camera || 'zoom-in',
+      visualPrompt: s.visualPrompt || '',
+      backgroundType: 'gradient',
+      backgroundColor: s.backgroundColor || finalSkill.styleDefaults.backgroundColor || '#062018',
+      accentColor: s.accentColor || finalSkill.styleDefaults.accentColor || '#34D399',
+      transition: finalSkill.id === 'motion-graphics' ? 'cut' : s.transition || 'cut',
+      ...(s.highlightedKeyword ? { highlightedKeyword: s.highlightedKeyword } : {}),
+      ...(s.pose ? { pose: s.pose } : {}),
+      ...(Array.isArray(s.motionKeyframes) && s.motionKeyframes.length > 0
+        ? { motionKeyframes: s.motionKeyframes }
+        : {}),
+      ...(s.audioCue ? { audioCue: s.audioCue } : {}),
+    };
+  });
 
   return {
     plan: {
@@ -136,9 +261,19 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 3000)}`
       topic: params.topic,
       summary: parsed.summary || params.topic,
       estimatedDurationSec: scenes.reduce((acc, s) => acc + s.durationSec, 0),
-      aspectRatio: params.aspectRatio,
+      aspectRatio: params.aspectRatio || finalSkill.styleDefaults.aspectRatio || '9:16',
       language: params.language,
       theme: params.theme,
+      skillId: finalSkill.id,
+      skillName: finalSkill.nameBn,
+      skillReason: parsed.skillReason?.trim() || selection.autoReasonBn,
+      ...(Array.isArray(parsed.characterBible) && parsed.characterBible.length > 0
+        ? { characterBible: parsed.characterBible }
+        : {}),
+      ...(Array.isArray(parsed.beats) && parsed.beats.length > 0 ? { beats: parsed.beats } : {}),
+      ...(Array.isArray(parsed.posePlan) && parsed.posePlan.length > 0
+        ? { posePlan: parsed.posePlan }
+        : {}),
       steps: (parsed.steps ?? []).map((st, idx) => ({
         id: st.id || `step-${idx + 1}`,
         agent: st.agent || 'orchestrator',
@@ -170,9 +305,13 @@ export async function runTargetedProjectEdit(params: {
   modelId: string;
 }> {
   const isCodeProject = params.project.projectType !== 'bornomotion-scenes';
+  const activeSkill = getSkillById(params.project.skillId);
+  const skillBlock = activeSkill
+    ? `\n\n${buildSkillPromptFence(activeSkill)}\nIMPORTANT: Preserve all ACTIVE SKILL rules during edits (e.g., if foysal-ultra-fusion, never paraphrase verbatim captions; if motion-graphics, keep max 2 lines on screen, 1 highlight keyword, hard cuts only, flat vector visuals; if stickman-animation, keep joint pose rules and flat vector sets).\n`
+    : '';
 
   const systemInstruction = isCodeProject
-    ? `You are the BornoMotion Coding & Animation Agent. Modify ONLY the necessary files to satisfy the user's request without breaking existing structure.
+    ? `You are the BornoMotion Coding & Animation Agent. Modify ONLY the necessary files to satisfy the user's request without breaking existing structure.${skillBlock}
 Return strictly valid JSON:
 {
   "explanation": "Short summary of what changed",
@@ -181,7 +320,7 @@ Return strictly valid JSON:
     { "path": "exact/file/path", "content": "full updated file content" }
   ]
 }`
-    : `You are the BornoMotion Design & Animation Agent. Modify ONLY the necessary scenes or visual settings to satisfy the user's request.
+    : `You are the BornoMotion Design & Animation Agent. Modify ONLY the necessary scenes or visual settings to satisfy the user's request.${skillBlock}
 Return strictly valid JSON:
 {
   "explanation": "Short summary of what changed",
@@ -199,6 +338,7 @@ Include full scenes array only if scenes changed; otherwise omit or keep unchang
         .join('\n\n')
     : JSON.stringify(
         {
+          skillId: params.project.skillId,
           visual: params.project.visual,
           scenes: params.project.scenes,
         },
@@ -208,6 +348,7 @@ Include full scenes array only if scenes changed; otherwise omit or keep unchang
 
   const prompt = `Project Title: ${params.project.name}
 Project Type: ${params.project.projectType}
+Active Skill ID: ${params.project.skillId || 'none'}
 User Edit Request: ${params.instruction}
 
 Current Project Context:
@@ -229,10 +370,20 @@ ${contextPayload}`;
     visualPatch?: Partial<BornoProject['visual']>;
   }>(res.text);
 
+  // Guard active skill constraints on edited scenes
+  let sanitizedScenes = parsed.updatedScenes;
+  if (sanitizedScenes && activeSkill) {
+    sanitizedScenes = sanitizedScenes.map((sc) => ({
+      ...sc,
+      onScreenText: clampTwoLines(sc.onScreenText || ''),
+      transition: activeSkill.id === 'motion-graphics' ? 'cut' : sc.transition,
+    }));
+  }
+
   return {
     explanation: parsed.explanation || 'Updated project according to your request.',
     diffSummary: parsed.diffSummary || 'Targeted edit applied.',
-    updatedScenes: parsed.updatedScenes,
+    updatedScenes: sanitizedScenes,
     updatedFiles: parsed.updatedFiles,
     visualPatch: parsed.visualPatch,
     providerId: res.providerId,
@@ -245,6 +396,7 @@ export async function runAutoRepairCode(params: {
   entryFile: string;
   errorLogs: string;
   providerId?: string;
+  skillId?: string;
 }): Promise<{
   diagnosis: string;
   diffSummary: string;
@@ -252,7 +404,12 @@ export async function runAutoRepairCode(params: {
   providerId: string;
   modelId: string;
 }> {
-  const systemInstruction = `You are the BornoMotion Debugging Agent. Diagnose the build/runtime error and return the minimal non-destructive patch.
+  const activeSkill = getSkillById(params.skillId);
+  const skillBlock = activeSkill
+    ? `\n\n${buildSkillPromptFence(activeSkill)}\nRespect the active skill's layout, text, and vector rules while repairing errors.\n`
+    : '';
+
+  const systemInstruction = `You are the BornoMotion Debugging Agent. Diagnose the build/runtime error and return the minimal non-destructive patch.${skillBlock}
 Return strictly valid JSON:
 {
   "diagnosis": "Root cause explanation",

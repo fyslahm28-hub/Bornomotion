@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   GitBranch,
   Loader2,
   Play,
+  RotateCcw,
   Sparkles,
   Upload,
   Wrench,
@@ -23,7 +24,9 @@ import type {
   DurationPreset,
   ProjectFile,
   ProjectTheme,
+  ProjectVisualSettings,
   ProviderConfig,
+  PublicSkillSummary,
   UILanguage,
 } from '../types/bornomotion';
 import { t } from '../i18n/translations';
@@ -40,6 +43,7 @@ interface CreateViewProps {
   lang: UILanguage;
   initialMode: 'code' | 'prompt';
   providers: ProviderConfig[];
+  skills?: PublicSkillSummary[];
   primaryProviderId: string;
   autoRepairEnabled: boolean;
   licenseState: ClientLicenseState;
@@ -108,6 +112,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
   lang,
   initialMode,
   providers,
+  skills = [],
   primaryProviderId,
   autoRepairEnabled,
   licenseState,
@@ -146,6 +151,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
   const [contentLanguage, setContentLanguage] = useState<ContentLanguage>('Bengali');
   const [theme, setTheme] = useState<ProjectTheme>('Auto');
   const [planFirst, setPlanFirst] = useState(true);
+  const [selectedSkillId, setSelectedSkillId] = useState<string>('auto');
+  const [fallbackSkills, setFallbackSkills] = useState<PublicSkillSummary[]>([]);
   const [selectedProviderId, setSelectedProviderId] = useState(primaryProviderId);
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
@@ -154,6 +161,30 @@ export const CreateView: React.FC<CreateViewProps> = ({
     providerId: string;
     modelId: string;
   } | null>(null);
+
+  const availableSkills = skills.length > 0 ? skills : fallbackSkills;
+  const selectedSkillObj =
+    selectedSkillId === 'auto'
+      ? undefined
+      : availableSkills.find((s) => s.id === selectedSkillId);
+
+  useEffect(() => {
+    if (skills.length > 0) return;
+    let active = true;
+    fetch('/api/skills')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.skills)) {
+          setFallbackSkills(data.skills);
+        }
+      })
+      .catch(() => {
+        // ignore if offline; bootstrap will populate when online
+      });
+    return () => {
+      active = false;
+    };
+  }, [skills.length]);
 
   const inferLang = (name: string): ProjectFile['language'] => {
     const l = name.toLowerCase();
@@ -394,6 +425,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
     }
     setAgentBusy(true);
     setAgentError(null);
+    setActivePlan(null);
     try {
       const res = await fetch('/api/agent/plan', {
         method: 'POST',
@@ -406,6 +438,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           theme,
           srtOrNotes: srtNotes.trim() || undefined,
           providerId: selectedProviderId,
+          skillId: selectedSkillId,
         }),
       });
       const data = await res.json();
@@ -434,6 +467,27 @@ export const CreateView: React.FC<CreateViewProps> = ({
       baseVisual.title = plan.topic.slice(0, 60);
       baseVisual.topic = plan.topic;
       baseVisual.aspectRatio = plan.aspectRatio;
+
+      const appliedSkill = availableSkills.find((s) => s.id === plan.skillId);
+      if (appliedSkill?.styleDefaults) {
+        const defaults = appliedSkill.styleDefaults;
+        if (defaults.fps === 24 || defaults.fps === 30) {
+          baseVisual.fps = defaults.fps;
+        }
+        if (defaults.fontFamily) {
+          baseVisual.fontFamily = defaults.fontFamily as ProjectVisualSettings['fontFamily'];
+        }
+        if (defaults.backgroundColor) {
+          baseVisual.backgroundColor = defaults.backgroundColor;
+        }
+        if (defaults.accentColor) {
+          baseVisual.accentColor = defaults.accentColor;
+        }
+        if (defaults.brandBoxText) {
+          baseVisual.endCardText = defaults.brandBoxText;
+        }
+      }
+
       const baseAudio = structuredClone(BUILTIN_TEMPLATES[0].audio);
 
       const res = await fetch('/api/projects', {
@@ -446,6 +500,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           entryFile: 'project.json',
           theme: plan.theme,
           language: plan.language,
+          skillId: plan.skillId,
           visual: baseVisual,
           audio: baseAudio,
           scenes: plan.proposedScenes,
@@ -747,6 +802,48 @@ export const CreateView: React.FC<CreateViewProps> = ({
             />
           </div>
 
+          {/* Agent Skill Selector */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-medium text-[#93B8AA]">
+                {copy.create.skillSelectorLabel}
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedSkillId('auto')}
+                className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                  selectedSkillId === 'auto'
+                    ? 'bg-[#E5B84B] border-[#E5B84B] text-[#06140F] font-semibold'
+                    : 'bg-[#06140F] border-emerald-500/20 text-[#93B8AA] hover:border-[#E5B84B]/40 hover:text-[#ECFDF5]'
+                }`}
+              >
+                {copy.create.skillAutoLabel}
+              </button>
+              {availableSkills.map((sk) => {
+                const active = selectedSkillId === sk.id;
+                return (
+                  <button
+                    key={sk.id}
+                    type="button"
+                    onClick={() => setSelectedSkillId(sk.id)}
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#102A21] border-[#E5B84B] text-[#ECFDF5] font-semibold'
+                        : 'bg-[#06140F] border-emerald-500/20 text-[#93B8AA] hover:border-emerald-400/40 hover:text-[#ECFDF5]'
+                    }`}
+                  >
+                    {lang === 'bn' ? sk.nameBn : sk.nameEn}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs text-[#93B8AA] leading-relaxed">
+              {selectedSkillObj ? selectedSkillObj.descriptionBn : copy.create.skillAutoHint}
+            </p>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs text-[#93B8AA] mb-1">{copy.create.duration}</label>
@@ -861,7 +958,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
 
           {activePlan && (
             <div className="mt-4 rounded-xl bg-[#06140F] border border-emerald-500/25 p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-[#ECFDF5]">
                     {copy.create.planTitle}
@@ -870,17 +967,94 @@ export const CreateView: React.FC<CreateViewProps> = ({
                     {activePlan.providerId} · {activePlan.modelId} · {activePlan.plan.proposedScenes.length} scenes · {activePlan.plan.estimatedDurationSec}s
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => finalizePlanToProject(activePlan.plan)}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-semibold text-xs cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  {copy.create.approveAndOpen}
-                </button>
+                {activePlan.plan.skillId && (
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#102A21] border border-[#E5B84B]/35 text-xs font-medium text-[#E5B84B]">
+                    {copy.create.skillUsedLabel}: {activePlan.plan.skillName || activePlan.plan.skillId}
+                  </span>
+                )}
               </div>
 
+              {activePlan.plan.skillReason && (
+                <div className="rounded-lg bg-[#0B1F18] border border-emerald-500/15 px-3 py-2 text-xs text-emerald-100">
+                  {activePlan.plan.skillReason}
+                </div>
+              )}
+
               <p className="text-xs text-emerald-100">{activePlan.plan.summary}</p>
+
+              {/* Skill-specific section: Character Bible (Fusion) */}
+              {activePlan.plan.characterBible && activePlan.plan.characterBible.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#E5B84B]">
+                    {copy.create.characterBibleTitle}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activePlan.plan.characterBible.map((ch, idx) => (
+                      <div key={`${ch.name}-${idx}`} className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1">
+                        <div className="font-semibold text-[#ECFDF5]">
+                          {ch.name} {ch.role ? `(${ch.role})` : ''}
+                        </div>
+                        {ch.silhouette && <div className="text-[#93B8AA]">{ch.silhouette}</div>}
+                        {ch.garmentAndPalette && <div className="text-[#A7F3D0]">{ch.garmentAndPalette}</div>}
+                        {ch.signatureExpressions && ch.signatureExpressions.length > 0 && (
+                          <div className="text-[11px] text-[#7FA697]">
+                            {ch.signatureExpressions.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Skill-specific section: Motion Beats (Motion Graphics) */}
+              {activePlan.plan.beats && activePlan.plan.beats.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#E5B84B]">
+                    {copy.create.beatsTitle}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activePlan.plan.beats.map((bt, idx) => (
+                      <div key={`${bt.id || idx}`} className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#ECFDF5]">{bt.title}</span>
+                          <span className="font-mono-tabular text-emerald-400">{bt.durationSec}s</span>
+                        </div>
+                        <div className="text-emerald-200">{bt.kineticText}</div>
+                        {bt.highlightKeyword && (
+                          <div className="text-[11px] text-[#E5B84B]">Keyword: {bt.highlightKeyword}</div>
+                        )}
+                        {bt.visualConcept && <div className="text-[11px] text-[#93B8AA]">{bt.visualConcept}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Skill-specific section: Stickman Pose Plan */}
+              {activePlan.plan.posePlan && activePlan.plan.posePlan.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[#E5B84B]">
+                    {copy.create.posePlanTitle}
+                  </div>
+                  <div className="space-y-2">
+                    {activePlan.plan.posePlan.map((pp, idx) => (
+                      <div key={`${pp.sceneId || idx}`} className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1">
+                        <div className="font-semibold text-[#ECFDF5]">
+                          {pp.sceneId} — {pp.setName}
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-[11px] text-[#93B8AA]">
+                          {pp.characters.map((c, cIdx) => (
+                            <span key={`${c.name}-${cIdx}`}>
+                              {c.name}: <span className="text-emerald-300">{c.pose}</span> ({c.movement})
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {activePlan.plan.steps.map((st) => (
@@ -894,15 +1068,51 @@ export const CreateView: React.FC<CreateViewProps> = ({
               <div className="space-y-2">
                 {activePlan.plan.proposedScenes.map((sc, i) => (
                   <div key={sc.id} className="p-3 rounded-lg bg-[#0B1F18] border border-emerald-500/10 text-xs flex justify-between gap-3">
-                    <div>
+                    <div className="space-y-1 min-w-0">
                       <div className="font-semibold text-[#ECFDF5]">
                         {i + 1}. {sc.title}
                       </div>
-                      <div className="text-[#93B8AA] mt-0.5">{sc.narration}</div>
+                      {sc.onScreenText && (
+                        <div className="text-emerald-200 font-medium">{sc.onScreenText}</div>
+                      )}
+                      <div className="text-[#93B8AA]">{sc.narration}</div>
+                      {(sc.highlightedKeyword || sc.pose) && (
+                        <div className="flex flex-wrap gap-2 text-[11px] text-[#E5B84B]">
+                          {sc.highlightedKeyword && <span>#{sc.highlightedKeyword}</span>}
+                          {sc.pose && <span>Pose: {sc.pose}</span>}
+                        </div>
+                      )}
                     </div>
                     <span className="font-mono-tabular text-emerald-400 shrink-0">{sc.durationSec}s · {sc.camera}</span>
                   </div>
                 ))}
+              </div>
+
+              {/* Explicit Confirmation Step before Creating Project */}
+              <div className="pt-2 border-t border-emerald-500/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-sm font-medium text-[#ECFDF5]">
+                  {copy.create.confirmProjectQuestion}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={agentBusy}
+                    onClick={() => setActivePlan(null)}
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/25 text-[#93B8AA] hover:text-[#ECFDF5] font-medium text-xs transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {copy.create.replanBtn}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={agentBusy}
+                    onClick={() => finalizePlanToProject(activePlan.plan)}
+                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-semibold text-xs transition-colors cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    {copy.create.confirmCreateBtn}
+                  </button>
+                </div>
               </div>
             </div>
           )}

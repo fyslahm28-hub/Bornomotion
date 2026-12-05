@@ -41,6 +41,7 @@ import {
   runMasterOrchestratorPlan,
   runTargetedProjectEdit,
 } from './server/orchestrator.ts';
+import { getPublicSkillList } from './server/skills.ts';
 import {
   OWNER_EMAIL,
   activateLicenseForDevice,
@@ -219,6 +220,11 @@ async function startServer() {
     });
   });
 
+  // Agent Skill Directory
+  app.get('/api/skills', (_req, res) => {
+    res.json({ skills: getPublicSkillList() });
+  });
+
   // Bootstrap all initial state
   app.get('/api/bootstrap', (_req, res) => {
     const store = loadStore();
@@ -228,6 +234,7 @@ async function startServer() {
       providers: sanitizeProvidersForClient(store),
       narrationCredentials: getNarrationCredentialsState(store),
       settings: store.settings,
+      skills: getPublicSkillList(),
     });
   });
 
@@ -271,6 +278,7 @@ async function startServer() {
         ],
         importMeta: body.importMeta,
         isUserTemplate: Boolean(body.isUserTemplate),
+        ...(body.skillId ? { skillId: body.skillId } : {}),
       };
       store.projects.unshift(project);
       saveStore(store);
@@ -1047,16 +1055,21 @@ async function startServer() {
 
   app.post('/api/agent/repair', async (req, res) => {
     try {
-      const { projectId, files, entryFile, errorLogs } = req.body as {
+      const { projectId, files, entryFile, errorLogs, skillId } = req.body as {
         projectId?: string;
         files: ProjectFile[];
         entryFile: string;
         errorLogs: string;
+        skillId?: string;
       };
+      const existingProj = projectId
+        ? loadStore().projects.find((p) => p.id === projectId)
+        : undefined;
       const repair = await runAutoRepairCode({
         files: files.filter((f) => !f.isBinaryDataUrl).map((f) => ({ path: f.path, content: f.content })),
         entryFile,
         errorLogs,
+        skillId: skillId || existingProj?.skillId,
       });
 
       const nextFiles = files.map((f) => {

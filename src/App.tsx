@@ -21,6 +21,7 @@ import type {
   NarrationCredentialsState,
   ProjectTemplate,
   ProviderConfig,
+  PublicSkillSummary,
   UILanguage,
 } from './types/bornomotion';
 import {
@@ -123,6 +124,7 @@ export default function App() {
   const [projects, setProjects] = useState<BornoProject[]>([]);
   const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
   const [providers, setProviders] = useState<ProviderConfig[]>([]);
+  const [skills, setSkills] = useState<PublicSkillSummary[]>([]);
   const [narrationCredentials, setNarrationCredentials] = useState<NarrationCredentialsState>({
     elevenlabs: {
       configured: false,
@@ -236,6 +238,7 @@ export default function App() {
         setProjects(data.projects || []);
         setTemplates(data.templates || []);
         setProviders(data.providers || []);
+        if (Array.isArray(data.skills)) setSkills(data.skills);
         if (data.narrationCredentials) setNarrationCredentials(data.narrationCredentials);
         if (data.settings) {
           let localSaved: UILanguage | null = null;
@@ -692,6 +695,7 @@ export default function App() {
             lang={lang}
             initialMode={createInitialMode}
             providers={providers}
+            skills={skills}
             primaryProviderId={settings.primaryProviderId}
             autoRepairEnabled={settings.autoRepairOnImportError}
             licenseState={licenseState}
