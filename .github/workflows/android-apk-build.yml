@@ -131,7 +131,7 @@ jobs:
           VERSION_NAME="${MAJOR_MINOR}.${GITHUB_RUN_NUMBER}"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "Auto Android version: ${VERSION_NAME} (versionCode ${VERSION_CODE})""
+          echo "Auto Android version: ${VERSION_NAME} (versionCode ${VERSION_CODE})"
 
       - name: Evaluate release signing & Firebase Android secrets
         id: signing_config
