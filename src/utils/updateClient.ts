@@ -307,7 +307,8 @@ export async function checkAppUpdates(options?: {
 async function ensureNativeDownloadListener(): Promise<void> {
   if (!isNativeAndroid() || nativeListenerCleanup) return;
   const handle = await getBornoNativePlugin().addListener('updateDownloadProgress', (event) => {
-    const status = (event.status || 'downloading') as UpdateDownloadStatus;
+    const nativeStatus = event.status || 'downloading';
+    const status = (nativeStatus === 'completed' ? 'verifying' : nativeStatus) as UpdateDownloadStatus;
     setState((prev) => ({
       ...prev,
       progress: {
@@ -324,7 +325,12 @@ async function ensureNativeDownloadListener(): Promise<void> {
     }));
 
     if (status === 'verifying' && event.filePath) {
-      void verifyAndPrepareInstall(event.filePath);
+      void verifyAndPrepareInstall(event.filePath).then((result) => {
+        if (result?.valid && state.progress.status === 'ready_to_install') {
+          return installUpdateNow();
+        }
+        return undefined;
+      });
     }
   });
   nativeListenerCleanup = () => {
