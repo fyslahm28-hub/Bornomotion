@@ -2,9 +2,13 @@
 // GOOGLE_SERVICES_JSON_BASE64 (accepting raw JSON, double-encoded JSON,
 // line-numbered JSON copy-pastes, or standard/URL-safe base64) or confirm
 // an existing checked-in android/app/google-services.json is valid.
+// In CI, also ensures a `.debug` client entry mirrors `com.bornomotion.studio`
+// so `processDebugGoogleServices` never fails when debug builds run.
 import fs from 'fs';
 
 const TARGET_PATH = 'android/app/google-services.json';
+const RELEASE_PKG = 'com.bornomotion.studio';
+const DEBUG_PKG = 'com.bornomotion.studio.debug';
 const rawSecret = (process.env.GOOGLE_SERVICES_JSON_BASE64 || '').replace(/^\uFEFF/, '').trim();
 
 function isValidGoogleServices(parsed) {
@@ -16,6 +20,33 @@ function isValidGoogleServices(parsed) {
       Array.isArray(parsed.client) &&
       parsed.client.length > 0,
   );
+}
+
+function ensureDebugClientVariant(parsed) {
+  if (!isValidGoogleServices(parsed)) return parsed;
+  const hasDebug = parsed.client.some(
+    (entry) => entry?.client_info?.android_client_info?.package_name === DEBUG_PKG,
+  );
+  if (hasDebug) return parsed;
+
+  const baseClient =
+    parsed.client.find(
+      (entry) => entry?.client_info?.android_client_info?.package_name === RELEASE_PKG,
+    ) || parsed.client[0];
+
+  if (!baseClient) return parsed;
+  const debugClone = JSON.parse(JSON.stringify(baseClient));
+  debugClone.client_info = {
+    ...(debugClone.client_info || {}),
+    android_client_info: {
+      ...(debugClone.client_info?.android_client_info || {}),
+      package_name: DEBUG_PKG,
+    },
+  };
+  return {
+    ...parsed,
+    client: [...parsed.client, debugClone],
+  };
 }
 
 function tryParseGoogleServices(candidateText) {
@@ -39,11 +70,11 @@ function tryParseGoogleServices(candidateText) {
       if (typeof parsed === 'string') {
         const inner = JSON.parse(parsed);
         if (isValidGoogleServices(inner)) {
-          return JSON.stringify(inner, null, 2) + '\n';
+          return inner;
         }
       }
       if (isValidGoogleServices(parsed)) {
-        return JSON.stringify(parsed, null, 2) + '\n';
+        return parsed;
       }
     } catch {
       // try next format
@@ -52,14 +83,12 @@ function tryParseGoogleServices(candidateText) {
   return null;
 }
 
-function decodeSecretToValidJson(input) {
+function decodeSecretToValidObject(input) {
   if (!input) return null;
 
-  // 1. Direct JSON / double-encoded JSON / line-numbered JSON
   const direct = tryParseGoogleServices(input);
   if (direct) return direct;
 
-  // 2. Base64 (standard or URL-safe)
   const compact = input.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
   if (compact.length >= 16) {
     const padded = compact + '='.repeat((4 - (compact.length % 4)) % 4);
@@ -75,25 +104,34 @@ function decodeSecretToValidJson(input) {
   return null;
 }
 
-function hasValidExistingFile() {
-  if (!fs.existsSync(TARGET_PATH)) return false;
+function readExistingObject() {
+  if (!fs.existsSync(TARGET_PATH)) return null;
   try {
     const existingText = fs.readFileSync(TARGET_PATH, 'utf8');
-    return Boolean(tryParseGoogleServices(existingText));
+    return tryParseGoogleServices(existingText);
   } catch {
-    return false;
+    return null;
   }
 }
 
+function writeNormalized(parsed) {
+  const withDebug = process.env.CI === 'true' ? ensureDebugClientVariant(parsed) : parsed;
+  fs.writeFileSync(TARGET_PATH, JSON.stringify(withDebug, null, 2) + '\n', { mode: 0o600 });
+}
+
 if (rawSecret) {
-  const validJson = decodeSecretToValidJson(rawSecret);
-  if (validJson) {
-    fs.writeFileSync(TARGET_PATH, validJson, { mode: 0o600 });
+  const validObj = decodeSecretToValidObject(rawSecret);
+  if (validObj) {
+    writeNormalized(validObj);
     console.log('android/app/google-services.json configured from GitHub Secret.');
     process.exit(0);
   }
 
-  if (hasValidExistingFile()) {
+  const existingObj = readExistingObject();
+  if (existingObj) {
+    if (process.env.CI === 'true') {
+      writeNormalized(existingObj);
+    }
     console.log(
       '::warning::GOOGLE_SERVICES_JSON_BASE64 secret could not be parsed as valid google-services.json; keeping existing android/app/google-services.json from repository.',
     );
@@ -106,7 +144,11 @@ if (rawSecret) {
   process.exit(1);
 }
 
-if (hasValidExistingFile()) {
+const existingObj = readExistingObject();
+if (existingObj) {
+  if (process.env.CI === 'true') {
+    writeNormalized(existingObj);
+  }
   console.log('android/app/google-services.json present and valid in repository.');
   process.exit(0);
 }

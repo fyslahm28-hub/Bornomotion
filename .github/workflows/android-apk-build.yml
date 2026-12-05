@@ -453,6 +453,12 @@ jobs:
               echo "### Error Diagnostics"
               LAST_LOG=$(ls -1t build-logs/*.log 2>/dev/null | head -n 1 || true)
               if [ -n "$LAST_LOG" ]; then
+                if grep -q "FAILURE:" "$LAST_LOG"; then
+                  echo "Failure summary from \`$LAST_LOG\`:"
+                  echo '```text'
+                  grep -A 25 -m 1 "FAILURE:" "$LAST_LOG" || true
+                  echo '```'
+                fi
                 echo "Last 50 lines of \`$LAST_LOG\`:"
                 echo '```text'
                 tail -n 50 "$LAST_LOG"
