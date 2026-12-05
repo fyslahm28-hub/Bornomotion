@@ -65,7 +65,7 @@ const bn = {
     subtitle:
       'এটি আপনার অনুমোদিত ডিভাইস ও ফিচার অ্যাক্সেস নিশ্চিত করে। লাইসেন্স সক্রিয় করতে কোনো Google সাইন-ইন প্রয়োজন নেই।',
     keyLabel: 'লাইসেন্স কী',
-    placeholder: 'BMU-XXXX-XXXX-XXXX-XXXX',
+    placeholder: 'ABNG-XXXX-XXXX-XXXX',
     activateBtn: 'লাইসেন্স সক্রিয় করুন',
     activatingBtn: 'যাচাই চলছে...',
     emptyKeyError: 'দয়া করে একটি বৈধ লাইসেন্স কী লিখুন।',
@@ -535,7 +535,7 @@ const en: TranslationDict = {
     subtitle:
       'Enter your issued License Key to unlock studio features on this device. No Google Sign-in is required for license activation.',
     keyLabel: 'License Key',
-    placeholder: 'BMU-XXXX-XXXX-XXXX-XXXX',
+    placeholder: 'ABNG-XXXX-XXXX-XXXX',
     activateBtn: 'Activate License',
     activatingBtn: 'Verifying...',
     emptyKeyError: 'Please enter a valid License Key.',
@@ -1004,7 +1004,7 @@ const hi: TranslationDict = {
     subtitle:
       'इस डिवाइस पर स्टूडियो सुविधाएँ खोलने के लिए अपनी लाइसेंस कुंजी दर्ज करें। लाइसेंस सक्रिय करने के लिए Google साइन-इन आवश्यक नहीं है।',
     keyLabel: 'लाइसेंस कुंजी',
-    placeholder: 'BMU-XXXX-XXXX-XXXX-XXXX',
+    placeholder: 'ABNG-XXXX-XXXX-XXXX',
     activateBtn: 'लाइसेंस सक्रिय करें',
     activatingBtn: 'सत्यापन हो रहा है...',
     emptyKeyError: 'कृपया एक मान्य लाइसेंस कुंजी दर्ज करें।',
@@ -1473,7 +1473,7 @@ const ur: TranslationDict = {
     subtitle:
       'اس ڈیوائس پر اسٹوڈیو فیچرز کھولنے کے لیے اپنی لائسنس کلید درج کریں۔ لائسنس فعال کرنے کے لیے Google سائن ان ضروری نہیں ہے۔',
     keyLabel: 'لائسنس کلید',
-    placeholder: 'BMU-XXXX-XXXX-XXXX-XXXX',
+    placeholder: 'ABNG-XXXX-XXXX-XXXX',
     activateBtn: 'لائسنس فعال کریں',
     activatingBtn: 'تصدیق ہو رہی ہے...',
     emptyKeyError: 'براہ کرم ایک درست لائسنس کلید درج کریں۔',
@@ -1942,7 +1942,7 @@ const ne: TranslationDict = {
     subtitle:
       'यस उपकरणमा स्टुडियो सुविधाहरू खोल्न आफ्नो इजाजतपत्र कुञ्जी प्रविष्ट गर्नुहोस्। इजाजतपत्र सक्रिय गर्न Google साइन-इन आवश्यक छैन।',
     keyLabel: 'इजाजतपत्र कुञ्जी',
-    placeholder: 'BMU-XXXX-XXXX-XXXX-XXXX',
+    placeholder: 'ABNG-XXXX-XXXX-XXXX',
     activateBtn: 'इजाजतपत्र सक्रिय गर्नुहोस्',
     activatingBtn: 'प्रमाणित गरिँदैछ...',
     emptyKeyError: 'कृपया मान्य इजाजतपत्र कुञ्जी प्रविष्ट गर्नुहोस्।',
