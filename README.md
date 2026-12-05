@@ -80,7 +80,7 @@ Runs on `push` / `pull_request` (`main`, `master`) and `workflow_dispatch`:
 
 ### 2. Android APK Build (`.github/workflows/android-apk-build.yml`)
 Runs on `push` (`main`, `master`) and manual `workflow_dispatch` (with selectable `build_type`: `auto`, `debug`, or `release`, plus optional `api_base_url`):
-- Uses Node 24 compatible GitHub Actions (`checkout@v5`, `setup-node@v6`, `setup-java@v6`, `setup-android@v4`, `setup-gradle@v6`, `upload-artifact@v6`) with **Node.js 22**, **Java JDK 21 (Temurin)**, **Android SDK (API 35)**, and **Gradle 8.11.1**
+- Uses Node 24 compatible GitHub Actions (`checkout@v5`, `setup-node@v6`, `setup-java@v6`, `setup-android@v4`, `setup-gradle@v6`, `upload-artifact@v6`) with **Node.js 24**, **Java JDK 21 (Temurin)**, **Android SDK (API 35)**, and **Gradle 8.11.1**
 - Builds Vite web assets (`npm run build`) and synchronizes Capacitor Android (`npx cap sync android`)
 - Builds a **Signed Release APK** (`./gradlew assembleRelease`) when release signing secrets are configured, and automatically falls back to a **Debug APK** (`./gradlew assembleDebug`) when signing secrets are not yet configured
 - Validates APK existence, non-empty size, ZIP/web payload integrity, Android package ID, versionCode/versionName, architecture (`aapt2`), and signature (`apksigner`) before upload
