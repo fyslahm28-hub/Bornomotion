@@ -1,11 +1,11 @@
-import { A as isPwaStandalone, D as getApiBaseUrl, E as getAndroidDeviceDiagnostics, Et as t, F as setCustomApiBaseUrl, Jt as createLucideIcon, Kt as CircleCheck, N as resolveApiUrl, Nt as Smartphone, O as getLocalDiagnostics, Rt as LoaderCircle, S as clearLocalDiagnostics, Tt as LANGUAGE_OPTIONS, Wt as Copy, Xt as __toESM, Yt as require_react, _ as saveStoredLicenseState, b as getAppCheckHeaders, g as revalidateLicenseWithServer, i as formatBytes, k as isNativeAndroid, l as openUpdateModal, m as getOrCreateDeviceInfo, n as checkAppUpdates, qt as Check, wt as require_jsx_runtime, zt as KeyRound } from "./index-Cwhd7ZDh.js";
-import { t as ExternalLink } from "./external-link-C-YP9KD2.js";
-import { t as Plus } from "./plus-C68evrP3.js";
-import { t as RefreshCw } from "./refresh-cw-CG78Td4L.js";
-import { t as RotateCcw } from "./rotate-ccw-B64J14FW.js";
-import { t as ShieldCheck } from "./shield-check-KyoE8R6r.js";
-import { t as Trash2 } from "./trash-2-CN1DRUqZ.js";
-import { t as AdminLicensePanel } from "./AdminLicensePanel-CZCtYfVW.js";
+import { A as isPwaStandalone, Ct as LANGUAGE_OPTIONS, D as getApiBaseUrl, E as getAndroidDeviceDiagnostics, F as setCustomApiBaseUrl, Gt as Check, Ht as Copy, It as LoaderCircle, Kt as createLucideIcon, Lt as KeyRound, N as resolveApiUrl, O as getLocalDiagnostics, S as clearLocalDiagnostics, St as require_jsx_runtime, Wt as CircleCheck, Xt as __toESM, Yt as require_react, _ as saveStoredLicenseState, b as getAppCheckHeaders, g as revalidateLicenseWithServer, i as formatBytes, jt as Smartphone, k as isNativeAndroid, l as openUpdateModal, m as getOrCreateDeviceInfo, n as checkAppUpdates, wt as t } from "./index-DkaNtAoy.js";
+import { t as ExternalLink } from "./external-link-CWlLfuou.js";
+import { t as Plus } from "./plus-cslI8yRI.js";
+import { t as RefreshCw } from "./refresh-cw-BX-I9yt9.js";
+import { t as RotateCcw } from "./rotate-ccw-CdVKswBn.js";
+import { t as ShieldCheck } from "./shield-check-BgWDpRMJ.js";
+import { t as Trash2 } from "./trash-2-BImJe0uL.js";
+import { t as AdminLicensePanel } from "./AdminLicensePanel-Dr8bIwDV.js";
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -1230,7 +1230,7 @@ var SettingsView = ({ lang, settings, providers, narrationCredentials, licenseSt
 										children: [
 											copy.mobile.appVersionLabel,
 											": ",
-											androidDeviceInfo?.versionName || "18.0.0",
+											androidDeviceInfo?.versionName || "19.0.0",
 											androidDeviceInfo?.versionCode ? ` (${androidDeviceInfo.versionCode})` : "",
 											" ",
 											"· ",

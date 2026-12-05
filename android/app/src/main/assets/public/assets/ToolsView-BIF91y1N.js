@@ -1,5 +1,5 @@
-import { C as ensureMicPermissionOnDemand, Et as t, Jt as createLucideIcon, P as saveExportedFileToDevice, Rt as LoaderCircle, Ut as Download, Wt as Copy, Xt as __toESM, Yt as require_react, qt as Check, wt as require_jsx_runtime } from "./index-Cwhd7ZDh.js";
-import { t as Captions } from "./captions-BmNDVKXs.js";
+import { C as ensureMicPermissionOnDemand, Gt as Check, Ht as Copy, It as LoaderCircle, Kt as createLucideIcon, P as saveExportedFileToDevice, St as require_jsx_runtime, Vt as Download, Xt as __toESM, Yt as require_react, wt as t } from "./index-DkaNtAoy.js";
+import { t as Captions } from "./captions-k8YcXoPS.js";
 import { t as BUILTIN_TEMPLATES } from "./defaults-BkWs36rq.js";
 /**
 * @license lucide-react v0.546.0 - ISC

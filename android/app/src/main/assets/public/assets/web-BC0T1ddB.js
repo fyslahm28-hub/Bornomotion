@@ -1,4 +1,4 @@
-import { B as Encoding, H as buildRequestInit, V as WebPlugin } from "./index-Cwhd7ZDh.js";
+import { B as Encoding, Jt as buildRequestInit, qt as WebPlugin } from "./index-DkaNtAoy.js";
 // node_modules/@capacitor/filesystem/dist/esm/web.js
 function resolve(path) {
 	const posix = path.split("/").filter((item) => item !== ".");

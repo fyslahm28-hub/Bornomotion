@@ -1,8 +1,8 @@
-import { Bt as HardDriveDownload, Dt as X, Et as t, Ft as Settings, It as Play, Jt as createLucideIcon, Kt as CircleCheck, Mt as Sparkles, Pt as ShieldAlert, Rt as LoaderCircle, Ut as Download, Yt as require_react, c as openPlayStoreForUpdate, d as refreshInstallPermissionOnResume, f as startOrResumeUpdateDownload, i as formatBytes, jt as TriangleAlert, k as isNativeAndroid, kt as WifiOff, o as installUpdateNow, r as closeOrMinimizeUpdateModal, s as openInstallPermissionSettings, t as cancelUpdateDownload, u as pauseUpdateDownload, wt as require_jsx_runtime } from "./index-Cwhd7ZDh.js";
-import { t as ExternalLink } from "./external-link-C-YP9KD2.js";
-import { t as Pause } from "./pause-D4MvWJLO.js";
-import { t as RefreshCw } from "./refresh-cw-CG78Td4L.js";
-import { t as ShieldCheck } from "./shield-check-KyoE8R6r.js";
+import { At as Sparkles, Dt as WifiOff, It as LoaderCircle, Kt as createLucideIcon, Mt as ShieldAlert, Nt as Settings, Pt as Play, Rt as HardDriveDownload, St as require_jsx_runtime, Tt as X, Vt as Download, Wt as CircleCheck, Yt as require_react, c as openPlayStoreForUpdate, d as refreshInstallPermissionOnResume, f as startOrResumeUpdateDownload, i as formatBytes, k as isNativeAndroid, kt as TriangleAlert, o as installUpdateNow, r as closeOrMinimizeUpdateModal, s as openInstallPermissionSettings, t as cancelUpdateDownload, u as pauseUpdateDownload, wt as t } from "./index-DkaNtAoy.js";
+import { t as ExternalLink } from "./external-link-CWlLfuou.js";
+import { t as Pause } from "./pause-C3hBx2hP.js";
+import { t as RefreshCw } from "./refresh-cw-BX-I9yt9.js";
+import { t as ShieldCheck } from "./shield-check-BgWDpRMJ.js";
 /**
 * @license lucide-react v0.546.0 - ISC
 *

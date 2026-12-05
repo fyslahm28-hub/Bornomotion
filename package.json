@@ -12,7 +12,6 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@capacitor-firebase/app-check": "^7.5.0",
     "@capacitor/android": "7",
     "@capacitor/app": "7",
     "@capacitor/cli": "7",
