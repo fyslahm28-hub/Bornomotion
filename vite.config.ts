@@ -23,6 +23,10 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        // Manual registration in src/main.tsx: the service worker must NOT run
+        // inside the Capacitor Android WebView, where its precache serves stale
+        // JS across app updates (license errors misreported, boot failures).
+        injectRegister: false,
         includeAssets: [
           'pwa-192x192.png',
           'pwa-512x512.png',

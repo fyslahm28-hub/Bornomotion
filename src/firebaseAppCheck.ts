@@ -70,6 +70,18 @@ export async function getAppCheckHeaders(): Promise<Record<string, string>> {
     } catch {
       // keep first error for diagnostics
     }
+    // One delayed retry: on slow/flaky mobile networks the reCAPTCHA token
+    // exchange often succeeds a few seconds later.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    try {
+      const res = await getToken(appCheckInstance, true);
+      if (res?.token) {
+        lastAppCheckError = '';
+        return { 'X-Firebase-AppCheck': res.token };
+      }
+    } catch {
+      // keep first error for diagnostics
+    }
   }
   return {};
 }
