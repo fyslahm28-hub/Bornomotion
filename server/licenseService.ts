@@ -81,6 +81,7 @@ function readFirebaseConfigMeta() {
       return {
         projectId: parsed.projectId || '',
         firestoreDatabaseId: parsed.firestoreDatabaseId || '',
+        recaptchaSiteKey: parsed.recaptchaSiteKey?.trim() || '',
         appCheckConfigured: Boolean(
           parsed.recaptchaSiteKey?.trim() || process.env.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim(),
         ),
@@ -89,7 +90,13 @@ function readFirebaseConfigMeta() {
   } catch {
     // Ignore
   }
-  return { projectId: '', firestoreDatabaseId: '', appCheckConfigured: false };
+  return { projectId: '', firestoreDatabaseId: '', recaptchaSiteKey: '', appCheckConfigured: false };
+}
+
+export function getPublicAppCheckSiteKey(): string {
+  const envKey = process.env.VITE_FIREBASE_APPCHECK_SITE_KEY?.trim();
+  if (envKey) return envKey;
+  return readFirebaseConfigMeta().recaptchaSiteKey || '';
 }
 
 function getFirebaseAdminAppInstance(): FirebaseAdminApp | null {

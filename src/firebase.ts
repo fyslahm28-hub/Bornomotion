@@ -19,6 +19,7 @@ import {
 import { getFunctions, type Functions } from 'firebase/functions';
 import firebaseConfig from '../firebase-applet-config.json';
 import { app, appCheck } from './firebaseAppCheck';
+import { isNativeAndroid } from './utils/androidBridge';
 
 export { appCheck, getAppCheckHeaders } from './firebaseAppCheck';
 
@@ -33,12 +34,13 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 const appCheckInstance = appCheck;
+const appCheckSupported = Boolean(appCheckInstance) || isNativeAndroid();
 
 export const firebaseRuntimeInfo = {
   projectId: firebaseConfig.projectId,
   firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
-  appCheckActive: Boolean(appCheckInstance),
-  appCheckStatus: appCheckInstance ? ('configured' as const) : ('setup_pending' as const),
+  appCheckActive: appCheckSupported,
+  appCheckStatus: appCheckSupported ? ('configured' as const) : ('setup_pending' as const),
   useCloudFunctions: import.meta.env.VITE_USE_CLOUD_FUNCTIONS === 'true',
 };
 

@@ -90,6 +90,13 @@ interface BornoNativePluginInterface {
     needsPermission: boolean;
     reason?: string;
   }>;
+  getFirebaseAppCheckToken(options?: { forceRefresh?: boolean }): Promise<{
+    ok: boolean;
+    token?: string;
+    expireTimeMillis?: number;
+    errorCode?: string;
+    reason?: string;
+  }>;
   addListener(
     eventName: 'updateDownloadProgress',
     listenerFunc: (event: {
@@ -408,6 +415,27 @@ export async function getAndroidDeviceDiagnostics() {
 
 export function getBornoNativePlugin(): BornoNativePluginInterface {
   return BornoNative;
+}
+
+export async function getNativeFirebaseAppCheckToken(forceRefresh = false): Promise<{
+  ok: boolean;
+  token?: string;
+  expireTimeMillis?: number;
+  errorCode?: string;
+  reason?: string;
+}> {
+  if (!isNativeAndroid()) {
+    return { ok: false, errorCode: 'not_android', reason: 'Not running on native Android.' };
+  }
+  try {
+    return await BornoNative.getFirebaseAppCheckToken({ forceRefresh });
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: 'native_app_check_error',
+      reason: err instanceof Error ? err.message : 'Native Android App Check plugin error.',
+    };
+  }
 }
 
 function inferFileLang(name: string): ProjectFile['language'] {

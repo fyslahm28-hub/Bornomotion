@@ -1,5 +1,5 @@
 import type { ClientLicenseState, FeaturePermissions } from '../types/bornomotion';
-import { getAppCheckHeaders } from '../firebaseAppCheck';
+import { getAppCheckHeaders, getLastAppCheckDiagnostic } from '../firebaseAppCheck';
 import { hasConfiguredApiBackend, resolveApiUrl } from './androidBridge';
 
 const DEVICE_ID_KEY = 'bornomotion_device_id_v1';
@@ -102,11 +102,32 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
     if (!contentType.includes('application/json')) {
       throw new Error(`Unexpected non-JSON response (${res.status})`);
     }
-    const data = (await res.json()) as ClientLicenseState;
+    const data = (await res.json()) as ClientLicenseState & {
+      error?: string;
+      appCheckRequired?: boolean;
+    };
     if (res.ok && data.activated) {
       const fresh: ClientLicenseState = { ...data, offlineGraceMode: false };
       saveStoredLicenseState(fresh);
       return fresh;
+    }
+    if (res.status === 401 || data.appCheckRequired) {
+      if (isOfflineLeaseStillValid(stored)) {
+        return {
+          ...stored,
+          activated: true,
+          offlineGraceMode: true,
+        };
+      }
+      return {
+        activated: false,
+        licenseKey: normalizedKey,
+        errorCode: 'app_check_required',
+        errorMessage:
+          data.error ||
+          getLastAppCheckDiagnostic() ||
+          'Firebase App Check attestation is required.',
+      };
     }
     if (res.status === 403 || res.status === 400) {
       const rejected: ClientLicenseState = {

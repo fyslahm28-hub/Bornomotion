@@ -5,140 +5,143 @@ import {
   ReCaptchaEnterpriseProvider,
   type AppCheck,
 } from 'firebase/app-check';
-import { Capacitor } from '@capacitor/core';
 import firebaseConfig from '../firebase-applet-config.json';
+import {
+  getNativeFirebaseAppCheckToken,
+  isNativeAndroid,
+  resolveApiUrl,
+} from './utils/androidBridge';
 
 // Lightweight Firebase bootstrap: app + App Check only.
 // Auth/Firestore/Functions live in ./firebase so the initial bundle
 // (license gate, home shell) does not carry those SDKs.
-//
-// App Check attestation strategy:
-// - Native Android: Play Integrity via @capacitor-firebase/app-check
-//   (reCAPTCHA JS is unreliable inside Android WebViews). If the native
-//   token cannot be obtained (e.g. sideloaded build rejected by Play
-//   Integrity), fall back to the web reCAPTCHA token so the app keeps
-//   working instead of hard-failing license activation.
-// - Web / PWA / AI Studio preview: reCAPTCHA Enterprise as before.
 
 export const app: FirebaseApp = initializeApp(firebaseConfig);
 
-const isNativeAndroid =
-  typeof window !== 'undefined' &&
-  Capacitor.isNativePlatform() &&
-  Capacitor.getPlatform() === 'android';
-
 let appCheckInstance: AppCheck | null = null;
-const configuredSiteKey =
+let lastAppCheckDiagnostic: string | null = null;
+let dynamicSiteKeyLookup: Promise<AppCheck | null> | null = null;
+
+const buildTimeSiteKey =
   (import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY as string | undefined)?.trim() ||
   firebaseConfig.recaptchaSiteKey?.trim() ||
   '';
 
-if (typeof window !== 'undefined' && configuredSiteKey) {
+function initWebAppCheckWithKey(siteKey: string): AppCheck | null {
+  if (typeof window === 'undefined' || isNativeAndroid() || !siteKey) return null;
+  if (appCheckInstance) return appCheckInstance;
   try {
     appCheckInstance = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(configuredSiteKey),
+      provider: new ReCaptchaEnterpriseProvider(siteKey),
       isTokenAutoRefreshEnabled: true,
     });
+    return appCheckInstance;
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    lastAppCheckDiagnostic = `Web App Check init failed: ${msg}`;
     console.warn('Firebase App Check initialization skipped:', err);
+    return null;
   }
+}
+
+if (typeof window !== 'undefined' && !isNativeAndroid() && buildTimeSiteKey) {
+  initWebAppCheckWithKey(buildTimeSiteKey);
 }
 
 export const appCheck = appCheckInstance;
 
-let lastAppCheckError = '';
-let nativeInitPromise: Promise<boolean> | null = null;
-
-export function getAppCheckDiagnostics(): { configured: boolean; initialized: boolean; lastError: string } {
-  return {
-    configured: isNativeAndroid ? true : Boolean(configuredSiteKey),
-    initialized: isNativeAndroid ? nativeInitPromise !== null : Boolean(appCheckInstance),
-    lastError: lastAppCheckError,
-  };
+export function getLastAppCheckDiagnostic(): string | null {
+  return lastAppCheckDiagnostic;
 }
 
-async function getNativeAppCheckToken(): Promise<string | null> {
-  try {
-    const { FirebaseAppCheck } = await import('@capacitor-firebase/app-check');
-    if (!nativeInitPromise) {
-      nativeInitPromise = (async () => {
-        await FirebaseAppCheck.initialize({ debug: false });
-        await FirebaseAppCheck.setTokenAutoRefreshEnabled({ enabled: true }).catch(() => undefined);
-        return true;
-      })().catch((err) => {
-        nativeInitPromise = null;
-        throw err;
-      });
+async function ensureWebAppCheckInstance(): Promise<AppCheck | null> {
+  if (appCheckInstance) return appCheckInstance;
+  if (isNativeAndroid()) return null;
+  if (buildTimeSiteKey) return initWebAppCheckWithKey(buildTimeSiteKey);
+  if (dynamicSiteKeyLookup) return dynamicSiteKeyLookup;
+
+  dynamicSiteKeyLookup = (async () => {
+    try {
+      const res = await fetch(resolveApiUrl('/api/health'));
+      if (!res.ok) return null;
+      const data = (await res.json()) as { appCheckSiteKey?: string };
+      const runtimeKey = data.appCheckSiteKey?.trim();
+      if (!runtimeKey) {
+        lastAppCheckDiagnostic = 'reCAPTCHA Enterprise site key is not configured.';
+        return null;
+      }
+      return initWebAppCheckWithKey(runtimeKey);
+    } catch {
+      return null;
     }
-    await nativeInitPromise;
-    let result = await FirebaseAppCheck.getToken({ forceRefresh: false });
-    if (!result?.token) {
-      result = await FirebaseAppCheck.getToken({ forceRefresh: true });
-    }
-    return result?.token || null;
-  } catch (err) {
-    const code = (err as { code?: string })?.code || (err instanceof Error ? err.message : String(err));
-    lastAppCheckError = `play-integrity: ${String(code).slice(0, 140)}`;
-    console.warn('Play Integrity App Check token unavailable, falling back to reCAPTCHA:', err);
-    return null;
-  }
+  })();
+
+  return dynamicSiteKeyLookup;
 }
 
-async function getWebAppCheckToken(): Promise<string | null> {
-  if (!appCheckInstance) {
-    lastAppCheckError = configuredSiteKey ? 'appcheck-not-initialized' : 'appcheck-site-key-missing';
-    return null;
-  }
-  try {
-    let res = await getToken(appCheckInstance, false);
-    if (!res?.token) {
-      res = await getToken(appCheckInstance, true);
-    }
-    if (res?.token) return res.token;
-    lastAppCheckError = 'appcheck-empty-token';
-  } catch (err) {
-    const code = (err as { code?: string })?.code || (err instanceof Error ? err.message : String(err));
-    lastAppCheckError = String(code).slice(0, 160);
-    console.warn('Firebase App Check token unavailable:', err);
-    try {
-      const res = await getToken(appCheckInstance, true);
-      if (res?.token) return res.token;
-    } catch {
-      // keep first error for diagnostics
-    }
-    // One delayed retry: on slow/flaky mobile networks the reCAPTCHA token
-    // exchange often succeeds a few seconds later.
-    await new Promise((resolve) => setTimeout(resolve, 2500));
-    try {
-      const res = await getToken(appCheckInstance, true);
-      if (res?.token) return res.token;
-    } catch {
-      // keep first error for diagnostics
-    }
-  }
-  return null;
+function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(timeoutMessage)), ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }
 
 export async function getAppCheckHeaders(): Promise<Record<string, string>> {
-  if (isNativeAndroid) {
-    const nativeToken = await getNativeAppCheckToken();
-    if (nativeToken) {
-      lastAppCheckError = '';
-      return { 'X-Firebase-AppCheck': nativeToken };
-    }
-    // Native attestation unavailable: fall back to reCAPTCHA so sideloaded
-    // or otherwise Play-Integrity-rejected installs can still activate.
-    const webToken = await getWebAppCheckToken();
-    if (webToken) {
-      lastAppCheckError = '';
-      return { 'X-Firebase-AppCheck': webToken };
+  lastAppCheckDiagnostic = null;
+
+  // Native Android APK: obtain Firebase App Check token via Play Integrity (no reCAPTCHA WebView checks)
+  if (isNativeAndroid()) {
+    try {
+      const nativeRes = await withTimeout(
+        getNativeFirebaseAppCheckToken(false),
+        12000,
+        'Android Play Integrity App Check request timed out.',
+      );
+      if (nativeRes.ok && nativeRes.token) {
+        return { 'X-Firebase-AppCheck': nativeRes.token };
+      }
+      lastAppCheckDiagnostic =
+        nativeRes.reason || nativeRes.errorCode || 'Android Play Integrity App Check token unavailable.';
+      console.warn('Android Firebase App Check token unavailable:', lastAppCheckDiagnostic);
+    } catch (err) {
+      lastAppCheckDiagnostic = err instanceof Error ? err.message : 'Android App Check error.';
+      console.warn('Android Firebase App Check failed:', lastAppCheckDiagnostic);
     }
     return {};
   }
-  const webToken = await getWebAppCheckToken();
-  if (webToken) {
-    lastAppCheckError = '';
-    return { 'X-Firebase-AppCheck': webToken };
+
+  // Web / PWA: use Firebase Web App Check (reCAPTCHA Enterprise)
+  const instance = await ensureWebAppCheckInstance();
+  if (!instance) {
+    if (!lastAppCheckDiagnostic) {
+      lastAppCheckDiagnostic = 'Web App Check site key (VITE_FIREBASE_APPCHECK_SITE_KEY) is not configured.';
+    }
+    return {};
+  }
+
+  try {
+    const res = await withTimeout(
+      getToken(instance, false),
+      12000,
+      'Web reCAPTCHA App Check token request timed out.',
+    );
+    if (res?.token) {
+      return { 'X-Firebase-AppCheck': res.token };
+    }
+    lastAppCheckDiagnostic = 'Empty Firebase App Check token returned.';
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    lastAppCheckDiagnostic = `Web App Check token unavailable (${msg}). Ensure this domain is allowlisted in Google Cloud reCAPTCHA Enterprise.`;
+    console.warn('Firebase App Check token unavailable:', err);
   }
   return {};
 }

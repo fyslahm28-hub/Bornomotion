@@ -29,7 +29,7 @@ import {
   signInWithFirebaseGoogle,
   signOutFirebase,
 } from '../firebase';
-import { getAppCheckDiagnostics, getAppCheckHeaders } from '../firebaseAppCheck';
+import { getAppCheckHeaders, getLastAppCheckDiagnostic } from '../firebaseAppCheck';
 import {
   bootstrapFirebaseOwnerRecords,
   deleteLicenseFromFirestore,
@@ -248,6 +248,13 @@ export const AdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
 
     const [licRes, secRes, admRes, audRes] = await Promise.all(requests);
     if (licRes.status === 401 || secRes.status === 401) {
+      const errSource = licRes.status === 401 ? licRes : secRes;
+      const errBody = await errSource.json().catch(() => ({} as { error?: string }));
+      const diag = getLastAppCheckDiagnostic();
+      const combined = [errBody.error, diag].filter(Boolean).join(' · ');
+      if (combined) {
+        setAuthError(combined);
+      }
       setSessionBoth(null);
       return;
     }
@@ -292,12 +299,11 @@ export const AdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
       if (data.security) {
         setAuthStatus((prev) => ({ ...(prev || {}), security: data.security }));
       }
-      let message = data.error || 'Access denied by backend verification.';
-      if (!appCheckHeaders['X-Firebase-AppCheck']) {
-        const diag = getAppCheckDiagnostics();
-        message += ` [AppCheck: configured=${diag.configured} initialized=${diag.initialized} error=${diag.lastError || 'none'}]`;
-      }
-      setAuthError(message);
+      const diag = res.status === 401 ? getLastAppCheckDiagnostic() : null;
+      const msg = [data.error || 'Access denied by backend verification.', diag]
+        .filter(Boolean)
+        .join(' · ');
+      setAuthError(msg);
       return;
     }
     const verified: VerifiedAdminSession = {

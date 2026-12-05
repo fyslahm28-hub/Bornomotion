@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.InstallSourceInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -22,6 +23,7 @@ import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResult;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -33,6 +35,11 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.FirebaseOptions;
+import com.google.firebase.appcheck.AppCheckProviderFactory;
+import com.google.firebase.appcheck.FirebaseAppCheck;
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -74,6 +81,91 @@ public class BornoNativePlugin extends Plugin {
     private final AtomicBoolean downloadCancelled = new AtomicBoolean(false);
     private final AtomicBoolean downloadRunning = new AtomicBoolean(false);
     private volatile String activePartFilePath = null;
+    private static final Object APP_CHECK_LOCK = new Object();
+    private static volatile boolean appCheckFactoryInstalled = false;
+
+    @PluginMethod
+    public void getFirebaseAppCheckToken(PluginCall call) {
+        boolean forceRefresh = call.getBoolean("forceRefresh", false);
+        try {
+            android.content.Context context = getContext().getApplicationContext();
+            if (context == null) {
+                context = getContext();
+            }
+
+            synchronized (APP_CHECK_LOCK) {
+                if (FirebaseApp.getApps(context).isEmpty()) {
+                    FirebaseOptions options = FirebaseOptions.fromResource(context);
+                    if (options == null) {
+                        JSObject missing = new JSObject();
+                        missing.put("ok", false);
+                        missing.put("errorCode", "missing_google_services");
+                        missing.put(
+                            "reason",
+                            "Firebase Android configuration (google-services.json) is not bundled in this APK build."
+                        );
+                        call.resolve(missing);
+                        return;
+                    }
+                    FirebaseApp.initializeApp(context, options);
+                }
+
+                if (!appCheckFactoryInstalled) {
+                    boolean isDebuggable = (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+                    AppCheckProviderFactory factory = null;
+                    if (isDebuggable) {
+                        try {
+                            Class<?> debugFactoryClass = Class.forName(
+                                "com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory"
+                            );
+                            Object instance = debugFactoryClass.getMethod("getInstance").invoke(null);
+                            if (instance instanceof AppCheckProviderFactory) {
+                                factory = (AppCheckProviderFactory) instance;
+                            }
+                        } catch (Throwable ignored) {
+                            factory = null;
+                        }
+                    }
+                    if (factory == null) {
+                        factory = PlayIntegrityAppCheckProviderFactory.getInstance();
+                    }
+                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(factory, true);
+                    appCheckFactoryInstalled = true;
+                }
+            }
+
+            FirebaseAppCheck.getInstance()
+                .getAppCheckToken(forceRefresh)
+                .addOnSuccessListener(appCheckToken -> {
+                    JSObject ok = new JSObject();
+                    ok.put("ok", true);
+                    ok.put("token", appCheckToken.getToken());
+                    ok.put("expireTimeMillis", appCheckToken.getExpireTimeMillis());
+                    call.resolve(ok);
+                })
+                .addOnFailureListener(exception -> {
+                    JSObject failed = new JSObject();
+                    failed.put("ok", false);
+                    failed.put("errorCode", "play_integrity_failed");
+                    failed.put(
+                        "reason",
+                        exception != null && exception.getMessage() != null
+                            ? exception.getMessage()
+                            : "Play Integrity App Check token request failed."
+                    );
+                    call.resolve(failed);
+                });
+        } catch (Throwable err) {
+            JSObject failed = new JSObject();
+            failed.put("ok", false);
+            failed.put("errorCode", "native_app_check_error");
+            failed.put(
+                "reason",
+                err.getMessage() != null ? err.getMessage() : "Native App Check initialization failed."
+            );
+            call.resolve(failed);
+        }
+    }
 
     @PluginMethod
     public void pickDocuments(PluginCall call) {
@@ -233,74 +325,113 @@ public class BornoNativePlugin extends Plugin {
         }
     }
 
-    // Permission checks must never crash the app. Capacitor's
-    // getPermissionStates() can throw (e.g. NPE when the bridge context is
-    // not ready during an update relaunch), so every permission path here
-    // uses direct ContextCompat checks inside try/catch and resolves
-    // granted:false instead of letting an exception kill the process.
-    private boolean isPermissionGranted(String manifestPermission) {
+    private boolean isManifestPermissionGranted(String androidPermission) {
         try {
-            android.content.Context ctx = getContext();
-            if (ctx == null) return false;
-            return androidx.core.content.ContextCompat.checkSelfPermission(ctx, manifestPermission)
-                == PackageManager.PERMISSION_GRANTED;
-        } catch (Exception ex) {
+            return ContextCompat.checkSelfPermission(getContext(), androidPermission) == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
             return false;
-        }
-    }
-
-    private void resolveGranted(PluginCall call, boolean granted) {
-        JSObject ok = new JSObject();
-        ok.put("granted", granted);
-        call.resolve(ok);
-    }
-
-    private void checkAndRequestPermission(PluginCall call, String alias, String manifestPermission) {
-        try {
-            if (isPermissionGranted(manifestPermission)) {
-                resolveGranted(call, true);
-                return;
-            }
-            if (getActivity() == null) {
-                resolveGranted(call, false);
-                return;
-            }
-            requestPermissionForAlias(alias, call, "handleSinglePermissionResult");
-        } catch (Exception ex) {
-            resolveGranted(call, false);
         }
     }
 
     @PluginMethod
     public void checkAndRequestMicPermission(PluginCall call) {
-        checkAndRequestPermission(call, "microphone", Manifest.permission.RECORD_AUDIO);
+        if (isManifestPermissionGranted(Manifest.permission.RECORD_AUDIO)) {
+            JSObject ok = new JSObject();
+            ok.put("granted", true);
+            call.resolve(ok);
+            return;
+        }
+        try {
+            if (getPermissionState("microphone") == PermissionState.GRANTED) {
+                JSObject ok = new JSObject();
+                ok.put("granted", true);
+                call.resolve(ok);
+                return;
+            }
+            requestPermissionForAlias("microphone", call, "handleSinglePermissionResult");
+        } catch (Throwable err) {
+            JSObject fallback = new JSObject();
+            fallback.put("granted", isManifestPermissionGranted(Manifest.permission.RECORD_AUDIO));
+            call.resolve(fallback);
+        }
     }
 
     @PluginMethod
     public void checkAndRequestCameraPermission(PluginCall call) {
-        checkAndRequestPermission(call, "camera", Manifest.permission.CAMERA);
+        if (isManifestPermissionGranted(Manifest.permission.CAMERA)) {
+            JSObject ok = new JSObject();
+            ok.put("granted", true);
+            call.resolve(ok);
+            return;
+        }
+        try {
+            if (getPermissionState("camera") == PermissionState.GRANTED) {
+                JSObject ok = new JSObject();
+                ok.put("granted", true);
+                call.resolve(ok);
+                return;
+            }
+            requestPermissionForAlias("camera", call, "handleSinglePermissionResult");
+        } catch (Throwable err) {
+            JSObject fallback = new JSObject();
+            fallback.put("granted", isManifestPermissionGranted(Manifest.permission.CAMERA));
+            call.resolve(fallback);
+        }
     }
 
     @PluginMethod
     public void checkAndRequestNotificationPermission(PluginCall call) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            resolveGranted(call, true);
+            JSObject ok = new JSObject();
+            ok.put("granted", true);
+            call.resolve(ok);
             return;
         }
-        checkAndRequestPermission(call, "notifications", "android.permission.POST_NOTIFICATIONS");
+        if (isManifestPermissionGranted("android.permission.POST_NOTIFICATIONS")) {
+            JSObject ok = new JSObject();
+            ok.put("granted", true);
+            call.resolve(ok);
+            return;
+        }
+        try {
+            if (getPermissionState("notifications") == PermissionState.GRANTED) {
+                JSObject ok = new JSObject();
+                ok.put("granted", true);
+                call.resolve(ok);
+                return;
+            }
+            requestPermissionForAlias("notifications", call, "handleSinglePermissionResult");
+        } catch (Throwable err) {
+            JSObject fallback = new JSObject();
+            fallback.put("granted", isManifestPermissionGranted("android.permission.POST_NOTIFICATIONS"));
+            call.resolve(fallback);
+        }
     }
 
     @PermissionCallback
     private void handleSinglePermissionResult(PluginCall call) {
         if (call == null) return;
         String methodName = call.getMethodName();
-        String manifestPermission = Manifest.permission.RECORD_AUDIO;
+        String androidPerm = Manifest.permission.RECORD_AUDIO;
+        String alias = "microphone";
         if ("checkAndRequestCameraPermission".equals(methodName)) {
-            manifestPermission = Manifest.permission.CAMERA;
+            alias = "camera";
+            androidPerm = Manifest.permission.CAMERA;
         } else if ("checkAndRequestNotificationPermission".equals(methodName)) {
-            manifestPermission = "android.permission.POST_NOTIFICATIONS";
+            alias = "notifications";
+            androidPerm = "android.permission.POST_NOTIFICATIONS";
         }
-        resolveGranted(call, isPermissionGranted(manifestPermission));
+        boolean granted = isManifestPermissionGranted(androidPerm);
+        if (!granted) {
+            try {
+                granted = getPermissionState(alias) == PermissionState.GRANTED;
+            } catch (Throwable ignored) {
+                granted = false;
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("granted", granted);
+        call.resolve(ret);
     }
 
     @PluginMethod

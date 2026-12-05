@@ -584,6 +584,7 @@ export interface ClientLicenseState {
     | 'device_limit_reached'
     | 'device_deactivated'
     | 'user_mismatch'
+    | 'app_check_required'
     | 'setup_pending'
     | 'network';
   errorMessage?: string;

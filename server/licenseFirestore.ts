@@ -12,7 +12,6 @@ import type { StoredData } from './storage.ts';
 
 const APP_NAME = 'bornomotion-license-store';
 const LICENSES_COLLECTION = 'licenses';
-const RELEASES_COLLECTION = 'app_releases';
 const LOGS_COLLECTION = 'license_logs';
 const RENEWALS_COLLECTION = 'license_renewal_requests';
 const META_COLLECTION = 'license_store_meta';
@@ -136,9 +135,8 @@ export async function hydrateLicensesFromFirestore(store: StoredData): Promise<b
   const db = getLicenseFirestore();
   if (!db) return false;
   try {
-    const [licenseSnap, releaseSnap, metaSnap] = await Promise.all([
+    const [licenseSnap, metaSnap] = await Promise.all([
       db.collection(LICENSES_COLLECTION).get(),
-      db.collection(RELEASES_COLLECTION).get(),
       db.collection(META_COLLECTION).doc(META_DOC).get(),
     ]);
     if (!licenseSnap.empty) {
@@ -159,25 +157,6 @@ export async function hydrateLicensesFromFirestore(store: StoredData): Promise<b
         }
       }
       store.licenses = [...byId.values()];
-    }
-    if (!releaseSnap.empty) {
-      const remote = releaseSnap.docs.map(
-        (d) => d.data() as StoredData['appReleases'][number],
-      );
-      const byId = new Map<string, StoredData['appReleases'][number]>();
-      for (const rec of store.appReleases ?? []) byId.set(rec.id, rec);
-      for (const rec of remote) {
-        if (!rec || typeof rec.id !== 'string') continue;
-        const local = byId.get(rec.id);
-        if (
-          !local ||
-          recordFreshness(rec as unknown as Record<string, unknown>) >=
-            recordFreshness(local as unknown as Record<string, unknown>)
-        ) {
-          byId.set(rec.id, rec);
-        }
-      }
-      store.appReleases = [...byId.values()];
     }
     if (metaSnap.exists) {
       const meta = metaSnap.data() as {
@@ -230,22 +209,6 @@ export function mirrorLicensesToFirestore(store: StoredData): void {
       const existing = await db.collection(LICENSES_COLLECTION).select().get();
       for (const doc of existing.docs) {
         if (!liveIds.has(doc.id)) batch.delete(doc.ref);
-      }
-      // Mirror app update releases too, so a published auto-update survives
-      // backend restarts/redeploys on ephemeral filesystems.
-      const releases = store.appReleases ?? [];
-      const liveReleaseIds = new Set<string>();
-      for (const rec of releases) {
-        if (!rec?.id) continue;
-        liveReleaseIds.add(rec.id);
-        batch.set(
-          db.collection(RELEASES_COLLECTION).doc(rec.id),
-          JSON.parse(JSON.stringify(rec)) as Record<string, unknown>,
-        );
-      }
-      const existingReleases = await db.collection(RELEASES_COLLECTION).select().get();
-      for (const doc of existingReleases.docs) {
-        if (!liveReleaseIds.has(doc.id)) batch.delete(doc.ref);
       }
       batch.set(db.collection(META_COLLECTION).doc(META_DOC), {
         adminCredentialHash: store.adminCredentialHash ?? null,

@@ -3,8 +3,7 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
-// Vite is loaded lazily (dev only) so production startup never depends on
-// vite/esbuild being present in the pruned production install.
+import { createServer as createViteServer } from 'vite';
 import type {
   AppSettings,
   BornoProject,
@@ -60,10 +59,10 @@ import {
   getActiveOwnerEmail,
   getAdminAuthStatus,
   getPublicAdminStatus,
+  getPublicAppCheckSiteKey,
   getServerSecurityConfigStatus,
   issueAdminToken,
   loginAdminPasscode,
-  maskLicenseKey,
   ownerChangeOwnerEmail,
   ownerManageAdminAccount,
   submitRenewalRequest,
@@ -85,7 +84,6 @@ import {
   createDraftRelease,
   deleteUnpublishedRelease,
   disableRelease,
-  getExternalApkProxyInfo,
   getHostedApkStreamInfo,
   getPublicUpdateCheck,
   inspectApkBuffer,
@@ -160,17 +158,11 @@ async function startServer() {
         };
       }
       if (!verified.valid) {
-        console.log(
-          `[appcheck] REJECTED path=${req.path} token=${appCheckToken ? 'present' : 'absent'} reason=${verified.reason || 'unknown'}`,
-        );
         return res.status(401).json({
           error: verified.reason || 'Unauthorized: Valid Firebase App Check token is required in production.',
-          errorCode: 'appcheck_required',
+          errorCode: 'app_check_required',
           appCheckRequired: true,
         });
-      }
-      if (req.path.startsWith('/api/license/')) {
-        console.log(`[appcheck] OK path=${req.path} ${verified.reason || ''}`);
       }
     }
 
@@ -216,6 +208,7 @@ async function startServer() {
   // Health (sanitized public readiness — never exposes owner identity or secrets)
   app.get('/api/health', (_req, res) => {
     const sec = getServerSecurityConfigStatus();
+    const publicSiteKey = getPublicAppCheckSiteKey();
     res.json({
       ok: true,
       service: 'BornoMotion Studio API',
@@ -225,6 +218,7 @@ async function startServer() {
       geminiConfigured: sec.geminiConfigured,
       appCheckConfigured: sec.appCheckConfigured,
       appCheckEnforced: sec.appCheckEnforced,
+      appCheckSiteKey: publicSiteKey || undefined,
       setupChecklist: sec.setupChecklist,
     });
   });
@@ -1162,9 +1156,6 @@ async function startServer() {
       userId?: string;
       userEmail?: string;
     };
-    console.log(
-      `[license-activate] received device=${deviceId || '(missing)'} keyMasked=${licenseKey ? maskLicenseKey(licenseKey) : '(missing)'} keyLen=${licenseKey?.length ?? 0}`,
-    );
     if (!licenseKey?.trim() || !deviceId?.trim()) {
       return res.status(400).json({ error: 'License key and device ID are required.' });
     }
@@ -1175,9 +1166,6 @@ async function startServer() {
       userId,
       userEmail,
     });
-    console.log(
-      `[license-activate] device=${deviceId} keyMasked=${maskLicenseKey(licenseKey)} appCheck=${req.headers['x-firebase-appcheck'] ? 'present' : 'absent'} activated=${result.activated} errorCode=${result.errorCode || '-'}`,
-    );
     if (!result.activated) {
       return res.status(403).json(result);
     }
@@ -1189,16 +1177,10 @@ async function startServer() {
       licenseKey?: string;
       deviceId?: string;
     };
-    console.log(
-      `[license-validate] received device=${deviceId || '(missing)'} keyMasked=${licenseKey ? maskLicenseKey(licenseKey) : '(missing)'} keyLen=${licenseKey?.length ?? 0}`,
-    );
     if (!licenseKey?.trim() || !deviceId?.trim()) {
       return res.status(400).json({ activated: false, errorCode: 'invalid', errorMessage: 'Missing key or device.' });
     }
     const result = validateLicenseForDevice({ licenseKey, deviceId });
-    console.log(
-      `[license-validate] device=${deviceId} keyMasked=${maskLicenseKey(licenseKey)} appCheck=${req.headers['x-firebase-appcheck'] ? 'present' : 'absent'} activated=${result.activated} errorCode=${result.errorCode || '-'}`,
-    );
     if (!result.activated) {
       return res.status(403).json(result);
     }
@@ -1601,35 +1583,7 @@ async function startServer() {
   app.get('/api/updates/apk/:releaseId', async (req, res) => {
     try {
       const claims = await verifyAdminRequestAuth(req.headers.authorization);
-      let info: ReturnType<typeof getHostedApkStreamInfo>;
-      try {
-        info = getHostedApkStreamInfo(req.params.releaseId, Boolean(claims));
-      } catch (hostedErr) {
-        // External-URL release: proxy-stream the APK bytes through this
-        // server. GitHub release assets send no CORS headers, so a direct
-        // in-app fetch() of the external URL fails with "Failed to fetch".
-        const proxy = getExternalApkProxyInfo(req.params.releaseId, Boolean(claims));
-        const upstreamHeaders: Record<string, string> = {};
-        if (req.headers.range) upstreamHeaders.Range = String(req.headers.range);
-        const upstream = await fetch(proxy.url, { headers: upstreamHeaders, redirect: 'follow' });
-        if (!upstream.ok && upstream.status !== 206) {
-          throw new Error(`Upstream APK download failed (${upstream.status}).`);
-        }
-        res.status(upstream.status === 206 ? 206 : 200);
-        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-        res.setHeader('Content-Disposition', `attachment; filename="${proxy.fileName}"`);
-        res.setHeader('Accept-Ranges', 'bytes');
-        res.setHeader('X-Content-Sha256', proxy.sha256);
-        res.setHeader('Cache-Control', 'no-store');
-        const contentLength = upstream.headers.get('content-length');
-        if (contentLength) res.setHeader('Content-Length', contentLength);
-        const contentRange = upstream.headers.get('content-range');
-        if (contentRange) res.setHeader('Content-Range', contentRange);
-        if (!upstream.body) throw new Error('Upstream APK response had no body.');
-        const { Readable } = await import('stream');
-        Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
-        return;
-      }
+      const info = getHostedApkStreamInfo(req.params.releaseId, Boolean(claims));
 
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
       res.setHeader('Content-Disposition', `attachment; filename="${info.fileName}"`);
@@ -1819,7 +1773,6 @@ async function startServer() {
 
   // Vite dev middleware or static dist serving
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
