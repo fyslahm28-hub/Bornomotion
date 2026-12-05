@@ -1,7 +1,8 @@
 import React from 'react';
 
-export const OFFICIAL_LOGO_SRC =
-  '/assets/aistudio/file_00000000de8c8211b80a9051b787d6cb_cbd68be0.png';
+// Optimized 256px WebP (13 KB) instead of the original 1254px PNG (1.5 MB):
+// the logo renders at most 80px wide, so the big file only slowed loading.
+export const OFFICIAL_LOGO_SRC = '/assets/bornomotion-logo-256.webp';
 
 interface BrandLogoProps {
   tagline?: string;

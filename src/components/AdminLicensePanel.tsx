@@ -22,7 +22,6 @@ import {
 import {
   auth,
   firebaseRuntimeInfo,
-  getAppCheckHeaders,
   OWNER_NAME,
   registerOwnerWithEmailPassword,
   sendVerificationForCurrentUser,
@@ -30,6 +29,7 @@ import {
   signInWithFirebaseGoogle,
   signOutFirebase,
 } from '../firebase';
+import { getAppCheckHeaders } from '../firebaseAppCheck';
 import {
   bootstrapFirebaseOwnerRecords,
   deleteLicenseFromFirestore,

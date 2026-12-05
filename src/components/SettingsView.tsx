@@ -16,7 +16,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { getAppCheckHeaders } from '../firebase';
+import { getAppCheckHeaders } from '../firebaseAppCheck';
 import type {
   AppSettings,
   BengaliFontFamily,

@@ -17,7 +17,7 @@ import {
   saveStoredLicenseState,
 } from '../utils/licenseClient';
 import { hasConfiguredApiBackend, resolveApiUrl } from '../utils/androidBridge';
-import { getAppCheckHeaders } from '../firebase';
+import { getAppCheckHeaders } from '../firebaseAppCheck';
 import { BrandLogo } from './BrandLogo';
 
 interface LicenseGateViewProps {

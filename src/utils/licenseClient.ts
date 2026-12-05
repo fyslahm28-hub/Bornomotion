@@ -1,5 +1,5 @@
 import type { ClientLicenseState, FeaturePermissions } from '../types/bornomotion';
-import { getAppCheckHeaders } from '../firebase';
+import { getAppCheckHeaders } from '../firebaseAppCheck';
 import { hasConfiguredApiBackend, resolveApiUrl } from './androidBridge';
 
 const DEVICE_ID_KEY = 'bornomotion_device_id_v1';
@@ -83,11 +83,21 @@ export async function revalidateLicenseWithServer(): Promise<ClientLicenseState>
       throw new Error('Android backend API URL is not configured.');
     }
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch(resolveApiUrl('/api/license/validate'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
-      body: JSON.stringify({ licenseKey: normalizedKey, deviceId }),
-    });
+    // Generous timeout: a sleeping free-tier server can take ~50s to wake.
+    // The UI no longer blocks on this call, but it must never hang forever.
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 60000);
+    let res: Response;
+    try {
+      res = await fetch(resolveApiUrl('/api/license/validate'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
+        body: JSON.stringify({ licenseKey: normalizedKey, deviceId }),
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timeout);
+    }
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       throw new Error(`Unexpected non-JSON response (${res.status})`);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, lazy, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   CheckCircle2,
   FolderKanban,
@@ -29,13 +29,30 @@ import {
   t,
 } from './i18n/translations';
 import { HomeView } from './components/HomeView';
-import { CreateView } from './components/CreateView';
-import { ProjectsView } from './components/ProjectsView';
-import { ToolsView } from './components/ToolsView';
-import { EditorWorkspace, type EditorTabId } from './components/EditorWorkspace';
-import { SettingsView } from './components/SettingsView';
+import type { EditorTabId } from './components/EditorWorkspace';
 import { LicenseGateView } from './components/LicenseGateView';
-import { OwnerAuthModal } from './components/OwnerAuthModal';
+
+// Heavy screens load on demand so first paint only carries the shell,
+// home and license gate. This is the main fix for slow first loading
+// on weak mobile networks.
+const CreateView = lazy(() =>
+  import('./components/CreateView').then((m) => ({ default: m.CreateView })),
+);
+const ProjectsView = lazy(() =>
+  import('./components/ProjectsView').then((m) => ({ default: m.ProjectsView })),
+);
+const ToolsView = lazy(() =>
+  import('./components/ToolsView').then((m) => ({ default: m.ToolsView })),
+);
+const EditorWorkspace = lazy(() =>
+  import('./components/EditorWorkspace').then((m) => ({ default: m.EditorWorkspace })),
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+const OwnerAuthModal = lazy(() =>
+  import('./components/OwnerAuthModal').then((m) => ({ default: m.OwnerAuthModal })),
+);
 import { BrandLogo } from './components/BrandLogo';
 import type { VerifiedAdminSession } from './components/AdminLicensePanel';
 import {
@@ -52,7 +69,9 @@ import {
   installNativeApiFetchInterceptor,
   logClientDiagnostic,
 } from './utils/androidBridge';
-import { UpdateModal } from './components/UpdateModal';
+const UpdateModal = lazy(() =>
+  import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })),
+);
 import {
   checkAppUpdates,
   checkPostUpdateCompletion,
@@ -65,6 +84,14 @@ import {
 } from './utils/updateClient';
 
 installNativeApiFetchInterceptor();
+
+function ViewLoading() {
+  return (
+    <div className="flex items-center justify-center gap-2 py-16 text-xs text-[#93B8AA]">
+      <Loader2 className="w-4 h-4 animate-spin text-[#E5B84B]" />
+    </div>
+  );
+}
 
 type MainDestination = 'home' | 'projects' | 'create' | 'tools' | 'settings';
 
@@ -188,43 +215,55 @@ export default function App() {
     };
   }, []);
 
-  // Bootstrap data + revalidate license on mount & online reconnect
+  // Bootstrap data + revalidate license on mount & online reconnect.
+  // The shell renders immediately from local state; network work runs in
+  // the background so a slow network or a waking free-tier server never
+  // traps the user on the splash screen.
   useEffect(() => {
     let mounted = true;
-    async function init() {
+    const splashTimer = window.setTimeout(() => {
+      if (mounted) setBooting(false);
+    }, 350);
+
+    async function fetchBootstrap(attempt: number): Promise<void> {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 60000);
       try {
-        const [bootRes, lic] = await Promise.all([
-          fetch('/api/bootstrap'),
-          revalidateLicenseWithServer(),
-        ]);
-        if (bootRes.ok) {
-          const data = await bootRes.json();
-          if (mounted) {
-            setProjects(data.projects || []);
-            setTemplates(data.templates || []);
-            setProviders(data.providers || []);
-            if (data.narrationCredentials) setNarrationCredentials(data.narrationCredentials);
-            if (data.settings) {
-              let localSaved: UILanguage | null = null;
-              try {
-                const raw = localStorage.getItem(LANG_STORAGE_KEY) as UILanguage | null;
-                if (raw && VALID_LANGS.includes(raw)) localSaved = raw;
-              } catch {
-                // ignore
-              }
-              setSettings({
-                ...data.settings,
-                uiLanguage: localSaved || data.settings.uiLanguage || 'bn',
-              });
-            }
+        const bootRes = await fetch('/api/bootstrap', { signal: controller.signal });
+        if (!bootRes.ok) throw new Error(`HTTP ${bootRes.status}`);
+        const data = await bootRes.json();
+        if (!mounted) return;
+        setProjects(data.projects || []);
+        setTemplates(data.templates || []);
+        setProviders(data.providers || []);
+        if (data.narrationCredentials) setNarrationCredentials(data.narrationCredentials);
+        if (data.settings) {
+          let localSaved: UILanguage | null = null;
+          try {
+            const raw = localStorage.getItem(LANG_STORAGE_KEY) as UILanguage | null;
+            if (raw && VALID_LANGS.includes(raw)) localSaved = raw;
+          } catch {
+            // ignore
           }
+          setSettings({
+            ...data.settings,
+            uiLanguage: localSaved || data.settings.uiLanguage || 'bn',
+          });
         }
-        if (mounted) setLicenseState(lic);
+      } catch {
+        // One quiet retry covers a server that was still waking up.
+        if (mounted && attempt < 1) {
+          window.setTimeout(() => void fetchBootstrap(attempt + 1), 4000);
+        }
       } finally {
-        if (mounted) setBooting(false);
+        window.clearTimeout(timeout);
       }
     }
-    init();
+
+    void fetchBootstrap(0);
+    void revalidateLicenseWithServer().then((lic) => {
+      if (mounted) setLicenseState(lic);
+    });
     void checkPostUpdateCompletion();
     const silentTimer = window.setTimeout(() => {
       void checkAppUpdates({ silent: true });
@@ -244,6 +283,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       mounted = false;
+      window.clearTimeout(splashTimer);
       window.clearTimeout(silentTimer);
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -445,15 +485,21 @@ export default function App() {
   }
 
   const ownerModal = showOwnerPortal && (
-    <OwnerAuthModal
-      lang={lang}
-      session={verifiedAdminSession}
-      onSessionChange={setVerifiedAdminSession}
-      onClose={() => setShowOwnerPortal(false)}
-    />
+    <Suspense fallback={null}>
+      <OwnerAuthModal
+        lang={lang}
+        session={verifiedAdminSession}
+        onSessionChange={setVerifiedAdminSession}
+        onClose={() => setShowOwnerPortal(false)}
+      />
+    </Suspense>
   );
 
-  const updateOverlay = <UpdateModal lang={lang} updateState={updateState} />;
+  const updateOverlay = (
+    <Suspense fallback={null}>
+      <UpdateModal lang={lang} updateState={updateState} />
+    </Suspense>
+  );
 
   const backgroundUpdatePill = updateState.minimized && updateState.manifest && (
     <button
@@ -494,20 +540,22 @@ export default function App() {
   if (editorState) {
     return (
       <>
-        <EditorWorkspace
-          lang={lang}
-          project={editorState.project}
-          initialBundle={editorState.bundle}
-          initialTab={editorState.tab}
-          providers={providers}
-          narrationCredentials={narrationCredentials}
-          licenseState={licenseState}
-          onBack={() => setEditorState(null)}
-          onProjectSaved={(updated) => {
-            setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-            setEditorState((prev) => (prev ? { ...prev, project: updated } : null));
-          }}
-        />
+        <Suspense fallback={<ViewLoading />}>
+          <EditorWorkspace
+            lang={lang}
+            project={editorState.project}
+            initialBundle={editorState.bundle}
+            initialTab={editorState.tab}
+            providers={providers}
+            narrationCredentials={narrationCredentials}
+            licenseState={licenseState}
+            onBack={() => setEditorState(null)}
+            onProjectSaved={(updated) => {
+              setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+              setEditorState((prev) => (prev ? { ...prev, project: updated } : null));
+            }}
+          />
+        </Suspense>
         {backgroundUpdatePill}
         {updateOverlay}
         {ownerModal}
@@ -627,6 +675,7 @@ export default function App() {
           />
         )}
 
+        <Suspense fallback={<ViewLoading />}>
         {activeNav === 'projects' && (
           <ProjectsView
             lang={lang}
@@ -677,6 +726,7 @@ export default function App() {
             onLicenseUpdated={setLicenseState}
           />
         )}
+        </Suspense>
       </main>
 
       {/* Mobile Bottom Navigation Bar */}

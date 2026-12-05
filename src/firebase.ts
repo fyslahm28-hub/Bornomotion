@@ -1,4 +1,3 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
@@ -18,18 +17,13 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { getFunctions, type Functions } from 'firebase/functions';
-import {
-  getToken,
-  initializeAppCheck,
-  ReCaptchaEnterpriseProvider,
-  type AppCheck,
-} from 'firebase/app-check';
 import firebaseConfig from '../firebase-applet-config.json';
+import { app, appCheck } from './firebaseAppCheck';
+
+export { appCheck, getAppCheckHeaders } from './firebaseAppCheck';
 
 export const OWNER_NAME = 'FOYSAL AHAMAD';
 export const OWNER_EMAIL = 'foysalahamad102@gmail.com';
-
-const app: FirebaseApp = initializeApp(firebaseConfig);
 
 // CRITICAL: Always pass firebaseConfig.firestoreDatabaseId so the app hits the provisioned Enterprise database
 export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -38,37 +32,7 @@ export const functions: Functions = getFunctions(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-let appCheckInstance: AppCheck | null = null;
-const configuredSiteKey =
-  (import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY as string | undefined)?.trim() ||
-  firebaseConfig.recaptchaSiteKey?.trim() ||
-  '';
-
-if (typeof window !== 'undefined' && configuredSiteKey) {
-  try {
-    appCheckInstance = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(configuredSiteKey),
-      isTokenAutoRefreshEnabled: true,
-    });
-  } catch (err) {
-    console.warn('Firebase App Check initialization skipped:', err);
-  }
-}
-
-export const appCheck = appCheckInstance;
-
-export async function getAppCheckHeaders(): Promise<Record<string, string>> {
-  if (!appCheckInstance) return {};
-  try {
-    const res = await getToken(appCheckInstance, false);
-    if (res?.token) {
-      return { 'X-Firebase-AppCheck': res.token };
-    }
-  } catch (err) {
-    console.warn('Firebase App Check token unavailable:', err);
-  }
-  return {};
-}
+const appCheckInstance = appCheck;
 
 export const firebaseRuntimeInfo = {
   projectId: firebaseConfig.projectId,
@@ -176,4 +140,6 @@ export async function signOutFirebase(): Promise<void> {
   await signOut(auth);
 }
 
-void testConnection();
+// NOTE: testConnection() is intentionally NOT auto-run on module load anymore.
+// It fired a Firestore request on every app start and slowed first paint on
+// weak networks. Call it explicitly from diagnostics when needed.

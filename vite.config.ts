@@ -28,7 +28,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'apple-touch-icon.png',
-          'assets/aistudio/file_00000000de8c8211b80a9051b787d6cb_cbd68be0.png',
+          'assets/bornomotion-logo-256.webp',
         ],
         manifest: {
           id: '/',
@@ -63,8 +63,11 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
+          // AI Studio reference screenshots/originals are not app UI assets;
+          // precaching them made first install download megabytes on mobile data.
+          globIgnores: ['**/assets/aistudio/**'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {

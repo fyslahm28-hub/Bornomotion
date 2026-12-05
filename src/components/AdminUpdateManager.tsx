@@ -15,7 +15,7 @@ import type { AppReleaseRecord, UILanguage, UpdateChannel } from '../types/borno
 import { t } from '../i18n/translations';
 import { formatBytes, getUpdateSnapshot } from '../utils/updateClient';
 import { syncAppReleaseToFirestore } from '../utils/firebaseLicenseSync';
-import { getAppCheckHeaders } from '../firebase';
+import { getAppCheckHeaders } from '../firebaseAppCheck';
 
 interface AdminUpdateManagerProps {
   lang: UILanguage;
