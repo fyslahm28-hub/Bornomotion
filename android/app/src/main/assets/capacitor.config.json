@@ -1,0 +1,30 @@
+{
+	"appId": "com.bornomotion.studio",
+	"appName": "BornoMotion",
+	"webDir": "dist",
+	"backgroundColor": "#06140F",
+	"android": {
+		"allowMixedContent": false,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	},
+	"server": {
+		"androidScheme": "https",
+		"hostname": "app.bornomotion.local"
+	},
+	"plugins": {
+		"StatusBar": {
+			"overlaysWebView": false,
+			"style": "DARK",
+			"backgroundColor": "#06140F"
+		},
+		"Keyboard": {
+			"resize": "native",
+			"resizeOnFullScreen": true
+		},
+		"LocalNotifications": {
+			"smallIcon": "ic_stat_bornomotion",
+			"iconColor": "#10B981"
+		}
+	}
+}

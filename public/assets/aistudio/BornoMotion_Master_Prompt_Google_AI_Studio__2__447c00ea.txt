@@ -1,0 +1,543 @@
+BORNOMOTION — MASTER DEVELOPMENT SPECIFICATION
+Google AI Studio compatible plain-text edition
+Project Owner: Foysal Ahamad
+
+BORNOMOTION
+AUTONOMOUS CODE-TO-VIDEO AI STUDIO
+সম্পূর্ণ Master Prompt ও Official Link Directory
+Project Owner: Foysal Ahamad
+Reference APK: app-debug-v17.apk
+Document Type: DOCX — Editable Master Specification
+উদ্দেশ্য: Code দিয়ে ভিডিও তৈরি + Autonomous AI Agent
+CORE PRINCIPLE
+একটি Unified Provider System • একটি Master Orchestrator • একাধিক Specialized Agent • একটি শক্তিশালী Code-to-Video Engine
+ডকুমেন্ট ব্যবহারের নির্দেশনা
+এই ডকুমেন্টটি নতুন BornoMotion অ্যাপ তৈরির Master Prompt হিসেবে AI Studio, coding agent বা development team-কে দেওয়া যাবে। এটি v17 APK-এর দৃশ্যমান UI ও packaged web assets থেকে পাওয়া ফিচারগুলোকে Reference Baseline হিসেবে ধরে তৈরি।
+v17-তে দৃশ্যমান/কোডে পাওয়া ফিচার এবং নতুন করে তৈরি করার প্রস্তাব আলাদা রাখা হয়েছে।
+APK-এর UI বা source asset-এ কোনো Provider URL পাওয়া গেলেই সেটি বর্তমানে সচল—এমন নিশ্চয়তা নেই। প্রতিটি Provider integration live API test দিয়ে যাচাই করতে হবে।
+আগের APK-এর সম্পূর্ণ backend behavior, server-side services বা deployed configuration এই ফাইল থেকে নিশ্চিত করা যায় না।
+নতুন অ্যাপ শূন্য থেকে তৈরি হবে, কিন্তু v17-এর কোনো প্রয়োজনীয় feature বাদ দেওয়া যাবে না।
+নির্দেশনা: নিচের MASTER PROMPT অংশটি Developer/Agent-কে সম্পূর্ণভাবে অনুসরণ করতে হবে।
+PART A — PROJECT IDENTITY & CORE VISION
+Project Name: BornoMotion
+Project Owner: Foysal Ahamad
+Product Type: Mobile-first Autonomous AI Code-to-Video Studio
+Primary Goal: ব্যবহারকারী স্বাভাবিক ভাষায় নির্দেশনা দেবে অথবা নিজের কোড দেবে। AI Agent পরিকল্পনা, কোড লেখা, ডিজাইন, অ্যানিমেশন, অডিও, Render, Debug এবং Quality Check সম্পন্ন করে ভিডিও তৈরি করবে।
+এটি শুধু সাধারণ Timeline Video Editor নয়; এর মূল পরিচয় হবে Code-to-Video AI Studio।
+Agent নিজে HTML, CSS, JavaScript, React, SVG, Canvas এবং Remotion-ভিত্তিক ভিডিও প্রজেক্ট তৈরি/পরিবর্তন করতে পারবে।
+ব্যবহারকারী নিজের Code Paste/Upload/Import করতে পারবে।
+Generated project পরেও Manual Edit করা যাবে।
+AI Provider পরিবর্তন করলেও Project ও Agent workflow অক্ষত থাকবে।
+Free model ব্যবহার করা যাবে যেখানে Provider সত্যিকারের free quota দেয়; কোনো unlimited-free দাবি করা যাবে না।
+PART B — NEW APPLICATION ARCHITECTURE
+1. Mobile Application Layer
+Mobile-first responsive UI; Android-এ অগ্রাধিকার।
+Home, Projects, Create, Tools, Settings—পরিষ্কার navigation।
+Editor হবে আলাদা full-screen workspace।
+Agent chat ও live progress panel।
+Project preview, file manager, timeline/layers এবং manual controls।
+Bengali ও English UI; প্রয়োজনে multilingual content support।
+2. Backend & Project Engine
+একটি central backend API layer।
+Project database, asset storage, render job queue এবং task history।
+Provider credentials server-side encrypted secret storage-এ রাখা।
+Project versioning, autosave, checkpoints, backup/restore।
+Render worker আলাদা process/container-এ চালানো।
+Long-running job-এর জন্য progress events এবং reconnect support।
+3. Universal Provider Manager
+সব AI agent একই Provider Manager ব্যবহার করবে।
+Provider adapter pattern: OpenAI-compatible, Anthropic-compatible, Gemini-native এবং custom adapter।
+প্রতিটি provider-এর Base URL, API key, protocol, model ID, headers ও capabilities configuration।
+Model list API থাকলে live model discovery; না থাকলে manual model entry।
+একাধিক API key pool, priority, quota/rate-limit status এবং fallback।
+API key frontend bundle, browser storage, logs বা exported project-এ রাখা যাবে না।
+4. Autonomous Agent Orchestrator
+Master Orchestrator task plan করবে এবং sub-agent-দের কাজ ভাগ করবে।
+Tool calls structured schema ও permission boundary দিয়ে হবে।
+Agent-দের shared project context, file index ও task state থাকবে।
+প্রতিটি কাজের status: queued, planning, running, waiting, rendering, verifying, completed, failed, cancelled।
+Agent action log, generated file diff, render log ও error trace দেখা যাবে।
+PART C — SPECIALIZED AGENTS
+Master Orchestrator Agent — সম্পূর্ণ কাজের সমন্বয়, task breakdown, agent নির্বাচন, progress ও completion যাচাই।
+Research Agent — বিষয়ভিত্তিক তথ্য সংগ্রহ; fact ও assumption আলাদা রাখা; উৎস সংরক্ষণ।
+Script Agent — ভিডিও স্ক্রিপ্ট, narration, scene-wise text ও subtitle draft।
+Storyboard Agent — scene order, duration, visual plan, shot/camera direction ও transition plan।
+Coding Agent — Remotion/React/HTML/CSS/JS/SVG/Canvas code তৈরি, file edit, refactor ও validation।
+Design Agent — visual identity, layout, color, typography, graphics ও composition।
+Animation Agent — motion graphics, keyframes, easing, transitions, camera motion ও timing।
+Audio Agent — voiceover, music, SFX, audio mix, ducking ও synchronization।
+Debugging Agent — build/render error, stack trace, code diagnosis, safe repair ও retry।
+Quality Assurance Agent — video duration, frame, text clipping, subtitle timing, audio sync, black frame ও output validation।
+PART D — CODE-TO-VIDEO ENGINE
+HTML-to-Video, CSS Animation-to-Video, JavaScript-to-Video।
+React Component-to-Video এবং Remotion Composition-to-Video।
+SVG, Canvas ও Web Animation rendering।
+Project folder ও multi-file import; ZIP/project bundle import।
+Code editor, syntax highlighting, file tree, diff view ও validation।
+Dependency manifest, package lock ও reproducible build environment।
+Composition settings: width, height, FPS, duration, codec, audio settings।
+Preview render, frame capture, full render, progress এবং logs।
+MP4 export; প্রয়োজন অনুযায়ী WebM ও image sequence export।
+Imported code execution অবশ্যই isolated sandbox/container-এ; network, filesystem, CPU, memory ও execution-time সীমা থাকবে।
+Untrusted code কখনো main app process বা privileged backend context-এ সরাসরি execute করা যাবে না।
+Render শেষে output file existence, playable media, duration, resolution ও audio stream যাচাই করতে হবে।
+PART D-1 — UNIVERSAL CODE IMPORT, AUTO-RUN & INSTANT VIDEO PREVIEW
+এটি BornoMotion-এর একটি বাধ্যতামূলক Core Module। ব্যবহারকারী অন্য জায়গা থেকে তৈরি করা কোড এনে অ্যাপে বসালেই অ্যাপ সেটি বুঝে প্রয়োজনীয় ফাইল/Asset সাজিয়ে স্বয়ংক্রিয়ভাবে Run করবে এবং সরাসরি Video Preview Screen-এ ফলাফল দেখাবে। শুধু কোড Import/Paste করে Preview দেখার জন্য ব্যবহারকারীকে আলাদা AI Prompt, Script, Storyboard বা অতিরিক্ত নির্দেশনা দিতে বাধ্য করা যাবে না।
+D-1.1 — Code আনার সব পদ্ধতি
+Direct Paste: HTML, CSS, JavaScript, JSX, TSX, React, Remotion, SVG, Canvas ও JSON কোড Paste করার সুবিধা।
+File Import: একক ফাইল এবং একাধিক ফাইল/ফোল্ডার Import; ZIP বা Project Bundle Import।
+GitHub Import: Public Repository URL, নির্দিষ্ট Branch/Folder/Commit থেকে কোড Import; Private Repository হলে ব্যবহারকারীর অনুমোদিত Authentication ব্যবহার।
+URL/Website Source Import: ব্যবহারকারীর দেওয়া URL থেকে আইনসম্মতভাবে অ্যাক্সেসযোগ্য Source, Embed বা downloadable project files সংগ্রহের সুবিধা। Login, paywall, access control বা অন্য কোনো সুরক্ষা বাইপাস করা যাবে না।
+AI/Agent Code Import: Claude, ChatGPT, Gemini বা অন্য AI Agent-এর তৈরি কোড Paste, File, ZIP, supported connector বা অনুমোদিত integration দিয়ে গ্রহণ।
+Asset Import: Image, Video, Audio, Font, SVG, JSON data, subtitle এবং অন্যান্য প্রয়োজনীয় Asset একই Project-এ যুক্ত করা।
+D-1.2 — Auto Detect & Auto Integration
+Agent/Import Engine স্বয়ংক্রিয়ভাবে Project Type, Entry Point, Framework, Build Tool, Dependencies, Assets, Composition ও Render Configuration শনাক্ত করবে।
+Multi-file project হলে সঠিক folder/file structure বজায় রেখে import করবে; প্রয়োজনীয় path ও asset reference ঠিক করবে।
+Package manifest/lockfile থাকলে তা বিশ্লেষণ করবে; প্রয়োজনীয় dependency শনাক্ত করে নিরাপদ ও reproducible environment-এ install/build করবে।
+কোডটি কোন Engine-এ চলবে—HTML/CSS/JS Renderer, React Renderer, Remotion বা অন্য supported runtime—তা নিজে নির্বাচন করবে।
+কোনো ফাইল অনুপস্থিত বা format unsupported হলে নির্দিষ্ট Error/Warning দেখাবে; নীরবে ভুল Project তৈরি করবে না।
+D-1.3 — Paste/Import করলেই Instant Preview
+কোড Paste বা Import সম্পন্ন হলে স্বয়ংক্রিয়ভাবে Validate → Prepare → Run → Preview pipeline শুরু হবে।
+সফলভাবে Run হলে ব্যবহারকারীকে সরাসরি Video Preview Screen-এ নিয়ে যাবে; Preview-তে Play/Pause, Seek/Scrub, Restart, Fit/Zoom এবং Full Screen control থাকবে।
+ব্যবহারকারী শুধু কোড বসিয়েই Preview দেখতে পারবে; আলাদা করে ‘ভিডিও বানাও’ Prompt দেওয়া বাধ্যতামূলক নয়।
+যদি কোডটি চলমান Animation/Composition হয়, Preview-তে সেটি বাস্তব সময় বা নির্ধারিত Frame অনুযায়ী চলবে; যদি Static/Non-video page হয়, সেটিকে ভিডিও হিসেবে render করা সম্ভব কি না তা শনাক্ত করে উপযুক্ত Preview/Render option দেখাবে—কখনো ভুয়া ভিডিও দেখাবে না।
+Preview Screen থেকেই Render/Export, Code View, File Explorer, Logs এবং Manual Edit-এ যাওয়ার সুবিধা থাকবে।
+D-1.4 — Error Handling & AI Repair
+Build/Runtime/Asset/Dependency error হলে Error Log ও সংশ্লিষ্ট File/Line দেখাবে।
+ব্যবহারকারী চাইলে Agent-কে Error Fix করতে বলতে পারবে; Agent minimal change করবে, Diff দেখাবে, Checkpoint রাখবে এবং পুনরায় Preview চালাবে।
+Auto-repair চালু থাকলে নিরাপদ ও non-destructive ত্রুটি নিজে সংশোধন করে Preview পুনরায় চালাতে পারবে; বড়/ধ্বংসাত্মক পরিবর্তনের আগে নিশ্চিতকরণ নেবে।
+D-1.5 — Safety, Compatibility & Project Preservation
+Imported/untrusted code main app বা privileged backend process-এ সরাসরি execute করা যাবে না; isolated sandbox/container-এ CPU, memory, time, filesystem ও network সীমা প্রয়োগ করতে হবে।
+External network access default-deny হবে; প্রয়োজন হলে user-visible permission ও domain allowlist ব্যবহার করতে হবে। Secrets/API keys imported source code-এ inject বা expose করা যাবে না।
+লাইসেন্স/উৎসের তথ্য সংরক্ষণ করবে; কেবল ব্যবহারকারীর অনুমোদিত বা আইনসম্মতভাবে ব্যবহারযোগ্য code/assets import করবে।
+Existing project overwrite করার আগে backup/checkpoint; আলাদা project-এ import করার default; Undo/Restore ও Version History বাধ্যতামূলক।
+D-1.6 — Mandatory Acceptance Tests
+একটি HTML/CSS/JS animation paste করলে কোনো অতিরিক্ত Prompt ছাড়াই Preview Screen-এ চলতে হবে।
+একটি valid Remotion project ZIP Import করলে dependencies প্রস্তুত করে Composition Preview দেখাতে হবে।
+একটি GitHub repository URL Import করলে অনুমোদিত source files নিয়ে Project তৈরি ও Preview চালাতে হবে।
+একটি React multi-file project Import করলে file tree, assets ও dependencies অক্ষত থাকতে হবে।
+ইচ্ছাকৃত invalid code দিলে Error Log দেখাতে হবে; অ্যাপ crash করা যাবে না।
+Import/Preview ব্যর্থ হলেও আগের Project বা User Data নষ্ট হওয়া চলবে না।
+CORE FLOW: PASTE / UPLOAD / ZIP / GITHUB / URL / AI CODE → AUTO DETECT → AUTO INTEGRATE → AUTO RUN → DIRECT VIDEO PREVIEW → OPTIONAL EDIT / RENDER / EXPORT
+PART E — USER WORKFLOWS
+0. Code Import-to-Preview (No Extra Prompt Required)
+ব্যবহারকারী Paste/Upload/ZIP/GitHub/URL/AI Code থেকে Project আনবে। BornoMotion স্বয়ংক্রিয়ভাবে Project শনাক্ত, Dependency প্রস্তুত, Run এবং সরাসরি Preview Screen-এ দেখাবে। এই Workflow-তে Script/Storyboard বা আলাদা AI Prompt বাধ্যতামূলক নয়।
+1. Prompt-to-Video
+ব্যবহারকারী topic, duration, language, aspect ratio ও visual style দেবে।
+Research/Script/Storyboard Agent পরিকল্পনা তৈরি করবে।
+Master Agent task plan ও scene plan দেখাবে।
+ব্যবহারকারী approval দিলে Coding/Design/Animation/Audio Agent কাজ করবে।
+Render Engine preview তৈরি করবে।
+QA Agent পরীক্ষা করবে; ত্রুটি থাকলে Debugging Agent repair করবে।
+Final video ও editable project সংরক্ষণ হবে।
+2. Code-to-Video
+ব্যবহারকারী code paste বা file/ZIP import করবে।
+System project files ও dependencies inspect করবে।
+Coding Agent প্রয়োজনীয় validation ও compatibility check করবে।
+Sandbox-এ render হবে।
+Preview, logs ও errors দেখাবে।
+ব্যবহারকারী code বা visual settings পরিবর্তন করতে পারবে।
+Final export ও project save হবে।
+3. Existing Project Editing
+Project খুললে Agent project structure বুঝবে।
+ব্যবহারকারী বলবে—যেমন, ‘শিরোনাম animation বদলাও’ বা ‘scene ৩-এ zoom যোগ করো’।
+Agent শুধু সংশ্লিষ্ট file/scene পরিবর্তন করবে।
+Change diff দেখাবে এবং checkpoint রাখবে।
+Preview render করে পরিবর্তন যাচাই করবে।
+PART F — v17 REFERENCE FEATURE INVENTORY
+নিচের তালিকা app-debug-v17.apk-এর packaged assets/public/index.html ও home.js-এ দৃশ্যমান UI/text এবং source strings থেকে সংগৃহীত। সব ফিচারের backend operation বা live functionality স্বাধীনভাবে নিশ্চিত করা হয়নি।
+Home & Navigation
+Home / New Video
+My Projects
+AI Chat
+Tools
+Image-to-Video
+Voice-to-Scene
+Video-to-Subtitles
+Talking Footage
+Settings
+AI Provider
+License
+Update Check
+Help
+About App
+Drawer / Intro / Welcome / Back navigation
+Project Management
+New Project
+Recent Projects
+All Projects
+Built-in Templates
+Blank Project
+Open Project
+Rename Project
+Duplicate Project
+Delete Project
+Create user template
+Project thumbnail / last updated metadata
+Local project persistence
+AI Video Creation
+AI Chat Agent UI
+Topic input
+SRT / text / file attachment entry points
+AI planning before generation
+Direct generation option
+Duration: 15s, 30s, 45s, 60s, 90s, 2m, 3m, 5m, 10m
+Aspect ratio: 9:16, 16:9, 1:1, 4:5
+Language: Bengali, English, Bengali+English
+Themes: Auto, Religious, Tech, Motivational, Creative, Emotional, Food, Education, Story, Health, Advertisement
+Editor & Scene
+Editor tabs: AI, Scenes, Project, JSON
+Scene list
+Add scene
+Scene duration / timing fields
+Narration and text fields
+Camera selection
+Visual / background fields
+Scene-specific options
+Preview / playback controls
+Project Visual Settings
+Video title and topic
+Aspect ratio
+FPS: 24 / 30
+Primary, secondary/gold, background, text, accent and highlight colors
+Auto color options
+Caption enable
+Caption size, background, text color, style and alignment
+Caption styles: previous/default, word highlight, soft slide-up, caption box
+End card text and timing
+Audio & Voice
+Narration provider selection: ElevenLabs / Cartesia
+ElevenLabs API key, test, voice ID and model fields
+Cartesia API key, test, voice ID, model, voice selection/list controls
+Voiceover upload
+Background music upload
+Music volume
+Fade out and fade start
+Music style: none, nature, ambient pad, cinematic drone, rain, night crickets, ocean, forest, soft hum, deep space, calm strings pad
+Sound effects volume
+Automatic sound option
+Voice preview
+Preview & Export
+Preview canvas
+Restart / play
+Edit control
+Logo control
+Scrub / time display
+Quality options: 720p, 1080p, 4K
+Voiceover and music file inputs
+Create video / export action
+ElevenLabs audio generation action
+Upload audio
+Progress / status / result areas
+Download video
+Share video
+Copy SRT
+JSON Editor
+Project JSON editor
+Copy JSON
+Download JSON
+Load JSON from file
+Reset to sample/default JSON
+JSON status/warning area
+Provider & Settings
+Primary AI provider selector: FreeModel, LLMsRelay, Firebase Gemini
+Failover toggle
+Provider key/config area
+Save provider settings
+Last-used provider/status display
+Narration provider selection
+ElevenLabs / Cartesia credentials and test actions
+Reset defaults
+License & App
+License activation gate
+License key input
+Retry activation/check
+Status display
+Update check
+Help and About
+PART G — PROVIDERS & OFFICIAL LINKS
+Implementation rule: use the official documentation below as the first source. Verify current Base URL, authentication, request format, model IDs, model capabilities, quota and pricing before coding. Do not assume a provider is free or OpenAI-compatible without documentation.
+FreeModel — Website: https://freemodel.in/
+LINK: https://freemodel.in/https://freemodel.in/https://freemodel.in/ — https://freemodel.in/
+FreeModel — API Documentation: https://freemodel.in/docs
+LINK: https://freemodel.in/docshttps://freemodel.in/docshttps://freemodel.in/docs — https://freemodel.in/docs
+FreeModel — Quickstart: https://freemodel.in/docs/getting-started
+LINK: https://freemodel.in/docs/getting-startedhttps://freemodel.in/docs/getting-startedhttps://freemodel.in/docs/getting-started — https://freemodel.in/docs/getting-started
+FreeModel — Authentication / API keys: https://freemodel.in/docs/authentication
+LINK: https://freemodel.in/docs/authenticationhttps://freemodel.in/docs/authenticationhttps://freemodel.in/docs/authentication — https://freemodel.in/docs/authentication
+FreeModel — OpenAI-compatible Base URL: https://freemodel.in/v1
+LINK: https://freemodel.in/v1https://freemodel.in/v1https://freemodel.in/v1 — https://freemodel.in/v1
+LLMsRelay — Website: https://llmsrelay.com/
+LINK: https://llmsrelay.com/https://llmsrelay.com/https://llmsrelay.com/ — https://llmsrelay.com/
+LLMsRelay — Authentication Docs: https://llmsrelay.com/docs/getting-started/authentication/
+LINK: https://llmsrelay.com/docs/getting-started/authentication/https://llmsrelay.com/docs/getting-started/authentication/https://llmsrelay.com/docs/getting-started/authentication/ — https://llmsrelay.com/docs/getting-started/authentication/
+LLMsRelay — API Reference: https://llmsrelay.com/docs/api-reference/overview/
+LINK: https://llmsrelay.com/docs/api-reference/overview/https://llmsrelay.com/docs/api-reference/overview/https://llmsrelay.com/docs/api-reference/overview/ — https://llmsrelay.com/docs/api-reference/overview/
+LLMsRelay — Base URL: https://api.llmsrelay.com
+LINK: https://api.llmsrelay.comhttps://api.llmsrelay.comhttps://api.llmsrelay.com — https://api.llmsrelay.com
+OpenRouter — Website / Model Directory: https://openrouter.ai/
+LINK: https://openrouter.ai/https://openrouter.ai/https://openrouter.ai/ — https://openrouter.ai/
+OpenRouter — Developer Platform: https://openrouter.ai/developers
+LINK: https://openrouter.ai/developershttps://openrouter.ai/developershttps://openrouter.ai/developers — https://openrouter.ai/developers
+OpenRouter — Documentation: https://openrouter.ai/docs
+LINK: https://openrouter.ai/docshttps://openrouter.ai/docshttps://openrouter.ai/docs — https://openrouter.ai/docs
+OpenRouter — API Base URL: https://openrouter.ai/api/v1
+LINK: https://openrouter.ai/api/v1https://openrouter.ai/api/v1https://openrouter.ai/api/v1 — https://openrouter.ai/api/v1
+Google AI Studio: https://aistudio.google.com/
+LINK: https://aistudio.google.com/https://aistudio.google.com/https://aistudio.google.com/ — https://aistudio.google.com/
+Gemini API Documentation: https://ai.google.dev/gemini-api/docs
+LINK: https://ai.google.dev/gemini-api/docshttps://ai.google.dev/gemini-api/docshttps://ai.google.dev/gemini-api/docs — https://ai.google.dev/gemini-api/docs
+Gemini API Reference: https://ai.google.dev/api
+LINK: https://ai.google.dev/apihttps://ai.google.dev/apihttps://ai.google.dev/api — https://ai.google.dev/api
+Groq — Console: https://console.groq.com/
+LINK: https://console.groq.com/https://console.groq.com/https://console.groq.com/ — https://console.groq.com/
+Groq — Quickstart: https://console.groq.com/docs/quickstart
+LINK: https://console.groq.com/docs/quickstarthttps://console.groq.com/docs/quickstarthttps://console.groq.com/docs/quickstart — https://console.groq.com/docs/quickstart
+Groq — API Reference: https://console.groq.com/docs/api-reference
+LINK: https://console.groq.com/docs/api-referencehttps://console.groq.com/docs/api-referencehttps://console.groq.com/docs/api-reference — https://console.groq.com/docs/api-reference
+Groq — Base URL: https://api.groq.com/openai/v1
+LINK: https://api.groq.com/openai/v1https://api.groq.com/openai/v1https://api.groq.com/openai/v1 — https://api.groq.com/openai/v1
+Z.ai — Website: https://z.ai/
+LINK: https://z.ai/https://z.ai/https://z.ai/ — https://z.ai/
+Z.ai — Developer Documentation: https://docs.z.ai/
+LINK: https://docs.z.ai/https://docs.z.ai/https://docs.z.ai/ — https://docs.z.ai/
+Dahl — API Reference: https://inference.dahl.global/docs/api/
+LINK: https://inference.dahl.global/docs/api/https://inference.dahl.global/docs/api/https://inference.dahl.global/docs/api/ — https://inference.dahl.global/docs/api/
+Dahl — Base URL: https://inference.dahl.global/v1
+LINK: https://inference.dahl.global/v1https://inference.dahl.global/v1https://inference.dahl.global/v1 — https://inference.dahl.global/v1
+AIHubMix — Developer Resources: https://aihubmix.com/developers
+LINK: https://aihubmix.com/developershttps://aihubmix.com/developershttps://aihubmix.com/developers — https://aihubmix.com/developers
+AIHubMix — Website: https://aihubmix.com/
+LINK: https://aihubmix.com/https://aihubmix.com/https://aihubmix.com/ — https://aihubmix.com/
+AgentRouter — Developer Documentation: https://docs.agentrouter.to/
+LINK: https://docs.agentrouter.to/https://docs.agentrouter.to/https://docs.agentrouter.to/ — https://docs.agentrouter.to/
+AgentRouter — HTTP API: https://docs.agentrouter.to/integrations/http-api
+LINK: https://docs.agentrouter.to/integrations/http-apihttps://docs.agentrouter.to/integrations/http-apihttps://docs.agentrouter.to/integrations/http-api — https://docs.agentrouter.to/integrations/http-api
+AgentRouter — Current documented API host: https://api.agentrouter.to
+LINK: https://api.agentrouter.tohttps://api.agentrouter.tohttps://api.agentrouter.to — https://api.agentrouter.to
+DeepSeek — Website / Platform: https://platform.deepseek.com/
+LINK: https://platform.deepseek.com/https://platform.deepseek.com/https://platform.deepseek.com/ — https://platform.deepseek.com/
+DeepSeek — API Documentation: https://api-docs.deepseek.com/
+LINK: https://api-docs.deepseek.com/https://api-docs.deepseek.com/https://api-docs.deepseek.com/ — https://api-docs.deepseek.com/
+DeepSeek — First API Call: https://api-docs.deepseek.com/guides/web_search
+LINK: https://api-docs.deepseek.com/guides/web_searchhttps://api-docs.deepseek.com/guides/web_searchhttps://api-docs.deepseek.com/guides/web_search — https://api-docs.deepseek.com/guides/web_search
+DeepSeek — Current API host: https://api.deepseek.com
+LINK: https://api.deepseek.comhttps://api.deepseek.comhttps://api.deepseek.com — https://api.deepseek.com
+Mistral — Developer Console: https://console.mistral.ai/
+LINK: https://console.mistral.ai/https://console.mistral.ai/https://console.mistral.ai/ — https://console.mistral.ai/
+Mistral — Documentation: https://docs.mistral.ai/
+LINK: https://docs.mistral.ai/https://docs.mistral.ai/https://docs.mistral.ai/ — https://docs.mistral.ai/
+Mistral — API Reference: https://docs.mistral.ai/api
+LINK: https://docs.mistral.ai/apihttps://docs.mistral.ai/apihttps://docs.mistral.ai/api — https://docs.mistral.ai/api
+Mistral — Model list endpoint docs: https://docs.mistral.ai/api/endpoint/models
+LINK: https://docs.mistral.ai/api/endpoint/modelshttps://docs.mistral.ai/api/endpoint/modelshttps://docs.mistral.ai/api/endpoint/models — https://docs.mistral.ai/api/endpoint/models
+Mistral — API Base URL: https://api.mistral.ai/v1
+LINK: https://api.mistral.ai/v1https://api.mistral.ai/v1https://api.mistral.ai/v1 — https://api.mistral.ai/v1
+PART H — VOICE & AUDIO SERVICE LINKS
+ElevenLabs Website: https://elevenlabs.io/
+LINK: https://elevenlabs.io/https://elevenlabs.io/https://elevenlabs.io/ — https://elevenlabs.io/
+ElevenLabs Dashboard: https://elevenlabs.io/app
+LINK: https://elevenlabs.io/apphttps://elevenlabs.io/apphttps://elevenlabs.io/app — https://elevenlabs.io/app
+ElevenLabs Documentation: https://elevenlabs.io/docs/overview/intro/
+LINK: https://elevenlabs.io/docs/overview/intro/https://elevenlabs.io/docs/overview/intro/https://elevenlabs.io/docs/overview/intro/ — https://elevenlabs.io/docs/overview/intro/
+ElevenLabs Text-to-Speech API Guide: https://elevenlabs.io/docs/eleven-api/guides/cookbooks/text-to-speech
+LINK: https://elevenlabs.io/docs/eleven-api/guides/cookbooks/text-to-speechhttps://elevenlabs.io/docs/eleven-api/guides/cookbooks/text-to-speechhttps://elevenlabs.io/docs/eleven-api/guides/cookbooks/text-to-speech — https://elevenlabs.io/docs/eleven-api/guides/cookbooks/text-to-speech
+ElevenLabs Voice Library: https://elevenlabs.io/app/voice-library
+LINK: https://elevenlabs.io/app/voice-libraryhttps://elevenlabs.io/app/voice-libraryhttps://elevenlabs.io/app/voice-library — https://elevenlabs.io/app/voice-library
+ElevenLabs API Host: https://api.elevenlabs.io
+LINK: https://api.elevenlabs.iohttps://api.elevenlabs.iohttps://api.elevenlabs.io — https://api.elevenlabs.io
+Cartesia Website: https://cartesia.ai/
+LINK: https://cartesia.ai/https://cartesia.ai/https://cartesia.ai/ — https://cartesia.ai/
+Cartesia Playground / API access: https://play.cartesia.ai/
+LINK: https://play.cartesia.ai/https://play.cartesia.ai/https://play.cartesia.ai/ — https://play.cartesia.ai/
+Cartesia Documentation: https://docs.cartesia.ai/
+LINK: https://docs.cartesia.ai/https://docs.cartesia.ai/https://docs.cartesia.ai/ — https://docs.cartesia.ai/
+Cartesia TTS API Reference: https://docs.cartesia.ai/api-reference/tts/bytes
+LINK: https://docs.cartesia.ai/api-reference/tts/byteshttps://docs.cartesia.ai/api-reference/tts/byteshttps://docs.cartesia.ai/api-reference/tts/bytes — https://docs.cartesia.ai/api-reference/tts/bytes
+Cartesia Voice List API: https://docs.cartesia.ai/api-reference/voices/list
+LINK: https://docs.cartesia.ai/api-reference/voices/listhttps://docs.cartesia.ai/api-reference/voices/listhttps://docs.cartesia.ai/api-reference/voices/list — https://docs.cartesia.ai/api-reference/voices/list
+Cartesia API Host: https://api.cartesia.ai
+LINK: https://api.cartesia.aihttps://api.cartesia.aihttps://api.cartesia.ai — https://api.cartesia.ai
+PART I — CODE, VIDEO & DEVELOPMENT LINKS
+Remotion Website: https://www.remotion.dev/
+LINK: https://www.remotion.dev/https://www.remotion.dev/https://www.remotion.dev/ — https://www.remotion.dev/
+Remotion Documentation: https://www.remotion.dev/docs
+LINK: https://www.remotion.dev/docshttps://www.remotion.dev/docshttps://www.remotion.dev/docs — https://www.remotion.dev/docs
+Remotion Rendering Guide: https://www.remotion.dev/docs/render
+LINK: https://www.remotion.dev/docs/renderhttps://www.remotion.dev/docs/renderhttps://www.remotion.dev/docs/render — https://www.remotion.dev/docs/render
+Remotion Browser Renderer: https://www.remotion.dev/docs/web-renderer/render-media-on-web
+LINK: https://www.remotion.dev/docs/web-renderer/render-media-on-webhttps://www.remotion.dev/docs/web-renderer/render-media-on-webhttps://www.remotion.dev/docs/web-renderer/render-media-on-web — https://www.remotion.dev/docs/web-renderer/render-media-on-web
+Remotion Client-side Rendering: https://www.remotion.dev/docs/client-side-rendering/
+LINK: https://www.remotion.dev/docs/client-side-rendering/https://www.remotion.dev/docs/client-side-rendering/https://www.remotion.dev/docs/client-side-rendering/ — https://www.remotion.dev/docs/client-side-rendering/
+Remotion GitHub: https://github.com/remotion-dev/remotion
+LINK: https://github.com/remotion-dev/remotionhttps://github.com/remotion-dev/remotionhttps://github.com/remotion-dev/remotion — https://github.com/remotion-dev/remotion
+React Documentation: https://react.dev/
+LINK: https://react.dev/https://react.dev/https://react.dev/ — https://react.dev/
+React Learn: https://react.dev/learn
+LINK: https://react.dev/learnhttps://react.dev/learnhttps://react.dev/learn — https://react.dev/learn
+HTML Documentation — MDN: https://developer.mozilla.org/en-US/docs/Web/HTML
+LINK: https://developer.mozilla.org/en-US/docs/Web/HTMLhttps://developer.mozilla.org/en-US/docs/Web/HTMLhttps://developer.mozilla.org/en-US/docs/Web/HTML — https://developer.mozilla.org/en-US/docs/Web/HTML
+CSS Documentation — MDN: https://developer.mozilla.org/en-US/docs/Web/CSS
+LINK: https://developer.mozilla.org/en-US/docs/Web/CSShttps://developer.mozilla.org/en-US/docs/Web/CSShttps://developer.mozilla.org/en-US/docs/Web/CSS — https://developer.mozilla.org/en-US/docs/Web/CSS
+JavaScript Documentation — MDN: https://developer.mozilla.org/en-US/docs/Web/JavaScript
+LINK: https://developer.mozilla.org/en-US/docs/Web/JavaScripthttps://developer.mozilla.org/en-US/docs/Web/JavaScripthttps://developer.mozilla.org/en-US/docs/Web/JavaScript — https://developer.mozilla.org/en-US/docs/Web/JavaScript
+SVG Documentation — MDN: https://developer.mozilla.org/en-US/docs/Web/SVG
+LINK: https://developer.mozilla.org/en-US/docs/Web/SVGhttps://developer.mozilla.org/en-US/docs/Web/SVGhttps://developer.mozilla.org/en-US/docs/Web/SVG — https://developer.mozilla.org/en-US/docs/Web/SVG
+FFmpeg Website: https://ffmpeg.org/
+LINK: https://ffmpeg.org/https://ffmpeg.org/https://ffmpeg.org/ — https://ffmpeg.org/
+FFmpeg Documentation: https://www.ffmpeg.org/documentation.html
+LINK: https://www.ffmpeg.org/documentation.htmlhttps://www.ffmpeg.org/documentation.htmlhttps://www.ffmpeg.org/documentation.html — https://www.ffmpeg.org/documentation.html
+Capacitor Website: https://capacitorjs.com/
+LINK: https://capacitorjs.com/https://capacitorjs.com/https://capacitorjs.com/ — https://capacitorjs.com/
+Capacitor Documentation: https://capacitorjs.com/docs
+LINK: https://capacitorjs.com/docshttps://capacitorjs.com/docshttps://capacitorjs.com/docs — https://capacitorjs.com/docs
+Firebase Website: https://firebase.google.com/
+LINK: https://firebase.google.com/https://firebase.google.com/https://firebase.google.com/ — https://firebase.google.com/
+Firebase Documentation: https://firebase.google.com/docs
+LINK: https://firebase.google.com/docshttps://firebase.google.com/docshttps://firebase.google.com/docs — https://firebase.google.com/docs
+Firebase Authentication Docs: https://firebase.google.com/docs/auth
+LINK: https://firebase.google.com/docs/authhttps://firebase.google.com/docs/authhttps://firebase.google.com/docs/auth — https://firebase.google.com/docs/auth
+GitHub: https://github.com/
+LINK: https://github.com/https://github.com/https://github.com/ — https://github.com/
+GitHub Actions Documentation: https://docs.github.com/en/actions
+LINK: https://docs.github.com/en/actionshttps://docs.github.com/en/actionshttps://docs.github.com/en/actions — https://docs.github.com/en/actions
+PART J — CODING AGENT & MODEL PLATFORM LINKS
+Claude Website: https://claude.ai/
+LINK: https://claude.ai/https://claude.ai/https://claude.ai/ — https://claude.ai/
+Anthropic Developer Console: https://console.anthropic.com/
+LINK: https://console.anthropic.com/https://console.anthropic.com/https://console.anthropic.com/ — https://console.anthropic.com/
+Claude Platform API Overview: https://platform.claude.com/docs/en/api/overview
+LINK: https://platform.claude.com/docs/en/api/overviewhttps://platform.claude.com/docs/en/api/overviewhttps://platform.claude.com/docs/en/api/overview — https://platform.claude.com/docs/en/api/overview
+Claude Platform Quickstart: https://platform.claude.com/docs/en/get-started
+LINK: https://platform.claude.com/docs/en/get-startedhttps://platform.claude.com/docs/en/get-startedhttps://platform.claude.com/docs/en/get-started — https://platform.claude.com/docs/en/get-started
+OpenAI Website: https://openai.com/
+LINK: https://openai.com/https://openai.com/https://openai.com/ — https://openai.com/
+OpenAI Developer Platform: https://platform.openai.com/
+LINK: https://platform.openai.com/https://platform.openai.com/https://platform.openai.com/ — https://platform.openai.com/
+OpenAI API Documentation: https://platform.openai.com/docs
+LINK: https://platform.openai.com/docshttps://platform.openai.com/docshttps://platform.openai.com/docs — https://platform.openai.com/docs
+Google AI Studio: https://aistudio.google.com/
+LINK: https://aistudio.google.com/https://aistudio.google.com/https://aistudio.google.com/ — https://aistudio.google.com/
+Gemini API Docs: https://ai.google.dev/gemini-api/docs
+LINK: https://ai.google.dev/gemini-api/docshttps://ai.google.dev/gemini-api/docshttps://ai.google.dev/gemini-api/docs — https://ai.google.dev/gemini-api/docs
+PART K — FONT LINKS
+Google Fonts: https://fonts.google.com/
+LINK: https://fonts.google.com/https://fonts.google.com/https://fonts.google.com/ — https://fonts.google.com/
+Hind Siliguri: https://fonts.google.com/specimen/Hind+Siliguri
+LINK: https://fonts.google.com/specimen/Hind+Siligurihttps://fonts.google.com/specimen/Hind+Siligurihttps://fonts.google.com/specimen/Hind+Siliguri — https://fonts.google.com/specimen/Hind+Siliguri
+Noto Sans Bengali: https://fonts.google.com/noto/specimen/Noto+Sans+Bengali
+LINK: https://fonts.google.com/noto/specimen/Noto+Sans+Bengalihttps://fonts.google.com/noto/specimen/Noto+Sans+Bengalihttps://fonts.google.com/noto/specimen/Noto+Sans+Bengali — https://fonts.google.com/noto/specimen/Noto+Sans+Bengali
+Anek Bangla: https://fonts.google.com/specimen/Anek+Bangla
+LINK: https://fonts.google.com/specimen/Anek+Banglahttps://fonts.google.com/specimen/Anek+Banglahttps://fonts.google.com/specimen/Anek+Bangla — https://fonts.google.com/specimen/Anek+Bangla
+Tiro Bangla: https://fonts.google.com/specimen/Tiro+Bangla
+LINK: https://fonts.google.com/specimen/Tiro+Banglahttps://fonts.google.com/specimen/Tiro+Banglahttps://fonts.google.com/specimen/Tiro+Bangla — https://fonts.google.com/specimen/Tiro+Bangla
+Amiri: https://fonts.google.com/specimen/Amiri
+LINK: https://fonts.google.com/specimen/Amirihttps://fonts.google.com/specimen/Amirihttps://fonts.google.com/specimen/Amiri — https://fonts.google.com/specimen/Amiri
+JetBrains Mono: https://fonts.google.com/specimen/JetBrains+Mono
+LINK: https://fonts.google.com/specimen/JetBrains+Monohttps://fonts.google.com/specimen/JetBrains+Monohttps://fonts.google.com/specimen/JetBrains+Mono — https://fonts.google.com/specimen/JetBrains+Mono
+PART L — v17 SOURCE ENDPOINT REGISTER
+নিচের endpoint string-গুলো app-debug-v17.apk-এর assets/public/index.html-এ পাওয়া গেছে। এগুলো historical/source evidence; production integration-এর আগে provider-এর বর্তমান official docs দিয়ে যাচাই করতে হবে।
+FreeModel: https://freemodel.in/v1
+LLMsRelay: https://api.llmsrelay.com/v1
+Gemini OpenAI-compatible endpoint: https://generativelanguage.googleapis.com/v1beta/openai/
+Groq: https://api.groq.com/openai/v1
+Z.ai: https://api.z.ai/api/paas/v4
+Dahl: https://inference.dahl.global/v1
+OpenRouter: https://openrouter.ai/api/v1
+AIHubMix: https://aihubmix.com/v1
+AgentRouter (v17 source string): https://agentrouter.org/v1
+DeepSeek: https://api.deepseek.com/v1
+Mistral: https://api.mistral.ai/v1
+ElevenLabs host: https://api.elevenlabs.io
+Cartesia host: https://api.cartesia.ai
+Endpoint warning: AgentRouter-এর বর্তমান official HTTP API documentation-এ api.agentrouter.to host দেখানো হয়েছে; v17 source-এ agentrouter.org পাওয়া গেছে। দুইটিকে একই ধরে নেওয়া যাবে না। DeepSeek-এর current docs-এ https://api.deepseek.com base URL দেখানো হয়; v17-তে /v1 suffix ছিল। Provider অনুযায়ী path normalization করতে হবে।
+PART M — PROVIDER MANAGER REQUIREMENTS
+Provider add/edit/remove/enable/disable।
+Provider protocol নির্বাচন: OpenAI-compatible, Anthropic-compatible, Gemini-native, custom।
+Base URL, API key, model ID, API version, headers ও request format configurable।
+GET /models বা সমতুল্য model discovery support থাকলে ব্যবহার।
+প্রতিটি Model-এর capability registry: text, vision, tool calling, JSON output, reasoning, image/audio/video, context length, max output।
+Provider health check ও test request।
+একাধিক key pool; priority ও user-defined fallback order।
+429 rate limit, 401/403 auth, 402 quota/payment, 5xx server failure ও timeout আলাদা করে classify।
+Retry with exponential backoff; retry budget ও idempotency safeguards।
+Provider failover-এ conversation/task context ও file references সংরক্ষণ।
+Cost/quota estimates শুধু provider data পাওয়া গেলে; অনুমানকে verified value হিসেবে দেখানো যাবে না।
+API keys encrypted at rest; secrets masked; rotate/delete actions।
+Provider terms, rate limits ও free plan conditions মানতে হবে।
+PART N — AGENT TOOLING & AUTONOMY
+Agent tools: inspect_project, list_files, read_file, write_file, patch_file, validate_code, install_dependency, run_build, render_preview, render_video, inspect_media, read_logs, create_checkpoint।
+প্রতিটি tool-এর input/output schema validate করতে হবে।
+File changes diff আকারে track করতে হবে; project checkpoint ছাড়া বড় পরিবর্তন নয়।
+Agent নিজে routine reversible task সম্পন্ন করতে পারবে; প্রতিটি ছোট ধাপে permission চাইবে না।
+Destructive/irreversible কাজ—project delete, overwrite, reset, credential revoke, publish—এর আগে explicit confirmation নিতে হবে।
+Agent কোনো কাজ complete বলবে না যতক্ষণ না expected artifact তৈরি ও যাচাই হয়েছে।
+Model বদলালে task summary, tool outputs, files changed ও pending steps নতুন model-এ পাঠাতে হবে।
+Task cancel/pause/resume এবং failed task recovery থাকতে হবে।
+PART O — UI / UX REQUIREMENTS
+Design: simple, light-weight, premium dark emerald; restrained mint/gold accents।
+Mobile-first layout; one-hand use ও small-screen fit।
+Primary navigation destinations: Home, Projects, Create, Tools, More/Settings।
+Editor full-screen workspace; Agent panel collapsible।
+Settings global settings ও project-specific settings আলাদা।
+একই কাজের duplicate button থাকবে না; প্রতিটি button-এর unique action ID ও clear label থাকবে।
+Android system Back ও app navigation stack সঠিকভাবে কাজ করবে; root Home-এ exit confirmation।
+Loading, empty, error, offline, quota-exceeded ও success states পরিষ্কারভাবে দেখাতে হবে।
+Project ID দৃশ্যমান ও one-tap copy action থাকবে।
+Agent progress: current step, active agent, provider/model, logs, preview, error ও retry status।
+Typography: Bengali readability-কে অগ্রাধিকার; Noto Sans Bengali / Hind Siliguri / Anek Bangla পরীক্ষা করা যাবে; Arabic-এর জন্য Amiri পরীক্ষা করা যাবে।
+User preference অনুযায়ী font fallback ও offline font bundling বিবেচনা করতে হবে।
+PART P — SECURITY, PRIVACY & RELIABILITY
+API keys only server-side; client-side code, APK assets, logs বা exported project-এ secret নয়।
+Uploaded files-এর MIME/type/size validation এবং safe storage।
+Untrusted code isolated sandbox-এ execute; network allowlist/denylist, CPU/RAM/time quota।
+Provider API timeout, retry budget, circuit breaker ও observability।
+Project database migration backup ও rollback plan সহ।
+User project ownership ও access control।
+Local/cloud storage behavior স্পষ্টভাবে জানাতে হবে।
+Exported file integrity ও render artifact verification।
+Secrets ও personal content debug logs-এ redact করতে হবে।
+Dependency versions pin করা; license compatibility review করা।
+PART Q — IMPLEMENTATION PLAN
+Phase 0 — Audit & Baseline — v17 APK asset inventory, existing workflows, screen map, source endpoint register, feature acceptance checklist।
+Phase 1 — Product Architecture — Mobile app structure, backend, database, project format, asset storage, navigation architecture।
+Phase 2 — Provider Foundation — Unified Provider Manager, provider adapters, model discovery, key vault, test and fallback।
+Phase 3 — Agent Orchestrator — Master Agent, task state machine, specialized agents, tool schemas, shared project context।
+Phase 4 — Code-to-Video — Code editor/import, project files, isolated execution, Remotion/HTML rendering, preview।
+Phase 5 — Existing Feature Parity — v17 Home, projects, templates, scenes, JSON, audio, subtitles, image/voice/video tools, license/update settings।
+Phase 6 — Editor & Audio — Manual timeline/layers, visual controls, captions, ElevenLabs/Cartesia adapters, music/SFX।
+Phase 7 — QA & Release — Regression tests, security tests, render tests, Android build, install test, release notes।
+PART R — ACCEPTANCE TESTS
+Every v17 reference feature is mapped to a new screen/module and has a pass/fail test.
+Create, save, reopen, rename, duplicate and delete a project; verify persistence.
+Import valid code project and render a playable MP4.
+Reject invalid or unsafe code with a clear error; do not crash the app.
+Change a scene or code file and verify only intended files change.
+Connect each provider using its own protocol and run a real test request.
+Model discovery and manual model ID entry both work where applicable.
+Trigger simulated 429/quota/timeout/provider-down and verify correct fallback behavior.
+Verify provider switching does not lose task context.
+Generate a video with Bengali text and verify font shaping, clipping and subtitles.
+Verify audio synchronization and exported audio streams.
+Verify render output duration, resolution, FPS and playback.
+Verify secrets are not present in APK/frontend bundle, logs or export files.
+Verify Android Back navigation and no duplicate navigation actions.
+Verify project checkpoint and backup restore.
+PART S — NON-NEGOTIABLE DEVELOPMENT RULES
+নতুন অ্যাপ শূন্য থেকে তৈরি হবে, কিন্তু v17 feature inventory হলো mandatory feature parity checklist।
+কোনো বিদ্যমান v17 feature নীরবে বাদ দেওয়া যাবে না।
+যে feature-এর backend/behavior APK থেকে প্রমাণিত নয়, সেটিকে ‘UI/reference feature—implementation verification required’ হিসেবে চিহ্নিত করতে হবে।
+একটি Provider বা Model-এর ওপর পুরো অ্যাপ নির্ভর করবে না।
+একটি Unified Provider Manager থাকবে; আলাদা agent-এর মধ্যে duplicate API-key system বানানো যাবে না।
+একটি Master Orchestrator থাকবে; Specialized Agents task অনুযায়ী কাজ করবে।
+Agent routine task-এ বারবার approval চাইবে না; কিন্তু destructive action-এ confirmation বাধ্যতামূলক।
+প্রতিটি phase শেষে build/test report দিতে হবে।
+ফিচার কাজ করছে—এ দাবি করার আগে বাস্তব test evidence দিতে হবে।
+Free tier, quota, pricing ও model availability বদলাতে পারে; runtime/configuration অনুযায়ী যাচাই করতে হবে।
+FINAL PRODUCT DEFINITION
+BornoMotion হবে একটি professional, mobile-first Autonomous Code-to-Video AI Studio। ব্যবহারকারী natural-language brief অথবা নিজের code দেবে। Master Orchestrator প্রয়োজন অনুযায়ী Research, Script, Storyboard, Coding, Design, Animation, Audio, Debugging এবং QA Agent সমন্বয় করবে। Universal Provider Manager দিয়ে FreeModel, OpenRouter, LLMsRelay এবং অন্যান্য provider/model নির্বাচন করা যাবে। Code-to-Video Engine নিরাপদ isolated environment-এ code build/render করবে। ব্যবহারকারী live preview, manual editing, project save এবং final export করতে পারবে।
+ONE UNIFIED PROVIDER SYSTEM  •  ONE MASTER ORCHESTRATOR  •  MULTIPLE SPECIALIZED AGENTS  •  CODE-TO-VIDEO ENGINE
+Project Owner: Foysal Ahamad
+SOURCE & VERIFICATION NOTES
+Reference file inspected: app-debug-v17.apk (3.4 MB). Packaged web assets examined: assets/public/index.html, assets/public/home.js and assets/public/firebase-config.js. This supports the UI labels, feature entry points, source strings and endpoint strings listed in this document. It does not establish that every API is currently reachable, every button's server-side workflow succeeds, or every listed feature has production-ready backend implementation.
+Official provider links are included as direct clickable hyperlinks. Provider docs, model catalogs, endpoint versions, prices and quotas can change. The implementation team must re-check official docs at development time.

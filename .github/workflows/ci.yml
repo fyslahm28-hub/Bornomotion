@@ -1,0 +1,105 @@
+name: BornoMotion CI Verification
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-build:
+    name: TypeScript, Security Rules, i18n & Production Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Lint Firestore security rules
+        run: npx eslint firestore.rules
+
+      - name: Verify 5-language translation key parity
+        run: |
+          npx tsx -e "
+          import { copy } from './src/i18n/translations';
+          const langs = ['bn', 'en', 'hi', 'ur', 'ne'] as const;
+          const flatten = (o: Record<string, unknown>, prefix = ''): string[] =>
+            Object.entries(o).flatMap(([k, v]) =>
+              v && typeof v === 'object'
+                ? flatten(v as Record<string, unknown>, prefix ? prefix + '.' + k : k)
+                : [prefix ? prefix + '.' + k : k]
+            ).sort();
+          const base = flatten(copy.bn as unknown as Record<string, unknown>);
+          for (const l of langs) {
+            const keys = flatten(copy[l] as unknown as Record<string, unknown>);
+            const missing = base.filter(k => !keys.includes(k));
+            const extra = keys.filter(k => !base.includes(k));
+            if (missing.length || extra.length) {
+              throw new Error('Translation key mismatch in ' + l + ': missing=' + missing.join(',') + ' extra=' + extra.join(','));
+            }
+            console.log(l + ': ' + keys.length + ' keys verified');
+          }
+          "
+
+      - name: Build Web & PWA production bundle
+        env:
+          VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY || secrets.VITE_FIREBASE_APPCHECK_SITE_KEY || '' }}
+          VITE_USE_CLOUD_FUNCTIONS: ${{ vars.VITE_USE_CLOUD_FUNCTIONS || 'false' }}
+        run: npm run build
+
+      - name: Verify Android project & secret hygiene
+        run: |
+          set -e
+          test -f capacitor.config.json
+          test -f android/gradlew
+          test -f android/gradlew.bat
+          test -f android/gradle/wrapper/gradle-wrapper.jar
+          test -f android/gradle/wrapper/gradle-wrapper.properties
+          test -f android/app/build.gradle
+          test -f android/app/src/main/AndroidManifest.xml
+
+          # Ensure no secret artifacts are tracked in repository
+          if git ls-files | grep -E '(\.env($|\.)|keystore\.properties$|\.jks$|\.keystore$|google-services\.json$|serviceAccount.*\.json$)' | grep -v '\.env\.example$'; then
+            echo "ERROR: Sensitive secret or keystore file is tracked in Git!"
+            exit 1
+          fi
+          echo "All Android project scaffolding and repository secret hygiene checks passed."
+
+      - name: Write CI summary
+        if: always()
+        run: |
+          {
+            echo "## BornoMotion CI Verification"
+            echo "- **Branch / Ref:** \`${{ github.ref_name }}\`"
+            echo "- **Commit:** \`${{ github.sha }}\`"
+            echo "- **Status:** \`${{ job.status }}\`"
+            echo "- **Checks:** TypeScript (\`tsc --noEmit\`), Firestore Rules ESLint, 5-Language Parity (\`bn/en/hi/ur/ne\`), Vite PWA Build, Android Project & Secret Hygiene"
+          } >> "$GITHUB_STEP_SUMMARY"

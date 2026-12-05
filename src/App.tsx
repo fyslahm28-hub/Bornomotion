@@ -1,0 +1,698 @@
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  CheckCircle2,
+  FolderKanban,
+  Globe,
+  HardDriveDownload,
+  Home,
+  Loader2,
+  Lock,
+  PlusSquare,
+  Settings,
+  WifiOff,
+  Wrench,
+  X,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  BornoProject,
+  BundledPreviewResult,
+  ClientLicenseState,
+  NarrationCredentialsState,
+  ProjectTemplate,
+  ProviderConfig,
+  UILanguage,
+} from './types/bornomotion';
+import {
+  isRtlLanguage,
+  LANGUAGE_OPTIONS,
+  t,
+} from './i18n/translations';
+import { HomeView } from './components/HomeView';
+import { CreateView } from './components/CreateView';
+import { ProjectsView } from './components/ProjectsView';
+import { ToolsView } from './components/ToolsView';
+import { EditorWorkspace, type EditorTabId } from './components/EditorWorkspace';
+import { SettingsView } from './components/SettingsView';
+import { LicenseGateView } from './components/LicenseGateView';
+import { OwnerAuthModal } from './components/OwnerAuthModal';
+import type { VerifiedAdminSession } from './components/AdminLicensePanel';
+import {
+  hasFeaturePermission,
+  loadStoredLicenseState,
+  revalidateLicenseWithServer,
+} from './utils/licenseClient';
+import {
+  OfflineIndicator,
+  PWAInstallButton,
+} from './components/PWAMobileControls';
+import {
+  initAndroidRuntime,
+  installNativeApiFetchInterceptor,
+  logClientDiagnostic,
+} from './utils/androidBridge';
+import { UpdateModal } from './components/UpdateModal';
+import {
+  checkAppUpdates,
+  checkPostUpdateCompletion,
+  closeOrMinimizeUpdateModal,
+  dismissPostUpdateBanner,
+  getUpdateSnapshot,
+  openUpdateModal,
+  refreshInstallPermissionOnResume,
+  subscribeUpdateState,
+} from './utils/updateClient';
+
+installNativeApiFetchInterceptor();
+
+type MainDestination = 'home' | 'projects' | 'create' | 'tools' | 'settings';
+
+const LANG_STORAGE_KEY = 'bm_ui_language';
+const VALID_LANGS: UILanguage[] = ['bn', 'en', 'hi', 'ur', 'ne'];
+
+function readInitialLanguage(): UILanguage {
+  try {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY) as UILanguage | null;
+    if (saved && VALID_LANGS.includes(saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'bn';
+}
+
+function isHiddenOwnerUrl(): boolean {
+  try {
+    const hashMatches = window.location.hash === '#owner-auth';
+    const queryMatches = new URLSearchParams(window.location.search).get('portal') === 'owner';
+    return hashMatches || queryMatches;
+  } catch {
+    return false;
+  }
+}
+
+export default function App() {
+  const [booting, setBooting] = useState(true);
+  const [projects, setProjects] = useState<BornoProject[]>([]);
+  const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
+  const [providers, setProviders] = useState<ProviderConfig[]>([]);
+  const [narrationCredentials, setNarrationCredentials] = useState<NarrationCredentialsState>({
+    elevenlabs: {
+      configured: false,
+      maskedKey: '',
+      defaultVoiceId: '',
+      defaultModelId: 'eleven_multilingual_v2',
+      status: 'unconfigured',
+    },
+    cartesia: {
+      configured: false,
+      maskedKey: '',
+      defaultVoiceId: '',
+      defaultModelId: 'sonic-2',
+      status: 'unconfigured',
+    },
+  });
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    uiLanguage: readInitialLanguage(),
+    preferredBengaliFont: 'Noto Sans Bengali',
+    autoRepairOnImportError: true,
+    failoverEnabled: true,
+    primaryProviderId: 'gemini-server',
+    lastUsedProviderId: 'gemini-server',
+  }));
+
+  const [licenseState, setLicenseState] = useState<ClientLicenseState>(() => {
+    return loadStoredLicenseState() || { activated: false, licenseKey: '' };
+  });
+
+  // Hidden Owner Portal state (token kept strictly in React memory)
+  const [showOwnerPortal, setShowOwnerPortal] = useState<boolean>(() => isHiddenOwnerUrl());
+  const [verifiedAdminSession, setVerifiedAdminSession] = useState<VerifiedAdminSession | null>(null);
+
+  const [activeNav, setActiveNav] = useState<MainDestination>('home');
+  const [createInitialMode, setCreateInitialMode] = useState<'code' | 'prompt'>('code');
+  const [editorState, setEditorState] = useState<{
+    project: BornoProject;
+    bundle?: BundledPreviewResult | null;
+    tab?: EditorTabId;
+  } | null>(null);
+  const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
+  const updateState = useSyncExternalStore(subscribeUpdateState, getUpdateSnapshot);
+
+  const lang = settings.uiLanguage;
+  const copy = t(lang);
+
+  // Sync HTML lang, RTL direction, and Bengali typography CSS var
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = isRtlLanguage(lang) ? 'rtl' : 'ltr';
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // ignore storage errors
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      '--bm-font-bn',
+      `"${settings.preferredBengaliFont}", "Plus Jakarta Sans", sans-serif`,
+    );
+  }, [settings.preferredBengaliFont]);
+
+  // Listen for hidden Owner Portal access (#owner-auth, ?portal=owner, Ctrl/Cmd+Shift+O)
+  useEffect(() => {
+    const onHashChange = () => {
+      if (isHiddenOwnerUrl()) {
+        setShowOwnerPortal(true);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setShowOwnerPortal((prev) => !prev);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  // Bootstrap data + revalidate license on mount & online reconnect
+  useEffect(() => {
+    let mounted = true;
+    async function init() {
+      try {
+        const [bootRes, lic] = await Promise.all([
+          fetch('/api/bootstrap'),
+          revalidateLicenseWithServer(),
+        ]);
+        if (bootRes.ok) {
+          const data = await bootRes.json();
+          if (mounted) {
+            setProjects(data.projects || []);
+            setTemplates(data.templates || []);
+            setProviders(data.providers || []);
+            if (data.narrationCredentials) setNarrationCredentials(data.narrationCredentials);
+            if (data.settings) {
+              let localSaved: UILanguage | null = null;
+              try {
+                const raw = localStorage.getItem(LANG_STORAGE_KEY) as UILanguage | null;
+                if (raw && VALID_LANGS.includes(raw)) localSaved = raw;
+              } catch {
+                // ignore
+              }
+              setSettings({
+                ...data.settings,
+                uiLanguage: localSaved || data.settings.uiLanguage || 'bn',
+              });
+            }
+          }
+        }
+        if (mounted) setLicenseState(lic);
+      } finally {
+        if (mounted) setBooting(false);
+      }
+    }
+    init();
+    void checkPostUpdateCompletion();
+    const silentTimer = window.setTimeout(() => {
+      void checkAppUpdates({ silent: true });
+    }, 1200);
+
+    const onOnline = async () => {
+      const fresh = await revalidateLicenseWithServer();
+      if (mounted) setLicenseState(fresh);
+      void checkAppUpdates({ silent: true });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshInstallPermissionOnResume();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      mounted = false;
+      window.clearTimeout(silentTimer);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // Browser/Android Hardware Back Stack & Background Autosave integration
+  useEffect(() => {
+    const onPopState = () => {
+      if (showOwnerPortal) {
+        setShowOwnerPortal(false);
+        return;
+      }
+      if (updateState.modalOpen && !updateState.checkResult?.mandatoryEffective) {
+        closeOrMinimizeUpdateModal(false);
+        return;
+      }
+      if (editorState) {
+        setEditorState(null);
+        return;
+      }
+      if (activeNav !== 'home') {
+        setActiveNav('home');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+
+    const stopAndroidRuntime = initAndroidRuntime({
+      onBackButton: () => {
+        if (showOwnerPortal) {
+          setShowOwnerPortal(false);
+          return true;
+        }
+        if (updateState.modalOpen && !updateState.checkResult?.mandatoryEffective) {
+          closeOrMinimizeUpdateModal(false);
+          return true;
+        }
+        if (editorState) {
+          setEditorState(null);
+          return true;
+        }
+        if (activeNav !== 'home') {
+          setActiveNav('home');
+          return true;
+        }
+        return false;
+      },
+      onAppBackground: () => {
+        try {
+          if (editorState?.project) {
+            localStorage.setItem('bm_last_editor_autosave', JSON.stringify(editorState.project));
+          }
+        } catch (err) {
+          logClientDiagnostic('warn', 'autosave', err instanceof Error ? err.message : 'Autosave failed');
+        }
+      },
+      onAppForeground: () => {
+        void refreshInstallPermissionOnResume();
+      },
+    });
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      stopAndroidRuntime();
+    };
+  }, [editorState, activeNav, showOwnerPortal, updateState.modalOpen, updateState.checkResult?.mandatoryEffective]);
+
+  const handleChangeLanguage = async (nextLang: UILanguage) => {
+    setSettings((s) => ({ ...s, uiLanguage: nextLang }));
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, nextLang);
+    } catch {
+      // ignore
+    }
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uiLanguage: nextLang }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.settings) setSettings(data.settings);
+      }
+    } catch {
+      // Keep client-side language update even if offline
+    }
+  };
+
+  const navigateTo = (dest: MainDestination) => {
+    if (dest === 'tools' && !hasFeaturePermission(licenseState, 'premiumTools')) {
+      setPermissionNotice(copy.common.permissionDeniedTools);
+      return;
+    }
+    setPermissionNotice(null);
+    window.history.pushState({ dest }, '');
+    setActiveNav(dest);
+  };
+
+  const openEditor = (
+    proj: BornoProject,
+    tab: EditorTabId = 'preview',
+    bundle?: BundledPreviewResult | null,
+  ) => {
+    window.history.pushState({ editor: proj.id }, '');
+    setEditorState({ project: proj, bundle, tab });
+  };
+
+  const handleQuickCodeImport = async (rawCode: string) => {
+    if (!hasFeaturePermission(licenseState, 'codeImportAutoPreview')) {
+      throw new Error(copy.common.permissionDeniedCodeImport);
+    }
+    const res = await fetch('/api/code/import-and-bundle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawCode, sourceType: 'paste' }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Import failed.');
+    setProjects((prev) => [data.project, ...prev]);
+    openEditor(data.project, 'preview', data.bundle);
+  };
+
+  const handleUseTemplate = async (tpl: ProjectTemplate) => {
+    const res = await fetch('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: lang === 'bn' ? tpl.nameBn : tpl.name,
+        description: lang === 'bn' ? tpl.descriptionBn : tpl.description,
+        projectType: tpl.projectType,
+        entryFile: tpl.entryFile,
+        theme: tpl.theme,
+        language: 'Bengali+English',
+        visual: structuredClone(tpl.visual),
+        audio: structuredClone(tpl.audio),
+        scenes: structuredClone(tpl.scenes),
+        files: structuredClone(tpl.files),
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.project) {
+      setProjects((prev) => [data.project, ...prev]);
+      openEditor(data.project, 'preview');
+    }
+  };
+
+  const handleProjectCreatedAndPreview = (proj: BornoProject, bundle?: BundledPreviewResult) => {
+    setProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)]);
+    openEditor(proj, 'preview', bundle);
+  };
+
+  const handleRenameProject = async (id: string, newName: string) => {
+    const target = projects.find((p) => p.id === id);
+    if (!target) return;
+    const res = await fetch(`/api/projects/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: newName,
+        visual: { ...target.visual, title: newName },
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.project) {
+      setProjects((prev) => prev.map((p) => (p.id === id ? data.project : p)));
+    }
+  };
+
+  const handleDuplicateProject = async (id: string, asTemplate = false) => {
+    const res = await fetch(`/api/projects/${id}/duplicate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asTemplate }),
+    });
+    const data = await res.json();
+    if (res.ok && data.project) {
+      setProjects((prev) => [data.project, ...prev]);
+    }
+  };
+
+  const handleDeleteProject = async (id: string) => {
+    const res = await fetch(`/api/projects/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+    }
+  };
+
+  if (booting) {
+    return (
+      <div className="min-h-screen bg-[#06140F] flex items-center justify-center gap-3 text-emerald-300 text-sm">
+        <Loader2 className="w-5 h-5 animate-spin" />
+        <span>{copy.brand}...</span>
+      </div>
+    );
+  }
+
+  const ownerModal = showOwnerPortal && (
+    <OwnerAuthModal
+      lang={lang}
+      session={verifiedAdminSession}
+      onSessionChange={setVerifiedAdminSession}
+      onClose={() => setShowOwnerPortal(false)}
+    />
+  );
+
+  const updateOverlay = <UpdateModal lang={lang} updateState={updateState} />;
+
+  const backgroundUpdatePill = updateState.minimized && updateState.manifest && (
+    <button
+      type="button"
+      onClick={() => openUpdateModal()}
+      className="fixed bottom-20 md:bottom-6 end-4 z-30 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0B1F18]/95 border border-emerald-500/40 shadow-xl text-xs text-emerald-300 cursor-pointer"
+    >
+      <HardDriveDownload className="w-4 h-4 text-[#E5B84B]" />
+      <span className="font-mono-tabular">
+        v{updateState.manifest.versionName} ·{' '}
+        {updateState.progress.status === 'ready_to_install'
+          ? copy.updates.installNow
+          : `${updateState.progress.percent}%`}
+      </span>
+    </button>
+  );
+
+  // First-launch / Unactivated License Gate
+  if (!licenseState.activated) {
+    return (
+      <div className="min-h-screen bg-[#06140F] flex flex-col pt-safe pb-safe">
+        <OfflineIndicator lang={lang} />
+        <div className="flex-1">
+          <LicenseGateView
+            lang={lang}
+            initialState={licenseState}
+            onChangeLang={handleChangeLanguage}
+            onActivated={(activatedState) => setLicenseState(activatedState)}
+          />
+        </div>
+        {updateOverlay}
+        {ownerModal}
+      </div>
+    );
+  }
+
+  // Full-Screen Editor Workspace
+  if (editorState) {
+    return (
+      <>
+        <EditorWorkspace
+          lang={lang}
+          project={editorState.project}
+          initialBundle={editorState.bundle}
+          initialTab={editorState.tab}
+          providers={providers}
+          narrationCredentials={narrationCredentials}
+          licenseState={licenseState}
+          onBack={() => setEditorState(null)}
+          onProjectSaved={(updated) => {
+            setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            setEditorState((prev) => (prev ? { ...prev, project: updated } : null));
+          }}
+        />
+        {backgroundUpdatePill}
+        {updateOverlay}
+        {ownerModal}
+      </>
+    );
+  }
+
+  const navItems: Array<{ id: MainDestination; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'home', label: copy.nav.home, icon: Home },
+    { id: 'projects', label: copy.nav.projects, icon: FolderKanban },
+    { id: 'create', label: copy.nav.create, icon: PlusSquare },
+    { id: 'tools', label: copy.nav.tools, icon: Wrench },
+    { id: 'settings', label: copy.nav.settings, icon: Settings },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#06140F] text-[#ECFDF5] flex flex-col">
+      {/* 3-Zone Top Bar Contract */}
+      <header className="sticky top-0 z-30 min-h-14 pt-safe px-4 sm:px-6 lg:px-8 border-b border-emerald-500/15 bg-[#06140F]/90 backdrop-blur-md flex items-center justify-between gap-4 sm:gap-8">
+        <button
+          type="button"
+          onClick={() => navigateTo('home')}
+          className="text-lg font-bold tracking-tight text-[#ECFDF5] whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {copy.brand}
+        </button>
+
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => navigateTo(item.id)}
+              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
+                activeNav === item.id
+                  ? 'text-emerald-400 border-b-2 border-emerald-400'
+                  : 'text-[#93B8AA] hover:text-[#ECFDF5]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <PWAInstallButton lang={lang} />
+          <div className="relative inline-flex items-center">
+            <Globe className="w-3.5 h-3.5 text-emerald-300 absolute start-3 pointer-events-none" />
+            <select
+              value={lang}
+              aria-label={copy.settings.interfaceLanguage}
+              onChange={(e) => handleChangeLanguage(e.target.value as UILanguage)}
+              className="min-h-[36px] ps-8 pe-3 py-1.5 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/20 text-xs font-medium text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus:border-emerald-400"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.nativeName}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </header>
+
+      <OfflineIndicator lang={lang} />
+
+      {/* Offline Grace Mode Advisory */}
+      {licenseState.offlineGraceMode && (
+        <div className="bg-[#1A2414] border-b border-[#E5B84B]/25 px-4 py-2 text-xs text-[#FDE68A] flex items-center justify-center gap-2">
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>{copy.common.offlineGraceNotice}</span>
+        </div>
+      )}
+
+      {/* Feature Permission Restriction Notice */}
+      {permissionNotice && (
+        <div className="bg-red-950/50 border-b border-red-500/30 px-4 py-2.5 text-xs text-red-200 flex items-center justify-center gap-2">
+          <Lock className="w-3.5 h-3.5 shrink-0" />
+          <span>{permissionNotice}</span>
+        </div>
+      )}
+
+      {/* Post-Update Completion Confirmation Banner */}
+      {updateState.postUpdateSuccessVersion && (
+        <div className="bg-emerald-950/60 border-b border-emerald-500/35 px-4 py-2 text-xs text-emerald-200 flex items-center justify-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>
+            {copy.updates.postUpdateSuccess} ({updateState.postUpdateSuccessVersion})
+          </span>
+          <button
+            type="button"
+            onClick={() => dismissPostUpdateBanner()}
+            aria-label={copy.common.close}
+            className="ms-2 p-1 rounded hover:bg-emerald-900/50 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Main Content Container */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:pb-12">
+        {activeNav === 'home' && (
+          <HomeView
+            lang={lang}
+            projects={projects}
+            templates={templates}
+            onQuickCodeImport={handleQuickCodeImport}
+            onNavigateCreate={(mode) => {
+              setCreateInitialMode(mode);
+              navigateTo('create');
+            }}
+            onNavigateProjects={() => navigateTo('projects')}
+            onOpenProject={(proj, tab) => openEditor(proj, tab || 'preview')}
+            onUseTemplate={handleUseTemplate}
+          />
+        )}
+
+        {activeNav === 'projects' && (
+          <ProjectsView
+            lang={lang}
+            projects={projects}
+            onOpenProject={(proj) => openEditor(proj, 'preview')}
+            onRenameProject={handleRenameProject}
+            onDuplicateProject={handleDuplicateProject}
+            onDeleteProject={handleDeleteProject}
+          />
+        )}
+
+        {activeNav === 'create' && (
+          <CreateView
+            lang={lang}
+            initialMode={createInitialMode}
+            providers={providers}
+            primaryProviderId={settings.primaryProviderId}
+            autoRepairEnabled={settings.autoRepairOnImportError}
+            licenseState={licenseState}
+            onProjectCreatedAndPreview={handleProjectCreatedAndPreview}
+          />
+        )}
+
+        {activeNav === 'tools' && (
+          <ToolsView
+            lang={lang}
+            onCreateProjectFromTool={(proj) => {
+              setProjects((prev) => [proj, ...prev]);
+              openEditor(proj, 'preview');
+            }}
+          />
+        )}
+
+        {activeNav === 'settings' && (
+          <SettingsView
+            lang={lang}
+            settings={settings}
+            providers={providers}
+            narrationCredentials={narrationCredentials}
+            licenseState={licenseState}
+            updateState={updateState}
+            verifiedAdminSession={verifiedAdminSession}
+            onAdminSessionChange={setVerifiedAdminSession}
+            onLanguageChanged={handleChangeLanguage}
+            onSettingsUpdated={setSettings}
+            onProvidersUpdated={setProviders}
+            onNarrationUpdated={setNarrationCredentials}
+            onLicenseUpdated={setLicenseState}
+          />
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 pb-safe bg-[#0B1F18]/95 backdrop-blur-md border-t border-emerald-500/15 grid grid-cols-5 items-center">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeNav === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => navigateTo(item.id)}
+              className={`flex flex-col items-center justify-center h-full transition-colors cursor-pointer ${
+                active ? 'text-emerald-400' : 'text-[#7FA697]'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[10px] font-medium mt-1 truncate max-w-[64px]">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {backgroundUpdatePill}
+      {updateOverlay}
+      {ownerModal}
+    </div>
+  );
+}

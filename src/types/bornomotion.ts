@@ -1,0 +1,657 @@
+export type UILanguage = 'bn' | 'en' | 'hi' | 'ur' | 'ne';
+
+export interface OwnerBootstrapState {
+  completed: boolean;
+  ownerEmail: string;
+  ownerUid?: string;
+  bootstrappedAt?: string;
+  lastLoginAt?: string;
+}
+
+export interface OwnerAuditLog {
+  id: string;
+  timestamp: string;
+  actorUid: string;
+  actorEmail: string;
+  event:
+    | 'bootstrap_completed'
+    | 'bootstrap_rejected'
+    | 'owner_login'
+    | 'admin_login'
+    | 'login_rejected'
+    | 'admin_created'
+    | 'admin_updated'
+    | 'admin_revoked'
+    | 'owner_email_changed'
+    | 'key_rotated'
+    | 'update_published'
+    | 'update_disabled'
+    | 'update_rolled_back';
+  detail: string;
+}
+
+export type BengaliFontFamily =
+  | 'Noto Sans Bengali'
+  | 'Hind Siliguri'
+  | 'Anek Bangla'
+  | 'Tiro Bangla';
+
+export type ProjectType =
+  | 'bornomotion-scenes'
+  | 'html-css-js'
+  | 'react'
+  | 'remotion'
+  | 'canvas'
+  | 'svg'
+  | 'static-page';
+
+export type AspectRatio = '9:16' | '16:9' | '1:1' | '4:5';
+
+export type DurationPreset =
+  | '15s'
+  | '30s'
+  | '45s'
+  | '60s'
+  | '90s'
+  | '2m'
+  | '3m'
+  | '5m'
+  | '10m';
+
+export type ContentLanguage = 'Bengali' | 'English' | 'Bengali+English';
+
+export type ProjectTheme =
+  | 'Auto'
+  | 'Religious'
+  | 'Tech'
+  | 'Motivational'
+  | 'Creative'
+  | 'Emotional'
+  | 'Food'
+  | 'Education'
+  | 'Story'
+  | 'Health'
+  | 'Advertisement';
+
+export type CameraMotion =
+  | 'static'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'drift-up'
+  | 'kinetic-pulse';
+
+export type CaptionStyle =
+  | 'default'
+  | 'word-highlight'
+  | 'soft-slide-up'
+  | 'caption-box';
+
+export type CaptionAlign = 'left' | 'center' | 'right';
+
+export type MusicStyle =
+  | 'none'
+  | 'nature'
+  | 'ambient-pad'
+  | 'cinematic-drone'
+  | 'rain'
+  | 'night-crickets'
+  | 'ocean'
+  | 'forest'
+  | 'soft-hum'
+  | 'deep-space'
+  | 'calm-strings-pad';
+
+export type NarrationProviderId = 'none' | 'elevenlabs' | 'cartesia';
+
+export interface SceneItem {
+  id: string;
+  title: string;
+  durationSec: number;
+  narration: string;
+  onScreenText: string;
+  subtitleText: string;
+  camera: CameraMotion;
+  visualPrompt: string;
+  backgroundType: 'gradient' | 'solid' | 'image' | 'video-frame';
+  backgroundColor: string;
+  accentColor?: string;
+  mediaDataUrl?: string;
+  transition: 'fade' | 'slide' | 'cut' | 'zoom';
+}
+
+export interface ProjectVisualSettings {
+  title: string;
+  topic: string;
+  aspectRatio: AspectRatio;
+  fps: 24 | 30;
+  primaryColor: string;
+  secondaryGoldColor: string;
+  backgroundColor: string;
+  textColor: string;
+  accentColor: string;
+  highlightColor: string;
+  autoColorPalette: boolean;
+  captionEnabled: boolean;
+  captionSize: number;
+  captionBackground: string;
+  captionTextColor: string;
+  captionStyle: CaptionStyle;
+  captionAlign: CaptionAlign;
+  endCardEnabled: boolean;
+  endCardText: string;
+  endCardDurationSec: number;
+  logoDataUrl?: string;
+  logoPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  fontFamily: BengaliFontFamily | 'Amiri' | 'Plus Jakarta Sans';
+}
+
+export interface ProjectAudioSettings {
+  narrationProvider: NarrationProviderId;
+  voiceId: string;
+  voiceModel: string;
+  voiceoverDataUrl?: string;
+  voiceoverFileName?: string;
+  musicStyle: MusicStyle;
+  musicDataUrl?: string;
+  musicFileName?: string;
+  musicVolume: number;
+  sfxVolume: number;
+  autoSfx: boolean;
+  fadeOutEnabled: boolean;
+  fadeStartSec: number;
+}
+
+export interface ProjectFile {
+  path: string;
+  content: string;
+  language:
+    | 'html'
+    | 'css'
+    | 'javascript'
+    | 'typescript'
+    | 'tsx'
+    | 'jsx'
+    | 'json'
+    | 'svg'
+    | 'srt'
+    | 'markdown'
+    | 'asset';
+  isBinaryDataUrl?: boolean;
+  mimeType?: string;
+  sizeBytes?: number;
+}
+
+export interface ProjectCheckpoint {
+  id: string;
+  createdAt: string;
+  label: string;
+  author: 'user' | 'agent' | 'system';
+  summary: string;
+  diffSummary?: string;
+  snapshot: {
+    projectType: ProjectType;
+    entryFile: string;
+    scenes: SceneItem[];
+    files: ProjectFile[];
+    visual: ProjectVisualSettings;
+    audio: ProjectAudioSettings;
+  };
+}
+
+export interface ImportMetadata {
+  sourceType: 'paste' | 'file' | 'zip' | 'github' | 'url' | 'ai-code' | 'prompt' | 'template' | 'tool';
+  sourceOrigin?: string;
+  detectedFramework: string;
+  isStaticContent: boolean;
+  dependencies: Record<string, string>;
+  warnings: string[];
+  licenseNotice?: string;
+}
+
+export interface BornoProject {
+  id: string;
+  name: string;
+  description: string;
+  projectType: ProjectType;
+  entryFile: string;
+  theme: ProjectTheme;
+  language: ContentLanguage;
+  createdAt: string;
+  updatedAt: string;
+  visual: ProjectVisualSettings;
+  audio: ProjectAudioSettings;
+  scenes: SceneItem[];
+  files: ProjectFile[];
+  checkpoints: ProjectCheckpoint[];
+  importMeta?: ImportMetadata;
+  isUserTemplate?: boolean;
+}
+
+export interface ProjectTemplate {
+  id: string;
+  name: string;
+  nameBn: string;
+  description: string;
+  descriptionBn: string;
+  theme: ProjectTheme;
+  aspectRatio: AspectRatio;
+  projectType: ProjectType;
+  entryFile: string;
+  visual: ProjectVisualSettings;
+  audio: ProjectAudioSettings;
+  scenes: SceneItem[];
+  files: ProjectFile[];
+}
+
+export type ProviderProtocol =
+  | 'gemini-native'
+  | 'openai-compatible'
+  | 'anthropic-compatible'
+  | 'custom';
+
+export interface ProviderCapabilities {
+  text: boolean;
+  vision: boolean;
+  toolCalling: boolean;
+  jsonOutput: boolean;
+  reasoning: boolean;
+  imageAudioVideo: boolean;
+  contextLength: number;
+  maxOutput: number;
+}
+
+export interface KeyPoolEntry {
+  id: string;
+  label: string;
+  maskedKey: string;
+  priority: number;
+  enabled: boolean;
+  status: 'active' | 'rate_limited' | 'auth_error' | 'quota_exceeded' | 'disabled';
+  lastUsedAt?: string;
+  lastError?: string;
+}
+
+export type ErrorClassification =
+  | '429_rate_limit'
+  | '401_403_auth'
+  | '402_quota'
+  | '5xx_server'
+  | 'timeout'
+  | 'network'
+  | 'invalid_request';
+
+export interface ProviderConfig {
+  id: string;
+  name: string;
+  protocol: ProviderProtocol;
+  baseUrl: string;
+  docsUrl: string;
+  apiVersion?: string;
+  modelId: string;
+  availableModels: string[];
+  customHeaders?: Record<string, string>;
+  enabled: boolean;
+  priority: number;
+  isServerManaged?: boolean;
+  serverKeyConfigured?: boolean;
+  keyPool: KeyPoolEntry[];
+  capabilities: ProviderCapabilities;
+  health: 'unknown' | 'healthy' | 'degraded' | 'error';
+  lastLatencyMs?: number;
+  lastCheckedAt?: string;
+  lastError?: string;
+  lastErrorClass?: ErrorClassification;
+  quotaNote?: string;
+}
+
+export interface NarrationCredentialsState {
+  elevenlabs: {
+    configured: boolean;
+    maskedKey: string;
+    defaultVoiceId: string;
+    defaultModelId: string;
+    lastVerifiedAt?: string;
+    status: 'unconfigured' | 'verified' | 'error';
+  };
+  cartesia: {
+    configured: boolean;
+    maskedKey: string;
+    defaultVoiceId: string;
+    defaultModelId: string;
+    lastVerifiedAt?: string;
+    status: 'unconfigured' | 'verified' | 'error';
+  };
+}
+
+export type AgentRole =
+  | 'orchestrator'
+  | 'research'
+  | 'script'
+  | 'storyboard'
+  | 'coding'
+  | 'design'
+  | 'animation'
+  | 'audio'
+  | 'debugging'
+  | 'qa';
+
+export type TaskStatus =
+  | 'queued'
+  | 'planning'
+  | 'running'
+  | 'waiting'
+  | 'rendering'
+  | 'verifying'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export type AgentToolName =
+  | 'inspect_project'
+  | 'list_files'
+  | 'read_file'
+  | 'write_file'
+  | 'patch_file'
+  | 'validate_code'
+  | 'install_dependency'
+  | 'run_build'
+  | 'render_preview'
+  | 'render_video'
+  | 'inspect_media'
+  | 'read_logs'
+  | 'create_checkpoint';
+
+export interface AgentStepLog {
+  id: string;
+  timestamp: string;
+  agent: AgentRole;
+  tool?: AgentToolName;
+  providerId: string;
+  modelId: string;
+  status: TaskStatus;
+  message: string;
+  detail?: string;
+  filesChanged?: string[];
+  diffPreview?: string;
+}
+
+export interface AgentTaskPlan {
+  taskId: string;
+  topic: string;
+  summary: string;
+  estimatedDurationSec: number;
+  aspectRatio: AspectRatio;
+  language: ContentLanguage;
+  theme: ProjectTheme;
+  steps: {
+    id: string;
+    agent: AgentRole;
+    title: string;
+    description: string;
+    status: 'pending' | 'running' | 'done' | 'failed';
+  }[];
+  proposedScenes: SceneItem[];
+}
+
+export type LicensePlanType =
+  | 'trial'
+  | '7d'
+  | '30d'
+  | '90d'
+  | '1y'
+  | 'lifetime'
+  | 'custom';
+
+export type LicenseStatus = 'active' | 'inactive' | 'expired' | 'suspended' | 'revoked';
+
+export type LicenseKeyScope = 'user' | 'admin_grant';
+
+export interface FeaturePermissions {
+  aiVideoStudio: boolean;
+  codeImportAutoPreview: boolean;
+  aiAgents: boolean;
+  voiceoverStudio: boolean;
+  animationStudio: boolean;
+  advancedRendering: boolean;
+  exportQuality: boolean;
+  premiumTools: boolean;
+}
+
+export interface LicenseDeviceRecord {
+  deviceId: string;
+  deviceLabel: string;
+  userId?: string;
+  status?: 'active' | 'revoked';
+  activatedAt: string;
+  lastSeenAt: string;
+}
+
+export interface LicenseRecord {
+  id: string;
+  /** Plaintext key is NEVER persisted in Firestore/server storage; only returned once on generation */
+  key?: string;
+  licenseKeyHash: string;
+  licenseKeyMasked: string;
+  keyScope: LicenseKeyScope;
+  userId?: string;
+  assignedEmail?: string;
+  label: string;
+  assignedTo?: string;
+  plan: LicensePlanType;
+  status: LicenseStatus;
+  createdAt: string;
+  activatedAt?: string | null;
+  expiresAt: string | null; // null = lifetime
+  maxDevices: number;
+  devices: LicenseDeviceRecord[];
+  permissions: FeaturePermissions;
+  notes?: string;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: 'owner' | 'admin';
+  adminKeyHash: string;
+  active: boolean;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LicenseActivityLog {
+  id: string;
+  timestamp: string;
+  licenseId: string;
+  licenseKeyMasked: string;
+  userId?: string;
+  action:
+    | 'generated'
+    | 'activated'
+    | 'deactivated'
+    | 'validated'
+    | 'suspended'
+    | 'revoked'
+    | 'renewed'
+    | 'reactivated'
+    | 'device_reset'
+    | 'permissions_updated'
+    | 'renewal_requested'
+    | 'rejected';
+  deviceId?: string;
+  detail: string;
+}
+
+export interface LicenseRenewalRequest {
+  id: string;
+  licenseKeyMasked: string;
+  licenseId?: string;
+  deviceId: string;
+  requestedPlan: LicensePlanType;
+  message: string;
+  createdAt: string;
+  status: 'pending' | 'approved' | 'dismissed';
+}
+
+export interface ClientLicenseState {
+  activated: boolean;
+  licenseId?: string;
+  licenseKey: string;
+  licenseKeyMasked?: string;
+  keyScope?: LicenseKeyScope;
+  plan?: LicensePlanType;
+  status?: LicenseStatus;
+  expiresAt?: string | null;
+  maxDevices?: number;
+  devices?: LicenseDeviceRecord[];
+  permissions?: FeaturePermissions;
+  lastValidatedAt?: string;
+  offlineLeaseToken?: string;
+  offlineLeaseUntil?: string;
+  offlineGraceMode?: boolean;
+  errorCode?:
+    | 'invalid'
+    | 'inactive'
+    | 'expired'
+    | 'suspended'
+    | 'revoked'
+    | 'device_limit_reached'
+    | 'user_mismatch'
+    | 'network';
+  errorMessage?: string;
+}
+
+export interface AppSettings {
+  uiLanguage: UILanguage;
+  preferredBengaliFont: BengaliFontFamily;
+  autoRepairOnImportError: boolean;
+  failoverEnabled: boolean;
+  primaryProviderId: string;
+  lastUsedProviderId: string;
+}
+
+export interface CodeDiagnostic {
+  file: string;
+  line?: number;
+  column?: number;
+  message: string;
+  severity: 'error' | 'warning';
+}
+
+export interface BundledPreviewResult {
+  ok: boolean;
+  projectType: ProjectType;
+  entryFile: string;
+  detectedFramework: string;
+  isStaticContent: boolean;
+  dependencies: Record<string, string>;
+  durationSec: number;
+  fps: number;
+  width: number;
+  height: number;
+  sandboxHtml: string;
+  diagnostics: CodeDiagnostic[];
+  warnings: string[];
+}
+
+export type AppReleaseStatus = 'draft' | 'published' | 'disabled' | 'archived';
+export type UpdateChannel = 'stable' | 'beta';
+
+export interface AppReleaseRecord {
+  id: string;
+  versionName: string;
+  versionCode: number;
+  channel: UpdateChannel;
+  apkUrl: string;
+  hostedApkFileName?: string;
+  apkSizeBytes: number;
+  sha256: string;
+  signingCertSha256: string;
+  releaseDate: string;
+  changelog: string;
+  minSupportedVersionCode: number;
+  mandatory: boolean;
+  status: AppReleaseStatus;
+  isActiveManifest: boolean;
+  verified: boolean;
+  verifiedAt?: string;
+  verificationNotes?: string;
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicUpdateManifest {
+  releaseId: string;
+  versionName: string;
+  versionCode: number;
+  channel: UpdateChannel;
+  apkUrl: string;
+  apkSizeBytes: number;
+  sha256: string;
+  signingCertSha256: string;
+  releaseDate: string;
+  changelog: string;
+  minSupportedVersionCode: number;
+  mandatory: boolean;
+}
+
+export interface UpdateCheckResponse {
+  checkedAt: string;
+  currentVersionCode: number;
+  currentVersionName: string;
+  latestVersionCode: number;
+  latestVersionName: string;
+  updateAvailable: boolean;
+  mandatoryEffective: boolean;
+  belowMinSupported: boolean;
+  manifest: PublicUpdateManifest | null;
+}
+
+export type UpdateDownloadStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up_to_date'
+  | 'downloading'
+  | 'paused'
+  | 'verifying'
+  | 'ready_to_install'
+  | 'needs_permission'
+  | 'installing'
+  | 'error';
+
+export interface UpdateDownloadProgress {
+  status: UpdateDownloadStatus;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  filePath?: string;
+  errorMessage?: string;
+  canResume?: boolean;
+}
+
+export interface UpdateVerificationResult {
+  valid: boolean;
+  sha256Match: boolean;
+  certMatch: boolean;
+  packageMatch: boolean;
+  versionAllowed: boolean;
+  actualSha256?: string;
+  actualCertSha256?: string;
+  expectedCertSha256?: string;
+  errorCode?:
+    | 'sha256_mismatch'
+    | 'cert_mismatch'
+    | 'package_mismatch'
+    | 'downgrade_blocked'
+    | 'file_missing'
+    | 'permission_denied'
+    | 'invalid_apk';
+  reason?: string;
+}
+

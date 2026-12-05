@@ -1,0 +1,271 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized BornoMotion owner or delegated admin record. Admin keys and user license keys are strictly separated.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin"] },
+        "adminKeyHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "adminKeyHash", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "LicenseDocument": {
+      "title": "LicenseDocument",
+      "description": "Hashed BornoMotion license key record. Plaintext license keys are never stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "licenseId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "licenseKeyHash": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "licenseKeyMasked": { "type": "string", "minLength": 6, "maxLength": 64 },
+        "keyScope": { "type": "string", "enum": ["user", "admin_grant"] },
+        "userId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "assignedName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "assignedEmail": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "licenseType": { "type": "string", "enum": ["trial", "7d", "30d", "90d", "1y", "lifetime", "custom"] },
+        "status": { "type": "string", "enum": ["active", "inactive", "expired", "suspended", "revoked"] },
+        "deviceLimit": { "type": "integer" },
+        "activeDeviceCount": { "type": "integer" },
+        "allowedFeatures": { "type": "object" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "licenseId",
+        "licenseKeyHash",
+        "licenseKeyMasked",
+        "keyScope",
+        "userId",
+        "label",
+        "licenseType",
+        "status",
+        "deviceLimit",
+        "activeDeviceCount",
+        "allowedFeatures",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserRecord": {
+      "title": "UserRecord",
+      "description": "Studio user profile linked to an activated license.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "activeLicenseId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "activeLicenseId", "status", "createdAt", "updatedAt"]
+    },
+    "DeviceRecord": {
+      "title": "DeviceRecord",
+      "description": "Authorized device activation bound to a specific licenseId and userId.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "licenseId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "licenseId", "userId", "deviceLabel", "status", "activatedAt", "lastSeenAt", "updatedAt"]
+    },
+    "LicenseLogRecord": {
+      "title": "LicenseLogRecord",
+      "description": "Immutable audit log entry for license lifecycle events.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "licenseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "licenseKeyMasked": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "userId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "deviceId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "generated",
+            "activated",
+            "deactivated",
+            "validated",
+            "suspended",
+            "revoked",
+            "renewed",
+            "reactivated",
+            "device_reset",
+            "permissions_updated",
+            "renewal_requested",
+            "rejected"
+          ]
+        },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "licenseId", "licenseKeyMasked", "userId", "action", "detail", "actorUid", "createdAt"]
+    },
+    "LicensePlanRecord": {
+      "title": "LicensePlanRecord",
+      "description": "Configurable license duration plans (trial, 7d, 30d, 90d, 1y, lifetime, custom).",
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string", "enum": ["trial", "7d", "30d", "90d", "1y", "lifetime", "custom"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "durationDays": { "type": "integer" },
+        "isLifetime": { "type": "boolean" },
+        "defaultDeviceLimit": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planId", "name", "durationDays", "isLifetime", "defaultDeviceLimit", "active", "updatedAt"]
+    },
+    "AppSettingsRecord": {
+      "title": "AppSettingsRecord",
+      "description": "Owner-controlled BornoMotion license & security settings.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ownerEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "appCheckEnforced": { "type": "boolean" },
+        "allowOfflineGraceHours": { "type": "integer" },
+        "strictUserBinding": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingId", "ownerName", "ownerEmail", "appCheckEnforced", "allowOfflineGraceHours", "strictUserBinding", "updatedByUid", "updatedAt"]
+    },
+    "OwnerAuditLogRecord": {
+      "title": "OwnerAuditLogRecord",
+      "description": "Immutable owner security, bootstrap, login history, and admin governance audit trail.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": {
+          "type": "string",
+          "enum": [
+            "owner_bootstrap",
+            "owner_login",
+            "owner_login_blocked",
+            "owner_email_changed",
+            "admin_created",
+            "admin_suspended",
+            "admin_activated",
+            "admin_revoked",
+            "key_rotated",
+            "update_published",
+            "update_disabled",
+            "update_rolled_back"
+          ]
+        },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "targetEmail": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "action", "actorUid", "actorEmail", "targetEmail", "detail", "createdAt"]
+    },
+    "AppReleaseRecord": {
+      "title": "AppReleaseRecord",
+      "description": "Verified BornoMotion Android APK release manifest for secure in-app auto-updates.",
+      "type": "object",
+      "properties": {
+        "releaseId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "versionCode": { "type": "integer" },
+        "channel": { "type": "string", "enum": ["stable", "beta"] },
+        "apkUrl": { "type": "string", "minLength": 8, "maxLength": 500 },
+        "apkSizeBytes": { "type": "integer" },
+        "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "signingCertSha256": { "type": "string", "minLength": 64, "maxLength": 95 },
+        "releaseDate": { "type": "string", "format": "date-time" },
+        "changelog": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "minSupportedVersionCode": { "type": "integer" },
+        "mandatory": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published", "disabled", "archived"] },
+        "isActiveManifest": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "releaseId",
+        "versionName",
+        "versionCode",
+        "channel",
+        "apkUrl",
+        "apkSizeBytes",
+        "sha256",
+        "signingCertSha256",
+        "releaseDate",
+        "changelog",
+        "minSupportedVersionCode",
+        "mandatory",
+        "status",
+        "isActiveManifest",
+        "verified",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Owner and delegated admin records. Strictly editable only by project owner FOYSAL AHAMAD (foysalahamad102@gmail.com)."
+    },
+    "/licenses/{licenseId}": {
+      "schema": { "$ref": "#/entities/LicenseDocument" },
+      "description": "Hashed user/admin license keys, expiration, device limit, and feature permissions."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserRecord" },
+      "description": "User records with strict PII isolation (owner or admin read only)."
+    },
+    "/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceRecord" },
+      "description": "Registered device activations linked to licenses and users."
+    },
+    "/license_logs/{logId}": {
+      "schema": { "$ref": "#/entities/LicenseLogRecord" },
+      "description": "Immutable license activity audit trail."
+    },
+    "/license_plans/{planId}": {
+      "schema": { "$ref": "#/entities/LicensePlanRecord" },
+      "description": "Configured license plans and durations."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettingsRecord" },
+      "description": "Global application licensing & security settings."
+    },
+    "/owner_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/OwnerAuditLogRecord" },
+      "description": "Immutable owner security, login history, and admin governance audit logs."
+    },
+    "/app_releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppReleaseRecord" },
+      "description": "Verified Android APK update manifests managed strictly by Owner or approved Admins."
+    }
+  }
+}

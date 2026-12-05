@@ -1,0 +1,643 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmailUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Project Owner identity: FOYSAL AHAMAD (foysalahamad102@gmail.com)
+    function isProjectOwner() {
+      return isVerifiedEmailUser() && request.auth.token.email == 'foysalahamad102@gmail.com';
+    }
+
+    function isAdmin() {
+      return isProjectOwner() || (
+        isVerifiedEmailUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidFeatureMap(m) {
+      return m is map &&
+        m.keys().hasAll([
+          'aiVideoStudio',
+          'codeImportAutoPreview',
+          'aiAgents',
+          'voiceoverStudio',
+          'animationStudio',
+          'advancedRendering',
+          'exportQuality',
+          'premiumTools'
+        ]) &&
+        m.keys().hasOnly([
+          'aiVideoStudio',
+          'codeImportAutoPreview',
+          'aiAgents',
+          'voiceoverStudio',
+          'animationStudio',
+          'advancedRendering',
+          'exportQuality',
+          'premiumTools'
+        ]) &&
+        m.aiVideoStudio is bool &&
+        m.codeImportAutoPreview is bool &&
+        m.aiAgents is bool &&
+        m.voiceoverStudio is bool &&
+        m.animationStudio is bool &&
+        m.advancedRendering is bool &&
+        m.exportQuality is bool &&
+        m.premiumTools is bool;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'adminKeyHash',
+          'active',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'adminKeyHash',
+          'active',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['owner', 'admin'] &&
+        data.adminKeyHash is string && data.adminKeyHash.size() >= 16 && data.adminKeyHash.size() <= 128 &&
+        data.active is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLicenseRecord(data) {
+      return data.keys().hasAll([
+          'licenseId',
+          'licenseKeyHash',
+          'licenseKeyMasked',
+          'keyScope',
+          'userId',
+          'label',
+          'licenseType',
+          'status',
+          'deviceLimit',
+          'activeDeviceCount',
+          'allowedFeatures',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'licenseId',
+          'licenseKeyHash',
+          'licenseKeyMasked',
+          'keyScope',
+          'userId',
+          'assignedName',
+          'assignedEmail',
+          'label',
+          'licenseType',
+          'status',
+          'deviceLimit',
+          'activeDeviceCount',
+          'allowedFeatures',
+          'createdByUid',
+          'createdAt',
+          'activatedAt',
+          'expiresAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.licenseId) &&
+        data.licenseKeyHash is string && data.licenseKeyHash.size() >= 32 && data.licenseKeyHash.size() <= 128 &&
+        data.licenseKeyMasked is string && data.licenseKeyMasked.size() >= 6 && data.licenseKeyMasked.size() <= 64 &&
+        data.keyScope in ['user', 'admin_grant'] &&
+        data.userId is string && data.userId.size() <= 128 &&
+        (!('assignedName' in data) || (data.assignedName is string && data.assignedName.size() <= 120)) &&
+        (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 200)) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.licenseType in ['trial', '7d', '30d', '90d', '1y', 'lifetime', 'custom'] &&
+        data.status in ['active', 'inactive', 'expired', 'suspended', 'revoked'] &&
+        data.deviceLimit is int && data.deviceLimit >= 1 && data.deviceLimit <= 100 &&
+        data.activeDeviceCount is int && data.activeDeviceCount >= 0 && data.activeDeviceCount <= 100 &&
+        isValidFeatureMap(data.allowedFeatures) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        (!('activatedAt' in data) || data.activatedAt == null || data.activatedAt is timestamp) &&
+        (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserRecord(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'activeLicenseId',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'activeLicenseId',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.activeLicenseId is string && data.activeLicenseId.size() <= 128 &&
+        data.status in ['active', 'suspended'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeviceRecord(data) {
+      return data.keys().hasAll([
+          'deviceId',
+          'licenseId',
+          'userId',
+          'deviceLabel',
+          'status',
+          'activatedAt',
+          'lastSeenAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'deviceId',
+          'licenseId',
+          'userId',
+          'deviceLabel',
+          'status',
+          'activatedAt',
+          'lastSeenAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.deviceId) &&
+        isValidId(data.licenseId) &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 120 &&
+        data.status in ['active', 'revoked'] &&
+        data.activatedAt is timestamp &&
+        data.lastSeenAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLicenseLog(data) {
+      return data.keys().hasAll([
+          'logId',
+          'licenseId',
+          'licenseKeyMasked',
+          'userId',
+          'action',
+          'detail',
+          'actorUid',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId',
+          'licenseId',
+          'licenseKeyMasked',
+          'userId',
+          'deviceId',
+          'action',
+          'detail',
+          'actorUid',
+          'createdAt'
+        ]) &&
+        isValidId(data.logId) &&
+        data.licenseId is string && data.licenseId.size() >= 1 && data.licenseId.size() <= 128 &&
+        data.licenseKeyMasked is string && data.licenseKeyMasked.size() >= 1 && data.licenseKeyMasked.size() <= 64 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+        data.action in [
+          'generated',
+          'activated',
+          'deactivated',
+          'validated',
+          'suspended',
+          'revoked',
+          'renewed',
+          'reactivated',
+          'device_reset',
+          'permissions_updated',
+          'renewal_requested',
+          'rejected'
+        ] &&
+        data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLicensePlan(data) {
+      return data.keys().hasAll([
+          'planId',
+          'name',
+          'durationDays',
+          'isLifetime',
+          'defaultDeviceLimit',
+          'active',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'planId',
+          'name',
+          'durationDays',
+          'isLifetime',
+          'defaultDeviceLimit',
+          'active',
+          'updatedAt'
+        ]) &&
+        data.planId in ['trial', '7d', '30d', '90d', '1y', 'lifetime', 'custom'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 64 &&
+        data.durationDays is int && data.durationDays >= 0 && data.durationDays <= 36500 &&
+        data.isLifetime is bool &&
+        data.defaultDeviceLimit is int && data.defaultDeviceLimit >= 1 && data.defaultDeviceLimit <= 100 &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+          'settingId',
+          'ownerName',
+          'ownerEmail',
+          'appCheckEnforced',
+          'allowOfflineGraceHours',
+          'strictUserBinding',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'settingId',
+          'ownerName',
+          'ownerEmail',
+          'appCheckEnforced',
+          'allowOfflineGraceHours',
+          'strictUserBinding',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        isValidId(data.settingId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 200 &&
+        data.appCheckEnforced is bool &&
+        data.allowOfflineGraceHours is int && data.allowOfflineGraceHours >= 0 && data.allowOfflineGraceHours <= 168 &&
+        data.strictUserBinding is bool &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOwnerAuditLog(data) {
+      return data.keys().hasAll([
+          'logId',
+          'action',
+          'actorUid',
+          'actorEmail',
+          'targetEmail',
+          'detail',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId',
+          'action',
+          'actorUid',
+          'actorEmail',
+          'targetEmail',
+          'detail',
+          'createdAt'
+        ]) &&
+        isValidId(data.logId) &&
+        data.action in [
+          'owner_bootstrap',
+          'owner_login',
+          'owner_login_blocked',
+          'owner_email_changed',
+          'admin_created',
+          'admin_suspended',
+          'admin_activated',
+          'admin_revoked',
+          'key_rotated',
+          'update_published',
+          'update_disabled',
+          'update_rolled_back'
+        ] &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200 &&
+        data.targetEmail is string && data.targetEmail.size() <= 200 &&
+        data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAppRelease(data) {
+      return data.keys().hasAll([
+          'releaseId',
+          'versionName',
+          'versionCode',
+          'channel',
+          'apkUrl',
+          'apkSizeBytes',
+          'sha256',
+          'signingCertSha256',
+          'releaseDate',
+          'changelog',
+          'minSupportedVersionCode',
+          'mandatory',
+          'status',
+          'isActiveManifest',
+          'verified',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'releaseId',
+          'versionName',
+          'versionCode',
+          'channel',
+          'apkUrl',
+          'apkSizeBytes',
+          'sha256',
+          'signingCertSha256',
+          'releaseDate',
+          'changelog',
+          'minSupportedVersionCode',
+          'mandatory',
+          'status',
+          'isActiveManifest',
+          'verified',
+          'createdByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.releaseId) &&
+        data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 32 &&
+        data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 100000000 &&
+        data.channel in ['stable', 'beta'] &&
+        data.apkUrl is string && data.apkUrl.size() >= 8 && data.apkUrl.size() <= 500 &&
+        data.apkUrl.matches('^https://.*') &&
+        data.apkSizeBytes is int && data.apkSizeBytes >= 1 && data.apkSizeBytes <= 1073741824 &&
+        data.sha256 is string && data.sha256.size() == 64 && data.sha256.matches('^[a-f0-9]{64}$') &&
+        data.signingCertSha256 is string && data.signingCertSha256.size() >= 64 && data.signingCertSha256.size() <= 95 &&
+        data.releaseDate is string && data.releaseDate.size() >= 8 && data.releaseDate.size() <= 64 &&
+        data.changelog is string && data.changelog.size() >= 1 && data.changelog.size() <= 2000 &&
+        data.minSupportedVersionCode is int && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= data.versionCode &&
+        data.mandatory is bool &&
+        data.status in ['draft', 'published', 'disabled', 'archived'] &&
+        data.isActiveManifest is bool &&
+        data.verified is bool &&
+        (data.status != 'published' || data.verified == true) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, create, update, delete: if false;
+    }
+
+    // 1. Admins: ONLY Project Owner (FOYSAL AHAMAD) can manage admins. No self-promotion.
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isProjectOwner() || (isVerifiedEmailUser() && request.auth.uid == adminId));
+      allow list: if isProjectOwner();
+      allow create: if isProjectOwner() &&
+        isValidId(adminId) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == adminId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isProjectOwner() &&
+        isValidId(adminId) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'adminKeyHash', 'active', 'updatedAt']);
+      allow delete: if isProjectOwner() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+
+    // 2. Licenses: Server / Admin writes only; users can only read their own bound license.
+    match /licenses/{licenseId} {
+      allow get: if isValidId(licenseId) && (isAdmin() || (isVerifiedEmailUser() && existing().userId == request.auth.uid));
+      allow list: if isProjectOwner() || (isVerifiedEmailUser() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() &&
+        isValidId(licenseId) &&
+        isValidLicenseRecord(incoming()) &&
+        incoming().licenseId == licenseId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(licenseId) &&
+        isValidLicenseRecord(incoming()) &&
+        incoming().licenseId == existing().licenseId &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'userId',
+          'assignedName',
+          'assignedEmail',
+          'label',
+          'licenseType',
+          'status',
+          'deviceLimit',
+          'activeDeviceCount',
+          'allowedFeatures',
+          'activatedAt',
+          'expiresAt',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(licenseId);
+    }
+
+    // 3. Users: PII isolated to owner of profile or verified Admin. No role elevation fields allowed.
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isVerifiedEmailUser() && request.auth.uid == userId));
+      allow list: if isProjectOwner() || (isVerifiedEmailUser() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedEmailUser() &&
+        isValidId(userId) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        isValidUserRecord(incoming(), userId) &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmailUser() &&
+        isValidId(userId) &&
+        isValidUserRecord(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeLicenseId', 'status', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == userId &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isProjectOwner() && isValidId(userId);
+    }
+
+    // 4. Devices: Bound to a valid license; users can view their own devices, admins manage all.
+    match /devices/{deviceId} {
+      allow get: if isValidId(deviceId) && (isAdmin() || (isVerifiedEmailUser() && existing().userId == request.auth.uid));
+      allow list: if isProjectOwner() || (isVerifiedEmailUser() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() &&
+        isValidId(deviceId) &&
+        isValidDeviceRecord(incoming()) &&
+        incoming().deviceId == deviceId &&
+        exists(/databases/$(database)/documents/licenses/$(incoming().licenseId)) &&
+        incoming().activatedAt == request.time &&
+        incoming().lastSeenAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(deviceId) &&
+        isValidDeviceRecord(incoming()) &&
+        incoming().deviceId == existing().deviceId &&
+        incoming().licenseId == existing().licenseId &&
+        incoming().activatedAt == existing().activatedAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'deviceLabel', 'status', 'lastSeenAt', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(deviceId);
+    }
+
+    // 5. License Logs: Immutable audit history (create by Admin, read by Admin/Owner, never edited or deleted).
+    match /license_logs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || (isVerifiedEmailUser() && existing().userId == request.auth.uid));
+      allow list: if isProjectOwner() || (isVerifiedEmailUser() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() &&
+        isValidId(logId) &&
+        isValidLicenseLog(incoming()) &&
+        incoming().logId == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 6. License Plans: Signed-in read of active plans, Admin write.
+    match /license_plans/{planId} {
+      allow get: if isValidId(planId) && isSignedIn();
+      allow list: if isProjectOwner() || (isSignedIn() && resource.data.active == true);
+      allow create, update: if isAdmin() &&
+        isValidId(planId) &&
+        isValidLicensePlan(incoming()) &&
+        incoming().planId == planId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isProjectOwner() && isValidId(planId);
+    }
+
+    // 7. App Settings: Project Owner (FOYSAL AHAMAD) write, Admin read.
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isProjectOwner();
+      allow create, update: if isProjectOwner() &&
+        isValidId(settingId) &&
+        isValidAppSettings(incoming()) &&
+        incoming().settingId == settingId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 8. Owner Audit Logs: Strictly Owner-only read/create, immutable (never updated or deleted).
+    match /owner_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isProjectOwner();
+      allow list: if isProjectOwner();
+      allow create: if isProjectOwner() &&
+        isValidId(logId) &&
+        isValidOwnerAuditLog(incoming()) &&
+        incoming().logId == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 9. App Releases: Strictly Admin/Owner writable, HTTPS & verified release enforcement, scoped reads.
+    match /app_releases/{releaseId} {
+      allow get: if isValidId(releaseId) && (isAdmin() || (isSignedIn() && existing().status == 'published'));
+      allow list: if isProjectOwner() || isAdmin() || (isSignedIn() && resource.data.status == 'published');
+      allow create: if isAdmin() &&
+        isValidId(releaseId) &&
+        isValidAppRelease(incoming()) &&
+        incoming().releaseId == releaseId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(releaseId) &&
+        isValidAppRelease(incoming()) &&
+        incoming().releaseId == existing().releaseId &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'versionName',
+          'versionCode',
+          'channel',
+          'apkUrl',
+          'apkSizeBytes',
+          'sha256',
+          'signingCertSha256',
+          'releaseDate',
+          'changelog',
+          'minSupportedVersionCode',
+          'mandatory',
+          'status',
+          'isActiveManifest',
+          'verified',
+          'updatedAt'
+        ]);
+      allow delete: if isProjectOwner() && isValidId(releaseId);
+    }
+  }
+}

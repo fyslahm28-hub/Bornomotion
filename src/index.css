@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bm-bg-canvas: #06140f;
+  --bm-bg-surface: #0b1f18;
+  --bm-bg-elevated: #102a21;
+  --bm-border: rgba(52, 211, 153, 0.14);
+  --bm-border-strong: rgba(52, 211, 153, 0.28);
+  --bm-text-primary: #ecfdf5;
+  --bm-text-muted: #93b8aa;
+  --bm-mint: #34d399;
+  --bm-gold: #e5b84b;
+  --bm-font-bn: 'Noto Sans Bengali', 'Plus Jakarta Sans', sans-serif;
+}
+
+html,
+body {
+  background-color: var(--bm-bg-canvas);
+  color: var(--bm-text-primary);
+  font-family: var(--bm-font-bn);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html[lang="en"] body {
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', sans-serif;
+}
+
+html[lang="hi"] body,
+html[lang="ne"] body {
+  font-family: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
+}
+
+html[lang="ur"] body {
+  font-family: 'Noto Nastaliq Urdu', 'Amiri', 'Plus Jakarta Sans', serif;
+  line-height: 1.85;
+}
+
+html[dir="rtl"] .rtl-flip {
+  transform: scaleX(-1);
+}
+
+html[dir="rtl"] .font-mono-tabular,
+html[dir="rtl"] code,
+html[dir="rtl"] pre {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.headline-balance {
+  text-wrap: balance;
+}
+
+/* Custom subtle scrollbars for dark emerald studio */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(52, 211, 153, 0.2);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(52, 211, 153, 0.35);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+input,
+textarea,
+select {
+  scroll-margin-bottom: 120px;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}

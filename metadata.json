@@ -1,0 +1,6 @@
+{
+  "name": "BornoMotion",
+  "description": "Mobile-first Autonomous Code-to-Video AI Studio by Foysal Ahamad. Universal code import to instant video preview, multi-agent orchestration, and unified AI provider management.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

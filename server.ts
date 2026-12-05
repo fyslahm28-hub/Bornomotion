@@ -1,0 +1,1750 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import fs from 'fs';
+import { createServer as createViteServer } from 'vite';
+import type {
+  AppSettings,
+  BornoProject,
+  ProjectCheckpoint,
+  ProjectFile,
+  ProviderConfig,
+} from './src/types/bornomotion.ts';
+import { BUILTIN_TEMPLATES, DEFAULT_PROVIDERS } from './server/defaults.ts';
+import {
+  addEncryptedProviderKey,
+  getNarrationCredentialsState,
+  loadStore,
+  rotateEncryptedSecretsToActiveKey,
+  sanitizeProvidersForClient,
+  saveStore,
+} from './server/storage.ts';
+import { decryptSecret, encryptSecret, redactSecretsFromText } from './server/cryptoVault.ts';
+import {
+  discoverProviderModels,
+  generateWithUnifiedProvider,
+  validateExternalHttpsUrl,
+} from './server/providerManager.ts';
+import {
+  bundleProjectForSandbox,
+  parseRawPastedCodeToFiles,
+} from './server/codeEngine.ts';
+import {
+  fetchGitHubProjectFiles,
+  fetchPublicUrlSource,
+} from './server/importRoutes.ts';
+import {
+  runAudioToScenesOrSrt,
+  runAutoRepairCode,
+  runMasterOrchestratorPlan,
+  runTargetedProjectEdit,
+} from './server/orchestrator.ts';
+import {
+  OWNER_EMAIL,
+  activateLicenseForDevice,
+  adminDeleteLicense,
+  adminGenerateLicenses,
+  adminListLicenses,
+  adminRenewLicense,
+  adminResetDevices,
+  adminUpdateLicense,
+  adminUpdateRenewalRequestStatus,
+  appendOwnerAuditLog,
+  bootstrapOwnerWithFirebaseToken,
+  claimInitialAdminPasscode,
+  deactivateDeviceFromLicense,
+  getActiveOwnerEmail,
+  getAdminAuthStatus,
+  getPublicAdminStatus,
+  getServerSecurityConfigStatus,
+  issueAdminToken,
+  loginAdminPasscode,
+  ownerChangeOwnerEmail,
+  ownerManageAdminAccount,
+  submitRenewalRequest,
+  validateLicenseForDevice,
+  verifyAdminRequestAuth,
+  verifyFirebaseAdminIdToken,
+  verifyFirebaseAppCheckToken,
+  type AdminTokenClaims,
+} from './server/licenseService.ts';
+import {
+  appendUploadChunk,
+  getMp4RenderJob,
+  listDiagnosticLogs,
+  recordDiagnosticLog,
+  startMp4RenderJob,
+} from './server/renderService.ts';
+import {
+  attachUploadedApkToRelease,
+  createDraftRelease,
+  deleteUnpublishedRelease,
+  disableRelease,
+  getHostedApkStreamInfo,
+  getPublicUpdateCheck,
+  inspectApkBuffer,
+  listAllReleases,
+  publishRelease,
+  resolveSafeApkDiskPath,
+  rollbackToRelease,
+  sanitizeReleaseId,
+  updateDraftOrReleaseMetadata,
+  verifyReleaseIntegrity,
+} from './server/updateService.ts';
+
+async function startServer() {
+  const app = express();
+  const PORT = Number(process.env.PORT) || 3000;
+
+  // Startup security check & zero-downtime key rotation
+  const startupSec = getServerSecurityConfigStatus();
+  if (startupSec.isProduction && !startupSec.productionReady) {
+    console.error('[BornoMotion Security] Production configuration error:', startupSec.configErrors.join(' | '));
+  }
+  if (startupSec.encryptionConfigured && startupSec.encryptionValid && startupSec.previousKeysCount > 0) {
+    try {
+      const rot = rotateEncryptedSecretsToActiveKey();
+      if (rot.rotatedCount > 0 || rot.failedCount > 0) {
+        console.log(
+          `[BornoMotion Vault] Key rotation complete: rotated=${rot.rotatedCount}, failed=${rot.failedCount}, activeKey=${rot.activeFingerprint}`,
+        );
+      }
+    } catch (err) {
+      console.error(
+        '[BornoMotion Vault] Startup key rotation error:',
+        err instanceof Error ? err.message : 'Unknown error',
+      );
+    }
+  }
+
+  const requireProductionSecurityReady: express.RequestHandler = async (req, res, next) => {
+    const sec = getServerSecurityConfigStatus();
+    if (sec.isProduction && !sec.productionReady) {
+      return res.status(503).json({
+        error: `Setup Pending: ${sec.configErrors.join(' ')}`,
+        setupStatus: sec.setupStatus,
+        security: {
+          isProduction: sec.isProduction,
+          setupStatus: sec.setupStatus,
+          productionReady: sec.productionReady,
+          appCheckConfigured: sec.appCheckConfigured,
+          appCheckEnforced: sec.appCheckEnforced,
+          configErrors: sec.configErrors,
+          setupChecklist: sec.setupChecklist,
+        },
+      });
+    }
+
+    // In production, Firebase App Check attestation is strictly enforced with zero bypass
+    if (sec.isProduction) {
+      const appCheckToken = req.header('X-Firebase-AppCheck') || req.header('x-firebase-appcheck');
+      const verified = await verifyFirebaseAppCheckToken(appCheckToken);
+      if (!verified.valid) {
+        return res.status(401).json({
+          error: verified.reason || 'Unauthorized: Valid Firebase App Check token is required in production.',
+          appCheckRequired: true,
+        });
+      }
+    }
+
+    next();
+  };
+
+  // Allow Capacitor Android WebView origins & standard same-origin requests
+  const allowedOrigins = new Set([
+    'https://app.bornomotion.local',
+    'http://app.bornomotion.local',
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+  ]);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && (allowedOrigins.has(origin) || origin.startsWith('http://localhost:') || origin.startsWith('https://localhost:'))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range, X-File-Name, X-Firebase-AppCheck');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length, X-Content-Sha256');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '60mb' }));
+
+  // Health (sanitized public readiness — never exposes owner identity or secrets)
+  app.get('/api/health', (_req, res) => {
+    const sec = getServerSecurityConfigStatus();
+    res.json({
+      ok: true,
+      service: 'BornoMotion Studio API',
+      isProduction: sec.isProduction,
+      setupStatus: sec.setupStatus,
+      productionReady: sec.productionReady,
+      geminiConfigured: sec.geminiConfigured,
+      appCheckConfigured: sec.appCheckConfigured,
+      appCheckEnforced: sec.appCheckEnforced,
+      setupChecklist: sec.setupChecklist,
+    });
+  });
+
+  // Bootstrap all initial state
+  app.get('/api/bootstrap', (_req, res) => {
+    const store = loadStore();
+    res.json({
+      projects: store.projects.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      templates: BUILTIN_TEMPLATES,
+      providers: sanitizeProvidersForClient(store),
+      narrationCredentials: getNarrationCredentialsState(store),
+      settings: store.settings,
+    });
+  });
+
+  // --- PROJECTS ---
+  app.post('/api/projects', (req, res) => {
+    try {
+      const store = loadStore();
+      const body = req.body as Partial<BornoProject>;
+      const now = new Date().toISOString();
+      const id = body.id || `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const project: BornoProject = {
+        id,
+        name: (body.name || 'Untitled Project').trim(),
+        description: body.description || '',
+        projectType: body.projectType || 'bornomotion-scenes',
+        entryFile: body.entryFile || 'project.json',
+        theme: body.theme || 'Auto',
+        language: body.language || 'Bengali',
+        createdAt: now,
+        updatedAt: now,
+        visual: body.visual!,
+        audio: body.audio!,
+        scenes: body.scenes || [],
+        files: body.files || [],
+        checkpoints: body.checkpoints || [
+          {
+            id: `chk-${Date.now().toString(36)}`,
+            createdAt: now,
+            label: 'Initial Save',
+            author: 'system',
+            summary: 'Project created',
+            snapshot: {
+              projectType: body.projectType || 'bornomotion-scenes',
+              entryFile: body.entryFile || 'project.json',
+              scenes: structuredClone(body.scenes || []),
+              files: structuredClone(body.files || []),
+              visual: structuredClone(body.visual!),
+              audio: structuredClone(body.audio!),
+            },
+          },
+        ],
+        importMeta: body.importMeta,
+        isUserTemplate: Boolean(body.isUserTemplate),
+      };
+      store.projects.unshift(project);
+      saveStore(store);
+      res.json({ project });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create project.' });
+    }
+  });
+
+  app.put('/api/projects/:id', (req, res) => {
+    const store = loadStore();
+    const idx = store.projects.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) return res.status(404).json({ error: 'Project not found.' });
+    const existing = store.projects[idx];
+    const incoming = req.body as Partial<BornoProject>;
+    const updated: BornoProject = {
+      ...existing,
+      ...incoming,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    store.projects[idx] = updated;
+    saveStore(store);
+    res.json({ project: updated });
+  });
+
+  app.post('/api/projects/:id/checkpoint', (req, res) => {
+    const store = loadStore();
+    const project = store.projects.find((p) => p.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found.' });
+    const { label, summary, author, diffSummary } = req.body as {
+      label?: string;
+      summary?: string;
+      author?: 'user' | 'agent' | 'system';
+      diffSummary?: string;
+    };
+    const chk: ProjectCheckpoint = {
+      id: `chk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      createdAt: new Date().toISOString(),
+      label: label || 'Checkpoint',
+      author: author || 'user',
+      summary: summary || 'Saved project snapshot',
+      diffSummary,
+      snapshot: {
+        projectType: project.projectType,
+        entryFile: project.entryFile,
+        scenes: structuredClone(project.scenes),
+        files: structuredClone(project.files),
+        visual: structuredClone(project.visual),
+        audio: structuredClone(project.audio),
+      },
+    };
+    project.checkpoints = [chk, ...project.checkpoints].slice(0, 25);
+    project.updatedAt = new Date().toISOString();
+    saveStore(store);
+    res.json({ project, checkpoint: chk });
+  });
+
+  app.post('/api/projects/:id/restore/:checkpointId', (req, res) => {
+    const store = loadStore();
+    const project = store.projects.find((p) => p.id === req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found.' });
+    const target = project.checkpoints.find((c) => c.id === req.params.checkpointId);
+    if (!target) return res.status(404).json({ error: 'Checkpoint not found.' });
+
+    // Auto-backup current state before restore
+    const preRestore: ProjectCheckpoint = {
+      id: `chk-pre-${Date.now().toString(36)}`,
+      createdAt: new Date().toISOString(),
+      label: 'Pre-Restore Backup',
+      author: 'system',
+      summary: `Backup before restoring "${target.label}"`,
+      snapshot: {
+        projectType: project.projectType,
+        entryFile: project.entryFile,
+        scenes: structuredClone(project.scenes),
+        files: structuredClone(project.files),
+        visual: structuredClone(project.visual),
+        audio: structuredClone(project.audio),
+      },
+    };
+
+    project.projectType = target.snapshot.projectType;
+    project.entryFile = target.snapshot.entryFile;
+    project.scenes = structuredClone(target.snapshot.scenes);
+    project.files = structuredClone(target.snapshot.files);
+    project.visual = structuredClone(target.snapshot.visual);
+    project.audio = structuredClone(target.snapshot.audio);
+    project.checkpoints = [preRestore, ...project.checkpoints].slice(0, 25);
+    project.updatedAt = new Date().toISOString();
+    saveStore(store);
+    res.json({ project });
+  });
+
+  app.post('/api/projects/:id/duplicate', (req, res) => {
+    const store = loadStore();
+    const src = store.projects.find((p) => p.id === req.params.id);
+    if (!src) return res.status(404).json({ error: 'Project not found.' });
+    const now = new Date().toISOString();
+    const copy: BornoProject = {
+      ...structuredClone(src),
+      id: `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${src.name} (Copy)`,
+      createdAt: now,
+      updatedAt: now,
+      isUserTemplate: Boolean((req.body as { asTemplate?: boolean })?.asTemplate),
+    };
+    store.projects.unshift(copy);
+    saveStore(store);
+    res.json({ project: copy });
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    const store = loadStore();
+    const before = store.projects.length;
+    store.projects = store.projects.filter((p) => p.id !== req.params.id);
+    if (store.projects.length === before) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    saveStore(store);
+    res.json({ ok: true });
+  });
+
+  // --- PROVIDERS & ENCRYPTED KEY VAULT ---
+  app.post('/api/providers', (req, res) => {
+    try {
+      const store = loadStore();
+      const body = req.body as Partial<ProviderConfig> & { apiKey?: string };
+      if (!body.name?.trim() || !body.baseUrl?.trim()) {
+        return res.status(400).json({ error: 'Provider name and Base URL are required.' });
+      }
+      validateExternalHttpsUrl(body.baseUrl);
+      const id = `custom-${Date.now().toString(36)}`;
+      const provider: ProviderConfig = {
+        id,
+        name: body.name.trim(),
+        protocol: body.protocol || 'openai-compatible',
+        baseUrl: body.baseUrl.trim(),
+        docsUrl: body.docsUrl?.trim() || '',
+        apiVersion: body.apiVersion?.trim(),
+        modelId: body.modelId?.trim() || 'gpt-4o-mini',
+        availableModels: body.modelId ? [body.modelId.trim()] : [],
+        customHeaders: body.customHeaders,
+        enabled: true,
+        priority: store.providers.length + 1,
+        keyPool: [],
+        capabilities: body.capabilities || {
+          text: true,
+          vision: false,
+          toolCalling: true,
+          jsonOutput: true,
+          reasoning: false,
+          imageAudioVideo: false,
+          contextLength: 64000,
+          maxOutput: 8192,
+        },
+        health: 'unknown',
+      };
+      store.providers.push(provider);
+      saveStore(store);
+      if (body.apiKey?.trim()) {
+        const sec = getServerSecurityConfigStatus();
+        if (sec.isProduction && !sec.encryptionValid) {
+          return res.status(503).json({
+            error: `Server configuration error: ${sec.configErrors.join(' ')}`,
+            security: sec,
+          });
+        }
+        addEncryptedProviderKey(id, 'Primary Key', body.apiKey.trim());
+      }
+      res.json({ providers: sanitizeProvidersForClient(loadStore()) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid provider config.' });
+    }
+  });
+
+  app.put('/api/providers/:id', (req, res) => {
+    try {
+      const store = loadStore();
+      const p = store.providers.find((item) => item.id === req.params.id);
+      if (!p) return res.status(404).json({ error: 'Provider not found.' });
+      const body = req.body as Partial<ProviderConfig>;
+      if (body.baseUrl && body.baseUrl !== p.baseUrl && p.protocol !== 'gemini-native') {
+        validateExternalHttpsUrl(body.baseUrl);
+        p.baseUrl = body.baseUrl.trim();
+      }
+      if (typeof body.enabled === 'boolean') p.enabled = body.enabled;
+      if (typeof body.priority === 'number') p.priority = body.priority;
+      if (body.modelId !== undefined) p.modelId = body.modelId.trim();
+      if (body.apiVersion !== undefined) p.apiVersion = body.apiVersion.trim();
+      if (body.protocol && !p.isServerManaged) p.protocol = body.protocol;
+      if (body.customHeaders !== undefined) p.customHeaders = body.customHeaders;
+      if (body.capabilities) p.capabilities = body.capabilities;
+      saveStore(store);
+      res.json({ providers: sanitizeProvidersForClient(store) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Update failed.' });
+    }
+  });
+
+  app.delete('/api/providers/:id', (req, res) => {
+    const store = loadStore();
+    if (req.params.id === 'gemini-server') {
+      return res.status(400).json({ error: 'Built-in Gemini provider cannot be removed.' });
+    }
+    store.providers = store.providers.filter((p) => p.id !== req.params.id);
+    delete store.encryptedProviderKeys[req.params.id];
+    saveStore(store);
+    res.json({ providers: sanitizeProvidersForClient(store) });
+  });
+
+  app.post('/api/providers/:id/keys', requireProductionSecurityReady, (req, res) => {
+    const store = loadStore();
+    const provider = store.providers.find((p) => p.id === req.params.id);
+    if (!provider) return res.status(404).json({ error: 'Provider not found.' });
+    if (provider.isServerManaged) {
+      return res.status(400).json({ error: 'Server-managed Gemini key is configured via environment secrets.' });
+    }
+    const { label, apiKey } = req.body as { label?: string; apiKey?: string };
+    if (!apiKey?.trim()) return res.status(400).json({ error: 'API key cannot be empty.' });
+    addEncryptedProviderKey(provider.id, label || 'API Key', apiKey);
+    // Automatically enable provider when user adds a key
+    const latest = loadStore();
+    const target = latest.providers.find((p) => p.id === provider.id);
+    if (target) {
+      target.enabled = true;
+      saveStore(latest);
+    }
+    res.json({ providers: sanitizeProvidersForClient(loadStore()) });
+  });
+
+  app.delete('/api/providers/:id/keys/:keyId', (req, res) => {
+    const store = loadStore();
+    const list = store.encryptedProviderKeys[req.params.id] ?? [];
+    store.encryptedProviderKeys[req.params.id] = list.filter((k) => k.id !== req.params.keyId);
+    saveStore(store);
+    res.json({ providers: sanitizeProvidersForClient(store) });
+  });
+
+  app.post('/api/providers/:id/models/discover', async (req, res) => {
+    try {
+      const models = await discoverProviderModels(req.params.id);
+      res.json({ models, providers: sanitizeProvidersForClient(loadStore()) });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Discovery failed.'),
+      });
+    }
+  });
+
+  app.post('/api/providers/:id/test', async (req, res) => {
+    try {
+      const result = await generateWithUnifiedProvider({
+        preferredProviderId: req.params.id,
+        prompt: 'Reply with strictly one short line: BornoMotion provider test OK.',
+        timeoutMs: 20000,
+      });
+      res.json({
+        ok: true,
+        providerId: result.providerId,
+        modelId: result.modelId,
+        latencyMs: result.latencyMs,
+        reply: result.text.slice(0, 120),
+        providers: sanitizeProvidersForClient(loadStore()),
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Provider test failed.'),
+        providers: sanitizeProvidersForClient(loadStore()),
+      });
+    }
+  });
+
+  app.post('/api/providers/reset', (_req, res) => {
+    const store = loadStore();
+    store.providers = structuredClone(DEFAULT_PROVIDERS);
+    store.encryptedProviderKeys = {};
+    store.settings.primaryProviderId = 'gemini-server';
+    store.settings.failoverEnabled = true;
+    saveStore(store);
+    res.json({
+      providers: sanitizeProvidersForClient(store),
+      settings: store.settings,
+    });
+  });
+
+  // --- NARRATION PROVIDERS (ELEVENLABS & CARTESIA) ---
+  app.put('/api/narration/credentials', requireProductionSecurityReady, (req, res) => {
+    const store = loadStore();
+    const body = req.body as {
+      provider: 'elevenlabs' | 'cartesia';
+      apiKey?: string;
+      defaultVoiceId?: string;
+      defaultModelId?: string;
+    };
+    if (body.provider === 'elevenlabs') {
+      if (body.apiKey?.trim()) {
+        store.narrationSecrets.elevenlabsEncryptedKey = encryptSecret(body.apiKey.trim());
+      }
+      if (body.defaultVoiceId !== undefined) {
+        store.narrationSecrets.elevenlabsDefaultVoiceId = body.defaultVoiceId.trim();
+      }
+      if (body.defaultModelId !== undefined) {
+        store.narrationSecrets.elevenlabsDefaultModelId = body.defaultModelId.trim();
+      }
+    } else if (body.provider === 'cartesia') {
+      if (body.apiKey?.trim()) {
+        store.narrationSecrets.cartesiaEncryptedKey = encryptSecret(body.apiKey.trim());
+      }
+      if (body.defaultVoiceId !== undefined) {
+        store.narrationSecrets.cartesiaDefaultVoiceId = body.defaultVoiceId.trim();
+      }
+      if (body.defaultModelId !== undefined) {
+        store.narrationSecrets.cartesiaDefaultModelId = body.defaultModelId.trim();
+      }
+    }
+    saveStore(store);
+    res.json({ narrationCredentials: getNarrationCredentialsState(store) });
+  });
+
+  app.post('/api/narration/test', async (req, res) => {
+    const store = loadStore();
+    const { provider } = req.body as { provider: 'elevenlabs' | 'cartesia' };
+    try {
+      if (provider === 'elevenlabs') {
+        const key = store.narrationSecrets.elevenlabsEncryptedKey
+          ? decryptSecret(store.narrationSecrets.elevenlabsEncryptedKey)
+          : null;
+        if (!key) throw new Error('ElevenLabs API key not saved.');
+        const r = await fetch('https://api.elevenlabs.io/v1/voices', {
+          headers: { 'xi-api-key': key },
+        });
+        if (!r.ok) throw new Error(`ElevenLabs HTTP ${r.status}`);
+        const data = (await r.json()) as { voices?: Array<{ voice_id: string; name: string }> };
+        store.narrationSecrets.elevenlabsStatus = 'verified';
+        store.narrationSecrets.elevenlabsVerifiedAt = new Date().toISOString();
+        saveStore(store);
+        return res.json({
+          ok: true,
+          voices: (data.voices ?? []).slice(0, 30).map((v) => ({ id: v.voice_id, name: v.name })),
+          narrationCredentials: getNarrationCredentialsState(store),
+        });
+      }
+
+      const key = store.narrationSecrets.cartesiaEncryptedKey
+        ? decryptSecret(store.narrationSecrets.cartesiaEncryptedKey)
+        : null;
+      if (!key) throw new Error('Cartesia API key not saved.');
+      const r = await fetch('https://api.cartesia.ai/voices', {
+        headers: {
+          'X-API-Key': key,
+          'Cartesia-Version': '2024-11-13',
+        },
+      });
+      if (!r.ok) throw new Error(`Cartesia HTTP ${r.status}`);
+      const data = (await r.json()) as Array<{ id: string; name: string }> | { data?: Array<{ id: string; name: string }> };
+      const list = Array.isArray(data) ? data : (data.data ?? []);
+      store.narrationSecrets.cartesiaStatus = 'verified';
+      store.narrationSecrets.cartesiaVerifiedAt = new Date().toISOString();
+      saveStore(store);
+      return res.json({
+        ok: true,
+        voices: list.slice(0, 30).map((v) => ({ id: v.id, name: v.name })),
+        narrationCredentials: getNarrationCredentialsState(store),
+      });
+    } catch (err) {
+      if (provider === 'elevenlabs') store.narrationSecrets.elevenlabsStatus = 'error';
+      else store.narrationSecrets.cartesiaStatus = 'error';
+      saveStore(store);
+      res.status(400).json({
+        ok: false,
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Verification failed.'),
+        narrationCredentials: getNarrationCredentialsState(store),
+      });
+    }
+  });
+
+  app.post('/api/narration/tts', async (req, res) => {
+    const store = loadStore();
+    const { provider, text, voiceId, modelId } = req.body as {
+      provider: 'elevenlabs' | 'cartesia';
+      text: string;
+      voiceId?: string;
+      modelId?: string;
+    };
+    if (!text?.trim()) return res.status(400).json({ error: 'Narration text is required.' });
+    try {
+      if (provider === 'elevenlabs') {
+        const key = store.narrationSecrets.elevenlabsEncryptedKey
+          ? decryptSecret(store.narrationSecrets.elevenlabsEncryptedKey)
+          : null;
+        if (!key) throw new Error('ElevenLabs API key not configured.');
+        const vId = voiceId || store.narrationSecrets.elevenlabsDefaultVoiceId || '21m00Tcm4TlvDq8ikWAM';
+        const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(vId)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'xi-api-key': key,
+          },
+          body: JSON.stringify({
+            text: text.trim(),
+            model_id: modelId || store.narrationSecrets.elevenlabsDefaultModelId || 'eleven_multilingual_v2',
+          }),
+        });
+        if (!r.ok) throw new Error(`ElevenLabs TTS failed (HTTP ${r.status})`);
+        const buf = Buffer.from(await r.arrayBuffer());
+        return res.json({
+          dataUrl: `data:audio/mpeg;base64,${buf.toString('base64')}`,
+        });
+      }
+
+      const key = store.narrationSecrets.cartesiaEncryptedKey
+        ? decryptSecret(store.narrationSecrets.cartesiaEncryptedKey)
+        : null;
+      if (!key) throw new Error('Cartesia API key not configured.');
+      const vId = voiceId || store.narrationSecrets.cartesiaDefaultVoiceId;
+      const r = await fetch('https://api.cartesia.ai/tts/bytes', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': key,
+          'Cartesia-Version': '2024-11-13',
+        },
+        body: JSON.stringify({
+          model_id: modelId || store.narrationSecrets.cartesiaDefaultModelId || 'sonic-2',
+          transcript: text.trim(),
+          voice: { mode: 'id', id: vId },
+          output_format: { container: 'wav', encoding: 'pcm_s16le', sample_rate: 44100 },
+        }),
+      });
+      if (!r.ok) throw new Error(`Cartesia TTS failed (HTTP ${r.status})`);
+      const buf = Buffer.from(await r.arrayBuffer());
+      return res.json({
+        dataUrl: `data:audio/wav;base64,${buf.toString('base64')}`,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'TTS generation failed.'),
+      });
+    }
+  });
+
+  // --- CODE IMPORT, AUTO-DETECT, BUNDLE & INSTANT PREVIEW ---
+  app.post('/api/code/bundle', async (req, res) => {
+    try {
+      const { files, width, height, fps, durationSec } = req.body as {
+        files: ProjectFile[];
+        width?: number;
+        height?: number;
+        fps?: number;
+        durationSec?: number;
+      };
+      const bundle = await bundleProjectForSandbox({
+        files: files || [],
+        preferredWidth: width,
+        preferredHeight: height,
+        preferredFps: fps,
+        preferredDurationSec: durationSec,
+      });
+      res.json({ bundle });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Bundle failed.' });
+    }
+  });
+
+  app.post('/api/code/import-and-bundle', async (req, res) => {
+    try {
+      const {
+        rawCode,
+        files: incomingFiles,
+        projectName,
+        sourceType,
+        sourceOrigin,
+        aspectRatio,
+        createProject,
+      } = req.body as {
+        rawCode?: string;
+        files?: ProjectFile[];
+        projectName?: string;
+        sourceType?: 'paste' | 'file' | 'zip' | 'github' | 'url' | 'ai-code';
+        sourceOrigin?: string;
+        aspectRatio?: '16:9' | '9:16' | '1:1' | '4:5';
+        createProject?: boolean;
+      };
+
+      const files = incomingFiles && incomingFiles.length > 0
+        ? incomingFiles
+        : parseRawPastedCodeToFiles(rawCode || '');
+
+      if (files.length === 0) {
+        return res.status(400).json({ error: 'No code or files found to import.' });
+      }
+
+      const bundle = await bundleProjectForSandbox({ files });
+
+      let project: BornoProject | undefined;
+      if (createProject !== false) {
+        const store = loadStore();
+        const now = new Date().toISOString();
+        const ar = aspectRatio || (bundle.height > bundle.width ? '9:16' : '16:9');
+        const id = `bm-code-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+        const defaultVisual = structuredClone(BUILTIN_TEMPLATES[1].visual);
+        defaultVisual.title = projectName?.trim() || `${bundle.detectedFramework} Import`;
+        defaultVisual.aspectRatio = ar;
+        defaultVisual.fps = bundle.fps === 24 ? 24 : 30;
+
+        project = {
+          id,
+          name: defaultVisual.title,
+          description: `Imported via ${sourceType || 'paste'} (${bundle.detectedFramework})`,
+          projectType: bundle.projectType,
+          entryFile: bundle.entryFile,
+          theme: 'Tech',
+          language: 'Bengali+English',
+          createdAt: now,
+          updatedAt: now,
+          visual: defaultVisual,
+          audio: structuredClone(BUILTIN_TEMPLATES[1].audio),
+          scenes: [],
+          files,
+          checkpoints: [
+            {
+              id: `chk-import-${Date.now().toString(36)}`,
+              createdAt: now,
+              label: 'Initial Code Import',
+              author: 'system',
+              summary: `Auto-detected ${bundle.detectedFramework} (${files.length} files)`,
+              snapshot: {
+                projectType: bundle.projectType,
+                entryFile: bundle.entryFile,
+                scenes: [],
+                files: structuredClone(files),
+                visual: structuredClone(defaultVisual),
+                audio: structuredClone(BUILTIN_TEMPLATES[1].audio),
+              },
+            },
+          ],
+          importMeta: {
+            sourceType: sourceType || 'paste',
+            sourceOrigin,
+            detectedFramework: bundle.detectedFramework,
+            isStaticContent: bundle.isStaticContent,
+            dependencies: bundle.dependencies,
+            warnings: bundle.warnings,
+          },
+        };
+        store.projects.unshift(project);
+        saveStore(store);
+      }
+
+      res.json({ bundle, project });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Code import failed.' });
+    }
+  });
+
+  app.post('/api/import/github', async (req, res) => {
+    try {
+      const { repoUrl, branch, subPath, token } = req.body as {
+        repoUrl: string;
+        branch?: string;
+        subPath?: string;
+        token?: string;
+      };
+      const gh = await fetchGitHubProjectFiles({ repoUrl, branch, subPath, token });
+      const bundle = await bundleProjectForSandbox({ files: gh.files });
+      const store = loadStore();
+      const now = new Date().toISOString();
+      const defaultVisual = structuredClone(BUILTIN_TEMPLATES[1].visual);
+      defaultVisual.title = gh.repoName;
+
+      const project: BornoProject = {
+        id: `bm-gh-${Date.now().toString(36)}`,
+        name: gh.repoName,
+        description: `GitHub (${gh.resolvedBranch}) · ${bundle.detectedFramework}`,
+        projectType: bundle.projectType,
+        entryFile: bundle.entryFile,
+        theme: 'Tech',
+        language: 'Bengali+English',
+        createdAt: now,
+        updatedAt: now,
+        visual: defaultVisual,
+        audio: structuredClone(BUILTIN_TEMPLATES[1].audio),
+        scenes: [],
+        files: gh.files,
+        checkpoints: [
+          {
+            id: `chk-gh-${Date.now().toString(36)}`,
+            createdAt: now,
+            label: 'GitHub Repository Import',
+            author: 'system',
+            summary: `Imported ${gh.files.length} files from ${gh.repoName}@${gh.resolvedBranch}`,
+            snapshot: {
+              projectType: bundle.projectType,
+              entryFile: bundle.entryFile,
+              scenes: [],
+              files: structuredClone(gh.files),
+              visual: structuredClone(defaultVisual),
+              audio: structuredClone(BUILTIN_TEMPLATES[1].audio),
+            },
+          },
+        ],
+        importMeta: {
+          sourceType: 'github',
+          sourceOrigin: `${repoUrl} (${gh.resolvedBranch})`,
+          detectedFramework: bundle.detectedFramework,
+          isStaticContent: bundle.isStaticContent,
+          dependencies: bundle.dependencies,
+          warnings: bundle.warnings,
+        },
+      };
+      store.projects.unshift(project);
+      saveStore(store);
+      res.json({ project, bundle });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'GitHub import failed.'),
+      });
+    }
+  });
+
+  app.post('/api/import/url', async (req, res) => {
+    try {
+      const { url } = req.body as { url: string };
+      const fetched = await fetchPublicUrlSource(url);
+      const bundle = await bundleProjectForSandbox({ files: fetched.files });
+      const store = loadStore();
+      const now = new Date().toISOString();
+      const parsedHost = new URL(fetched.originUrl).hostname;
+      const defaultVisual = structuredClone(BUILTIN_TEMPLATES[2].visual);
+      defaultVisual.title = `Source: ${parsedHost}`;
+
+      const project: BornoProject = {
+        id: `bm-url-${Date.now().toString(36)}`,
+        name: `Source: ${parsedHost}`,
+        description: `Imported from ${fetched.originUrl}`,
+        projectType: bundle.projectType,
+        entryFile: bundle.entryFile,
+        theme: 'Creative',
+        language: 'Bengali+English',
+        createdAt: now,
+        updatedAt: now,
+        visual: defaultVisual,
+        audio: structuredClone(BUILTIN_TEMPLATES[2].audio),
+        scenes: [],
+        files: fetched.files,
+        checkpoints: [
+          {
+            id: `chk-url-${Date.now().toString(36)}`,
+            createdAt: now,
+            label: 'URL Source Import',
+            author: 'system',
+            summary: `Imported accessible source from ${parsedHost}`,
+            snapshot: {
+              projectType: bundle.projectType,
+              entryFile: bundle.entryFile,
+              scenes: [],
+              files: structuredClone(fetched.files),
+              visual: structuredClone(defaultVisual),
+              audio: structuredClone(BUILTIN_TEMPLATES[2].audio),
+            },
+          },
+        ],
+        importMeta: {
+          sourceType: 'url',
+          sourceOrigin: fetched.originUrl,
+          detectedFramework: bundle.detectedFramework,
+          isStaticContent: bundle.isStaticContent,
+          dependencies: bundle.dependencies,
+          warnings: bundle.warnings,
+        },
+      };
+      store.projects.unshift(project);
+      saveStore(store);
+      res.json({ project, bundle });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'URL import failed.' });
+    }
+  });
+
+  // --- AUTONOMOUS AGENT ORCHESTRATOR ---
+  app.post('/api/agent/plan', async (req, res) => {
+    try {
+      const result = await runMasterOrchestratorPlan(req.body);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Agent planning failed.'),
+      });
+    }
+  });
+
+  app.post('/api/agent/edit', async (req, res) => {
+    try {
+      const { projectId, instruction, providerId, modelId } = req.body as {
+        projectId: string;
+        instruction: string;
+        providerId?: string;
+        modelId?: string;
+      };
+      const store = loadStore();
+      const project = store.projects.find((p) => p.id === projectId);
+      if (!project) return res.status(404).json({ error: 'Project not found.' });
+
+      // Always create a checkpoint before applying agent edits
+      const chk: ProjectCheckpoint = {
+        id: `chk-agent-${Date.now().toString(36)}`,
+        createdAt: new Date().toISOString(),
+        label: 'Before AI Edit',
+        author: 'agent',
+        summary: `Instruction: ${instruction.slice(0, 80)}`,
+        snapshot: {
+          projectType: project.projectType,
+          entryFile: project.entryFile,
+          scenes: structuredClone(project.scenes),
+          files: structuredClone(project.files),
+          visual: structuredClone(project.visual),
+          audio: structuredClone(project.audio),
+        },
+      };
+      project.checkpoints = [chk, ...project.checkpoints].slice(0, 25);
+
+      const editRes = await runTargetedProjectEdit({
+        project,
+        instruction,
+        providerId,
+        modelId,
+      });
+
+      if (editRes.visualPatch) {
+        project.visual = { ...project.visual, ...editRes.visualPatch };
+      }
+      if (editRes.updatedScenes && editRes.updatedScenes.length > 0) {
+        project.scenes = editRes.updatedScenes;
+      }
+      if (editRes.updatedFiles && editRes.updatedFiles.length > 0) {
+        for (const uf of editRes.updatedFiles) {
+          const idx = project.files.findIndex((f) => f.path === uf.path);
+          if (idx !== -1) {
+            project.files[idx] = { ...project.files[idx], content: uf.content };
+          } else {
+            project.files.push({
+              path: uf.path,
+              content: uf.content,
+              language: uf.path.endsWith('.tsx')
+                ? 'tsx'
+                : uf.path.endsWith('.css')
+                  ? 'css'
+                  : uf.path.endsWith('.html')
+                    ? 'html'
+                    : 'javascript',
+            });
+          }
+        }
+      }
+      project.updatedAt = new Date().toISOString();
+      saveStore(store);
+
+      res.json({
+        project,
+        explanation: editRes.explanation,
+        diffSummary: editRes.diffSummary,
+        providerId: editRes.providerId,
+        modelId: editRes.modelId,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Agent edit failed.'),
+      });
+    }
+  });
+
+  app.post('/api/agent/repair', async (req, res) => {
+    try {
+      const { projectId, files, entryFile, errorLogs } = req.body as {
+        projectId?: string;
+        files: ProjectFile[];
+        entryFile: string;
+        errorLogs: string;
+      };
+      const repair = await runAutoRepairCode({
+        files: files.filter((f) => !f.isBinaryDataUrl).map((f) => ({ path: f.path, content: f.content })),
+        entryFile,
+        errorLogs,
+      });
+
+      const nextFiles = files.map((f) => {
+        const patched = repair.patchedFiles.find((p) => p.path === f.path);
+        return patched ? { ...f, content: patched.content } : f;
+      });
+      const bundle = await bundleProjectForSandbox({ files: nextFiles });
+
+      let updatedProject: BornoProject | undefined;
+      if (projectId) {
+        const store = loadStore();
+        const proj = store.projects.find((p) => p.id === projectId);
+        if (proj) {
+          proj.checkpoints = [
+            {
+              id: `chk-repair-${Date.now().toString(36)}`,
+              createdAt: new Date().toISOString(),
+              label: 'Before AI Repair',
+              author: 'agent' as const,
+              summary: repair.diagnosis.slice(0, 80),
+              snapshot: {
+                projectType: proj.projectType,
+                entryFile: proj.entryFile,
+                scenes: structuredClone(proj.scenes),
+                files: structuredClone(proj.files),
+                visual: structuredClone(proj.visual),
+                audio: structuredClone(proj.audio),
+              },
+            },
+            ...proj.checkpoints,
+          ].slice(0, 25);
+          proj.files = nextFiles;
+          proj.updatedAt = new Date().toISOString();
+          saveStore(store);
+          updatedProject = proj;
+        }
+      }
+
+      res.json({
+        diagnosis: repair.diagnosis,
+        diffSummary: repair.diffSummary,
+        files: nextFiles,
+        bundle,
+        project: updatedProject,
+        providerId: repair.providerId,
+        modelId: repair.modelId,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Auto-repair failed.'),
+      });
+    }
+  });
+
+  app.post('/api/agent/audio-analyze', async (req, res) => {
+    try {
+      const result = await runAudioToScenesOrSrt(req.body);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Audio analysis failed.'),
+      });
+    }
+  });
+
+  // --- SETTINGS ---
+  app.put('/api/settings', (req, res) => {
+    const store = loadStore();
+    const patch = req.body as Partial<AppSettings>;
+    store.settings = { ...store.settings, ...patch };
+    saveStore(store);
+    res.json({ settings: store.settings });
+  });
+
+  // --- USER LICENSE ACTIVATION & VALIDATION ---
+  app.post('/api/license/activate', requireProductionSecurityReady, (req, res) => {
+    const { licenseKey, deviceId, deviceLabel, userId, userEmail } = req.body as {
+      licenseKey?: string;
+      deviceId?: string;
+      deviceLabel?: string;
+      userId?: string;
+      userEmail?: string;
+    };
+    if (!licenseKey?.trim() || !deviceId?.trim()) {
+      return res.status(400).json({ error: 'License key and device ID are required.' });
+    }
+    const result = activateLicenseForDevice({
+      licenseKey,
+      deviceId,
+      deviceLabel: deviceLabel || 'Browser Studio',
+      userId,
+      userEmail,
+    });
+    if (!result.activated) {
+      return res.status(403).json(result);
+    }
+    res.json(result);
+  });
+
+  app.post('/api/license/validate', requireProductionSecurityReady, (req, res) => {
+    const { licenseKey, deviceId } = req.body as {
+      licenseKey?: string;
+      deviceId?: string;
+    };
+    if (!licenseKey?.trim() || !deviceId?.trim()) {
+      return res.status(400).json({ activated: false, errorCode: 'invalid', errorMessage: 'Missing key or device.' });
+    }
+    const result = validateLicenseForDevice({ licenseKey, deviceId });
+    if (!result.activated) {
+      return res.status(403).json(result);
+    }
+    res.json(result);
+  });
+
+  app.post('/api/license/deactivate', requireProductionSecurityReady, (req, res) => {
+    const { licenseKey, deviceId } = req.body as {
+      licenseKey?: string;
+      deviceId?: string;
+    };
+    if (!licenseKey?.trim() || !deviceId?.trim()) {
+      return res.status(400).json({ error: 'License key and device ID are required.' });
+    }
+    res.json(deactivateDeviceFromLicense({ licenseKey, deviceId }));
+  });
+
+  app.post('/api/license/request-renewal', requireProductionSecurityReady, (req, res) => {
+    const { licenseKey, deviceId, requestedPlan, message } = req.body as {
+      licenseKey?: string;
+      deviceId?: string;
+      requestedPlan?: 'trial' | '7d' | '30d' | '90d' | '1y' | 'lifetime' | 'custom';
+      message?: string;
+    };
+    if (!licenseKey?.trim() || !deviceId?.trim()) {
+      return res.status(400).json({ error: 'License key and device ID are required.' });
+    }
+    const request = submitRenewalRequest({
+      licenseKey,
+      deviceId,
+      requestedPlan: requestedPlan || '30d',
+      message: message || 'Renewal requested',
+    });
+    res.json({ request });
+  });
+
+  // --- OWNER-ONLY ADMIN AUTH & LICENSE CONTROL ---
+  type AdminAuthedRequest = express.Request & { adminClaims?: AdminTokenClaims };
+
+  const requireAdmin: express.RequestHandler = async (req, res, next) => {
+    const claims = await verifyAdminRequestAuth(req.headers.authorization);
+    if (!claims) {
+      return res.status(401).json({ error: 'Unauthorized: Verified Owner or Admin session required.' });
+    }
+    (req as AdminAuthedRequest).adminClaims = claims;
+    next();
+  };
+
+  const requireOwnerOnly: express.RequestHandler = async (req, res, next) => {
+    const claims = await verifyAdminRequestAuth(req.headers.authorization);
+    if (!claims) {
+      return res.status(401).json({ error: 'Unauthorized: Verified Owner session required.' });
+    }
+    if (claims.adminRole !== 'owner') {
+      return res.status(403).json({
+        error: `Forbidden: Only Project Owner (${getActiveOwnerEmail()}) can perform this action.`,
+      });
+    }
+    (req as AdminAuthedRequest).adminClaims = claims;
+    next();
+  };
+
+  // Minimal public status (never exposes owner email or internal secrets to normal users)
+  app.get('/api/admin/status', async (req, res) => {
+    const claims = await verifyAdminRequestAuth(req.headers.authorization);
+    if (claims) {
+      return res.json({ ...getAdminAuthStatus(), role: claims.adminRole });
+    }
+    res.json(getPublicAdminStatus());
+  });
+
+  app.post('/api/admin/bootstrap-owner', requireProductionSecurityReady, async (req, res) => {
+    try {
+      const { idToken } = req.body as { idToken?: string };
+      if (!idToken?.trim()) {
+        return res.status(400).json({ error: 'Firebase ID token is required.' });
+      }
+      const result = await bootstrapOwnerWithFirebaseToken(idToken.trim());
+      res.json(result);
+    } catch (err) {
+      res.status(403).json({
+        error: err instanceof Error ? err.message : 'Owner Bootstrap denied.',
+      });
+    }
+  });
+
+  app.post('/api/admin/firebase-login', requireProductionSecurityReady, async (req, res) => {
+    try {
+      const { idToken } = req.body as { idToken?: string };
+      if (!idToken?.trim()) {
+        return res.status(400).json({ error: 'Firebase ID token is required.' });
+      }
+      const verified = await verifyFirebaseAdminIdToken(idToken.trim());
+      if (!verified) {
+        return res.status(403).json({
+          error: `Access denied. Only verified Project Owner (${getActiveOwnerEmail() || OWNER_EMAIL}) or active approved Admins can access this panel.`,
+        });
+      }
+      const token = issueAdminToken(verified.email, verified.role, verified.uid);
+      res.json({
+        token,
+        admin: verified,
+        status: getAdminAuthStatus(),
+      });
+    } catch (err) {
+      res.status(401).json({ error: err instanceof Error ? err.message : 'Firebase Admin verification failed.' });
+    }
+  });
+
+  app.get('/api/admin/admins', requireProductionSecurityReady, requireOwnerOnly, (_req, res) => {
+    const store = loadStore();
+    res.json({ admins: store.admins || [] });
+  });
+
+  app.post('/api/admin/admins', requireProductionSecurityReady, requireOwnerOnly, async (req, res) => {
+    try {
+      const claims = (req as AdminAuthedRequest).adminClaims!;
+      const { uid, email, displayName, action } = req.body as {
+        uid?: string;
+        email?: string;
+        displayName?: string;
+        action?: 'upsert' | 'suspend' | 'activate' | 'revoke';
+      };
+      if (!email?.trim()) {
+        return res.status(400).json({ error: 'Admin email is required.' });
+      }
+      const admins = await ownerManageAdminAccount({
+        actorUid: claims.uid,
+        actorEmail: claims.email,
+        action: action || 'upsert',
+        uid,
+        email,
+        displayName,
+      });
+      res.json({ admins });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Admin update failed.' });
+    }
+  });
+
+  app.get('/api/admin/audit-logs', requireProductionSecurityReady, requireOwnerOnly, (_req, res) => {
+    const store = loadStore();
+    res.json({
+      ownerBootstrap: store.ownerBootstrap,
+      auditLogs: store.ownerAuditLogs || [],
+    });
+  });
+
+  app.post('/api/admin/change-owner-email', requireProductionSecurityReady, requireOwnerOnly, async (req, res) => {
+    try {
+      const { idToken, newEmail } = req.body as { idToken?: string; newEmail?: string };
+      if (!idToken?.trim() || !newEmail?.trim()) {
+        return res.status(400).json({ error: 'Fresh Firebase ID token and new email are required.' });
+      }
+      const updated = await ownerChangeOwnerEmail({ idToken: idToken.trim(), newEmail: newEmail.trim() });
+      res.json(updated);
+    } catch (err) {
+      res.status(403).json({ error: err instanceof Error ? err.message : 'Failed to change owner email.' });
+    }
+  });
+
+  app.post('/api/admin/claim', requireProductionSecurityReady, (req, res) => {
+    try {
+      const { passcode } = req.body as { passcode?: string };
+      const { token } = claimInitialAdminPasscode(passcode || '');
+      res.json({ token, admin: { role: 'owner', email: getActiveOwnerEmail() }, status: getAdminAuthStatus() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Claim failed.' });
+    }
+  });
+
+  app.post('/api/admin/login', requireProductionSecurityReady, (req, res) => {
+    try {
+      const { passcode } = req.body as { passcode?: string };
+      const { token } = loginAdminPasscode(passcode || '');
+      res.json({ token, admin: { role: 'owner', email: getActiveOwnerEmail() }, status: getAdminAuthStatus() });
+    } catch (err) {
+      res.status(401).json({ error: err instanceof Error ? err.message : 'Authentication failed.' });
+    }
+  });
+
+  app.get('/api/admin/security/status', requireProductionSecurityReady, requireAdmin, (_req, res) => {
+    res.json({ security: getServerSecurityConfigStatus() });
+  });
+
+  app.post('/api/admin/security/rotate-keys', requireProductionSecurityReady, requireOwnerOnly, (req, res) => {
+    try {
+      const claims = (req as AdminAuthedRequest).adminClaims!;
+      const result = rotateEncryptedSecretsToActiveKey();
+      appendOwnerAuditLog(
+        claims.uid,
+        claims.email,
+        'key_rotated',
+        `Master vault rotated ${result.rotatedCount} secret(s) under ${result.activeFingerprint}`,
+      );
+      saveStore(loadStore());
+      res.json({ ...result, security: getServerSecurityConfigStatus() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Key rotation failed.' });
+    }
+  });
+
+  app.get('/api/admin/licenses', requireProductionSecurityReady, requireAdmin, (_req, res) => {
+    res.json(adminListLicenses());
+  });
+
+  app.post('/api/admin/licenses', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      const claims = (req as AdminAuthedRequest).adminClaims!;
+      if (req.body?.keyScope === 'admin_grant' && claims.adminRole !== 'owner') {
+        return res.status(403).json({ error: 'Only Project Owner can generate Admin Grant keys.' });
+      }
+      const created = adminGenerateLicenses(req.body);
+      res.json({ created, ...adminListLicenses() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Generation failed.' });
+    }
+  });
+
+  app.put('/api/admin/licenses/:id', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      const updated = adminUpdateLicense(req.params.id, req.body);
+      res.json({ license: updated, ...adminListLicenses() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Update failed.' });
+    }
+  });
+
+  app.post('/api/admin/licenses/:id/renew', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      const { plan, customDays } = req.body as {
+        plan: 'trial' | '7d' | '30d' | '90d' | '1y' | 'lifetime' | 'custom';
+        customDays?: number;
+      };
+      const updated = adminRenewLicense(req.params.id, plan || '30d', customDays);
+      res.json({ license: updated, ...adminListLicenses() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Renewal failed.' });
+    }
+  });
+
+  app.post('/api/admin/licenses/:id/reset-devices', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      const updated = adminResetDevices(req.params.id);
+      res.json({ license: updated, ...adminListLicenses() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Reset failed.' });
+    }
+  });
+
+  app.delete('/api/admin/licenses/:id', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    adminDeleteLicense(req.params.id);
+    res.json(adminListLicenses());
+  });
+
+  app.put('/api/admin/renewal-requests/:id', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    const { status } = req.body as { status: 'approved' | 'dismissed' };
+    adminUpdateRenewalRequestStatus(req.params.id, status || 'dismissed');
+    res.json(adminListLicenses());
+  });
+
+  // --- MP4 BACKEND RENDERER, CHUNKED UPLOAD & MOBILE DIAGNOSTICS ---
+  app.post('/api/render/upload-chunk', (req, res) => {
+    try {
+      const { uploadId, chunkIndex, totalChunks, fileName, mimeType, chunkBase64 } = req.body as {
+        uploadId: string;
+        chunkIndex: number;
+        totalChunks: number;
+        fileName: string;
+        mimeType: string;
+        chunkBase64: string;
+      };
+      if (!uploadId || typeof chunkIndex !== 'number' || typeof totalChunks !== 'number' || !chunkBase64) {
+        return res.status(400).json({ error: 'uploadId, chunkIndex, totalChunks, and chunkBase64 are required.' });
+      }
+      const session = appendUploadChunk({
+        uploadId,
+        chunkIndex,
+        totalChunks,
+        fileName: fileName || 'video.webm',
+        mimeType: mimeType || 'video/webm',
+        chunkBase64,
+      });
+      res.json({
+        uploadId: session.uploadId,
+        receivedCount: session.receivedChunks.length,
+        totalChunks: session.totalChunks,
+        complete: session.receivedChunks.length === session.totalChunks,
+      });
+    } catch (err) {
+      res.status(400).json({ error: redactSecretsFromText(err instanceof Error ? err.message : 'Chunk upload failed.') });
+    }
+  });
+
+  app.post('/api/render/mp4', async (req, res) => {
+    try {
+      const job = await startMp4RenderJob(req.body || {});
+      res.json({
+        job: {
+          jobId: job.jobId,
+          status: job.status,
+          progress: job.progress,
+          outputFileName: job.outputFileName,
+          width: job.width,
+          height: job.height,
+          fps: job.fps,
+          logs: job.logs,
+        },
+      });
+    } catch (err) {
+      res.status(400).json({ error: redactSecretsFromText(err instanceof Error ? err.message : 'Could not start MP4 render.') });
+    }
+  });
+
+  app.get('/api/render/:jobId', (req, res) => {
+    const job = getMp4RenderJob(req.params.jobId);
+    if (!job) return res.status(404).json({ error: 'Render job not found or expired.' });
+    res.json({
+      job: {
+        jobId: job.jobId,
+        status: job.status,
+        progress: job.progress,
+        outputFileName: job.outputFileName,
+        outputSizeBytes: job.outputSizeBytes,
+        error: job.error,
+        logs: job.logs.slice(-15),
+        downloadUrl: job.status === 'completed' ? `/api/render/${encodeURIComponent(job.jobId)}/download` : undefined,
+      },
+    });
+  });
+
+  app.get('/api/render/:jobId/download', (req, res) => {
+    const job = getMp4RenderJob(req.params.jobId);
+    if (!job || job.status !== 'completed' || !job.outputPath || !fs.existsSync(job.outputPath)) {
+      return res.status(404).json({ error: 'Rendered MP4 file not available.' });
+    }
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Content-Disposition', `attachment; filename="${job.outputFileName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    fs.createReadStream(job.outputPath).pipe(res);
+  });
+
+  app.post('/api/diagnostics', (req, res) => {
+    try {
+      const body = req.body as {
+        platform?: 'android' | 'pwa' | 'web';
+        level?: 'error' | 'warn' | 'info';
+        category?: string;
+        message?: string;
+        context?: Record<string, string | number | boolean>;
+        deviceInfo?: Record<string, string | number | boolean>;
+      };
+      if (!body.message?.trim()) {
+        return res.status(400).json({ error: 'Diagnostic message is required.' });
+      }
+      const entry = recordDiagnosticLog({
+        platform: body.platform || 'web',
+        level: body.level || 'info',
+        category: body.category || 'client',
+        message: body.message,
+        context: body.context,
+        deviceInfo: body.deviceInfo,
+      });
+      res.json({ ok: true, id: entry.id });
+    } catch {
+      res.status(400).json({ error: 'Failed to store diagnostic entry.' });
+    }
+  });
+
+  app.get('/api/admin/diagnostics', requireProductionSecurityReady, requireAdmin, (_req, res) => {
+    res.json({ entries: listDiagnosticLogs(80) });
+  });
+
+  // --- IN-APP AUTO UPDATE SYSTEM (PUBLIC MANIFEST, HTTP RANGE APK STREAM & ADMIN RELEASES) ---
+  app.get('/api/updates/manifest', (req, res) => {
+    const currentVersionCode = Number(req.query.currentVersionCode);
+    const currentVersionName = typeof req.query.currentVersionName === 'string' ? req.query.currentVersionName : undefined;
+    const channel = req.query.channel === 'beta' ? 'beta' : 'stable';
+
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const configuredAppUrl = process.env.APP_URL?.trim();
+    const requestOrigin = configuredAppUrl?.startsWith('https://')
+      ? configuredAppUrl
+      : host
+        ? `${forwardedProto || (req.secure ? 'https' : 'http')}://${host}`
+        : undefined;
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(
+      getPublicUpdateCheck({
+        currentVersionCode: Number.isFinite(currentVersionCode) ? currentVersionCode : undefined,
+        currentVersionName,
+        channel,
+        requestOrigin,
+      }),
+    );
+  });
+
+  app.get('/api/updates/apk/:releaseId', async (req, res) => {
+    try {
+      const claims = await verifyAdminRequestAuth(req.headers.authorization);
+      const info = getHostedApkStreamInfo(req.params.releaseId, Boolean(claims));
+
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', `attachment; filename="${info.fileName}"`);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Content-Sha256', info.sha256);
+      res.setHeader('Cache-Control', 'no-store');
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader) {
+        const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+        if (!match) {
+          res.setHeader('Content-Range', `bytes */${info.sizeBytes}`);
+          return res.status(416).end();
+        }
+        const start = Number(match[1]);
+        const end = match[2] ? Math.min(Number(match[2]), info.sizeBytes - 1) : info.sizeBytes - 1;
+        if (start >= info.sizeBytes || start > end) {
+          res.setHeader('Content-Range', `bytes */${info.sizeBytes}`);
+          return res.status(416).end();
+        }
+        const chunkSize = end - start + 1;
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${info.sizeBytes}`);
+        res.setHeader('Content-Length', String(chunkSize));
+        fs.createReadStream(info.filePath, { start, end }).pipe(res);
+        return;
+      }
+
+      res.setHeader('Content-Length', String(info.sizeBytes));
+      fs.createReadStream(info.filePath).pipe(res);
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'APK not found.' });
+    }
+  });
+
+  app.get('/api/admin/updates', requireProductionSecurityReady, requireAdmin, (_req, res) => {
+    res.json({ releases: listAllReleases() });
+  });
+
+  app.post('/api/admin/updates', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      const claims = (req as AdminAuthedRequest).adminClaims!;
+      const body = req.body as {
+        versionName: string;
+        versionCode: number;
+        channel?: 'stable' | 'beta';
+        apkUrl?: string;
+        apkSizeBytes?: number;
+        sha256?: string;
+        signingCertSha256: string;
+        changelog: string;
+        minSupportedVersionCode?: number;
+        mandatory?: boolean;
+      };
+      const release = createDraftRelease({
+        actorUid: claims.uid,
+        actorEmail: claims.email,
+        ...body,
+      });
+      res.json({ release, releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create release draft.' });
+    }
+  });
+
+  app.put('/api/admin/updates/:releaseId', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      const release = updateDraftOrReleaseMetadata(req.params.releaseId, req.body || {});
+      res.json({ release, releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update release.' });
+    }
+  });
+
+  app.post('/api/admin/updates/:releaseId/upload-apk', requireProductionSecurityReady, requireAdmin, async (req, res) => {
+    try {
+      const { fileName, apkBase64 } = req.body as { fileName?: string; apkBase64?: string };
+      if (!apkBase64) {
+        return res.status(400).json({ error: 'apkBase64 payload is required.' });
+      }
+      const result = await attachUploadedApkToRelease({
+        releaseId: req.params.releaseId,
+        fileName: fileName || 'release.apk',
+        apkBase64,
+      });
+      res.json({ ...result, releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'APK upload failed.' });
+    }
+  });
+
+  app.post(
+    '/api/admin/updates/:releaseId/upload-apk-binary',
+    requireProductionSecurityReady,
+    requireAdmin,
+    express.raw({ type: ['application/octet-stream', 'application/vnd.android.package-archive'], limit: '250mb' }),
+    async (req, res) => {
+      try {
+        const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const inspection = await inspectApkBuffer(buffer);
+        const safeId = sanitizeReleaseId(req.params.releaseId);
+        const store = loadStore();
+        const rel = store.appReleases.find((r) => r.id === safeId);
+        if (!rel) return res.status(404).json({ error: 'Release not found.' });
+
+        const diskName = `${safeId}.apk`;
+        const diskPath = resolveSafeApkDiskPath(diskName);
+        fs.writeFileSync(diskPath, buffer);
+
+        rel.hostedApkFileName = diskName;
+        rel.apkUrl = `/api/updates/apk/${encodeURIComponent(safeId)}`;
+        rel.apkSizeBytes = inspection.sizeBytes;
+        rel.sha256 = inspection.sha256;
+        rel.verified = false;
+        rel.verificationNotes = `APK inspected (${inspection.entryCount} entries, signature block: ${inspection.hasSignatureArtifacts ? 'present' : 'not detected'}). Run Verify APK & Manifest before publishing.`;
+        rel.updatedAt = new Date().toISOString();
+        saveStore(store);
+
+        res.json({ release: rel, inspection, releases: listAllReleases() });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Binary APK upload failed.' });
+      }
+    },
+  );
+
+  app.post('/api/admin/updates/:releaseId/verify', requireProductionSecurityReady, requireAdmin, async (req, res) => {
+    try {
+      const release = await verifyReleaseIntegrity(req.params.releaseId);
+      res.json({ release, releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Verification failed.' });
+    }
+  });
+
+  app.post('/api/admin/updates/:releaseId/publish', requireProductionSecurityReady, requireAdmin, async (req, res) => {
+    try {
+      const claims = (req as AdminAuthedRequest).adminClaims!;
+      const release = await publishRelease({
+        releaseId: req.params.releaseId,
+        actorUid: claims.uid,
+        actorEmail: claims.email,
+      });
+      res.json({ release, releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Publish failed.' });
+    }
+  });
+
+  app.post('/api/admin/updates/:releaseId/disable', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      const claims = (req as AdminAuthedRequest).adminClaims!;
+      const release = disableRelease({
+        releaseId: req.params.releaseId,
+        actorUid: claims.uid,
+        actorEmail: claims.email,
+      });
+      res.json({ release, releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Disable failed.' });
+    }
+  });
+
+  app.post('/api/admin/updates/:releaseId/rollback', requireProductionSecurityReady, requireAdmin, async (req, res) => {
+    try {
+      const claims = (req as AdminAuthedRequest).adminClaims!;
+      const release = await rollbackToRelease({
+        releaseId: req.params.releaseId,
+        actorUid: claims.uid,
+        actorEmail: claims.email,
+      });
+      res.json({ release, releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Rollback failed.' });
+    }
+  });
+
+  app.delete('/api/admin/updates/:releaseId', requireProductionSecurityReady, requireAdmin, (req, res) => {
+    try {
+      deleteUnpublishedRelease(req.params.releaseId);
+      res.json({ releases: listAllReleases() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Delete failed.' });
+    }
+  });
+
+  // Vite dev middleware or static dist serving
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`BornoMotion Studio running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();

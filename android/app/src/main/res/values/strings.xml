@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BornoMotion</string>
+    <string name="title_activity_main">BornoMotion</string>
+    <string name="package_name">com.bornomotion.studio</string>
+    <string name="custom_url_scheme">com.bornomotion.studio</string>
+</resources>
