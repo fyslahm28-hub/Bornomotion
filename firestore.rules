@@ -164,6 +164,43 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidLegacyLicenseRecord(data) {
+      return data.keys().hasAll([
+          'status',
+          'uid',
+          'deviceName',
+          'boundAt',
+          'lastSeenAt',
+          'label',
+          'hint',
+          'createdAt',
+          'updatedAt',
+          'createdByUid'
+        ]) &&
+        data.keys().hasOnly([
+          'status',
+          'uid',
+          'deviceName',
+          'boundAt',
+          'lastSeenAt',
+          'label',
+          'hint',
+          'createdAt',
+          'updatedAt',
+          'createdByUid'
+        ]) &&
+        data.status in ['active', 'cancelled'] &&
+        (data.uid == null || (data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128)) &&
+        (data.deviceName == null || (data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 120)) &&
+        (data.boundAt == null || data.boundAt is timestamp) &&
+        (data.lastSeenAt == null || data.lastSeenAt is timestamp) &&
+        data.label is string && data.label.size() <= 120 &&
+        data.hint is string && data.hint.size() == 4 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidId(data.createdByUid);
+    }
+
     function isValidUserRecord(data, userId) {
       return data.keys().hasAll([
           'uid',
@@ -496,6 +533,56 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(licenseId);
+    }
+
+    // 2b. Legacy ABNG licenses: one key, one Anonymous Auth device.
+    // The document ID is the SHA-256 hash of the normalized key.
+    match /legacyLicenses/{keyHash} {
+      allow get: if isSignedIn() &&
+        keyHash.size() == 64 &&
+        keyHash.matches('^[a-f0-9]{64}$');
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        keyHash.size() == 64 &&
+        keyHash.matches('^[a-f0-9]{64}$') &&
+        isValidLegacyLicenseRecord(incoming()) &&
+        incoming().status == 'active' &&
+        incoming().uid == null &&
+        incoming().deviceName == null &&
+        incoming().boundAt == null &&
+        incoming().lastSeenAt == null &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidLegacyLicenseRecord(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().updatedAt == request.time
+        || (
+          isSignedIn() &&
+          existing().status == 'active' &&
+          incoming().status == existing().status &&
+          incoming().label == existing().label &&
+          incoming().hint == existing().hint &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().uid == request.auth.uid &&
+          (existing().uid == null || existing().uid == request.auth.uid) &&
+          incoming().deviceName is string &&
+          incoming().deviceName.size() >= 1 &&
+          incoming().deviceName.size() <= 120 &&
+          incoming().boundAt is timestamp &&
+          incoming().lastSeenAt == request.time &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'uid',
+            'deviceName',
+            'boundAt',
+            'lastSeenAt',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isAdmin();
     }
 
     // 3. Users: PII isolated to owner of profile or verified Admin. No role elevation fields allowed.
