@@ -187,8 +187,10 @@ service cloud.firestore {
           'hint',
           'createdAt',
           'updatedAt',
-          'createdByUid'
+          'createdByUid',
+          'keyScope'
         ]) &&
+        (!('keyScope' in data) || data.keyScope in ['user', 'admin_grant']) &&
         data.status in ['active', 'cancelled'] &&
         (data.uid == null || (data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128)) &&
         (data.deviceName == null || (data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 120)) &&
@@ -199,6 +201,14 @@ service cloud.firestore {
         data.createdAt is timestamp &&
         data.updatedAt is timestamp &&
         isValidId(data.createdByUid);
+    }
+
+    function isLegacyAdminKeyHolder() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/legacyAdminAccess/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/legacyLicenses/$(get(/databases/$(database)/documents/legacyAdminAccess/$(request.auth.uid)).data.keyHash)).data.status == 'active' &&
+        get(/databases/$(database)/documents/legacyLicenses/$(get(/databases/$(database)/documents/legacyAdminAccess/$(request.auth.uid)).data.keyHash)).data.keyScope == 'admin_grant' &&
+        get(/databases/$(database)/documents/legacyLicenses/$(get(/databases/$(database)/documents/legacyAdminAccess/$(request.auth.uid)).data.keyHash)).data.uid == request.auth.uid;
     }
 
     function isValidUserRecord(data, userId) {
@@ -541,8 +551,8 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
         keyHash.size() == 64 &&
         keyHash.matches('^[a-f0-9]{64}$');
-      allow list: if isAdmin();
-      allow create: if isAdmin() &&
+      allow list: if isAdmin() || isLegacyAdminKeyHolder();
+      allow create: if (isAdmin() || isLegacyAdminKeyHolder()) &&
         keyHash.size() == 64 &&
         keyHash.matches('^[a-f0-9]{64}$') &&
         isValidLegacyLicenseRecord(incoming()) &&
@@ -552,9 +562,10 @@ service cloud.firestore {
         incoming().boundAt == null &&
         incoming().lastSeenAt == null &&
         incoming().createdByUid == request.auth.uid &&
+        incoming().keyScope in ['user', 'admin_grant'] &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidLegacyLicenseRecord(incoming()) &&
+      allow update: if (isAdmin() || isLegacyAdminKeyHolder()) && isValidLegacyLicenseRecord(incoming()) &&
           incoming().createdAt == existing().createdAt &&
           incoming().createdByUid == existing().createdByUid &&
           incoming().updatedAt == request.time
@@ -564,6 +575,7 @@ service cloud.firestore {
           incoming().status == existing().status &&
           incoming().label == existing().label &&
           incoming().hint == existing().hint &&
+          (!('keyScope' in existing()) || incoming().keyScope == existing().keyScope) &&
           incoming().createdAt == existing().createdAt &&
           incoming().createdByUid == existing().createdByUid &&
           incoming().uid == request.auth.uid &&
@@ -582,7 +594,21 @@ service cloud.firestore {
             'updatedAt'
           ])
         );
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || isLegacyAdminKeyHolder();
+    }
+
+    match /legacyAdminAccess/{uid} {
+      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && request.auth.uid == uid &&
+        incoming().keys().hasOnly(['keyHash', 'updatedAt']) &&
+        incoming().keyHash is string &&
+        incoming().keyHash.size() == 64 &&
+        incoming().updatedAt == request.time &&
+        get(/databases/$(database)/documents/legacyLicenses/$(incoming().keyHash)).data.status == 'active' &&
+        get(/databases/$(database)/documents/legacyLicenses/$(incoming().keyHash)).data.keyScope == 'admin_grant' &&
+        get(/databases/$(database)/documents/legacyLicenses/$(incoming().keyHash)).data.uid == request.auth.uid;
+      allow delete: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
     }
 
     // 3. Users: PII isolated to owner of profile or verified Admin. No role elevation fields allowed.

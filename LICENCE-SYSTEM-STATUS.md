@@ -56,3 +56,9 @@
 - App Check enforcement চালু থাকলে secondary legacy Firebase app-এর token আচরণ live যাচাই করতে হবে।
 - কোনো commit/push/GitHub/Firebase live change/build delivery হয়নি।
 - Push আটকে আছে: browser-এর foysalahamad102-devAppQ account-এর fyslahm28-hub/Bornomotion repo-তে write access নেই; কোনো commit/build হয়নি।
+- Push সম্পূর্ণ: final commit 6129b9c; CI #40 ও Android APK Build #41 সফল। Firebase Anonymous/Email-Password/rules deploy ও ফোনে live key যাচাই বাকি।
+- Firebase live setup সম্পূর্ণ: project my-project-madrasa-website-এ Anonymous enable, Email/Password আগে থেকেই enable, সঠিক database-এ rules publish সফল (2026-12-05 19:56)। Owner user Google provider-এ থাকায় ABNG admin-এ Google owner sign-in যোগ করে push/build চলছে।
+- Foysal-এর সিদ্ধান্ত (2026-12-05): key prefix ABNG নয়, BMBD হবে — `BMBD-XXXX-XXXX-XXXX`।
+- Foysal শেষ সিদ্ধান্তে আগের ABNG prefix-ই রাখতে বলেছেন; BMBD পরিবর্তন করা হয়নি।
+- সংশোধন (2026-12-05 voice): Foysal বলেছেন আগেরটাই থাকবে, নতুন কাজ বাড়ানোর দরকার নেই। Key prefix ABNG-ই থাকবে; BMBD পরিবর্তন বাতিল।
+- দুই ধরনের ABNG key: সাধারণ user key-তে admin panel দেখাবে না; admin key দিয়ে ঢুকলে Settings-এ admin panel দেখাবে ও key নিয়ন্ত্রণ করা যাবে। Firestore rules-এ admin-key holder যাচাই যোগ হয়েছে; rules আবার publish ও push/build বাকি।
