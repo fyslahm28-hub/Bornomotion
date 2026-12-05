@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Globe,
@@ -43,6 +43,7 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
   );
   const [errorCode, setErrorCode] = useState<string | undefined>(initialState?.errorCode);
   const [renewalSent, setRenewalSent] = useState(false);
+  const keyInputRef = useRef<HTMLInputElement | null>(null);
 
   const { deviceId, deviceLabel } = getOrCreateDeviceInfo();
 
@@ -50,8 +51,9 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
     e.preventDefault();
     const normalizedKey = normalizeLicenseKeyInput(licenseKey);
     if (!normalizedKey) {
-      setErrorCode('invalid');
+      setErrorCode('empty');
       setErrorMsg(copy.license.emptyKeyError);
+      keyInputRef.current?.focus();
       return;
     }
     if (normalizedKey !== licenseKey) {
@@ -170,6 +172,7 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-[#E5B84B]/80 absolute start-3.5 top-1/2 -translate-y-1/2" />
                 <input
+                  ref={keyInputRef}
                   type="text"
                   value={licenseKey}
                   onChange={(e) => setLicenseKey(e.target.value.toUpperCase())}

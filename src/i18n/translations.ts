@@ -2367,6 +2367,9 @@ export function localizeLicenseError(
   if (errorCode === 'setup_pending') {
     return licenseCopy.setupPendingError;
   }
+  if (errorCode === 'empty') {
+    return licenseCopy.emptyKeyError;
+  }
   const aliasMap: Record<string, keyof typeof dict> = {
     device_limit_reached: 'device_limit',
     user_mismatch: 'wrong_user',
