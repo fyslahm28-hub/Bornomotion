@@ -62,6 +62,7 @@ import {
   getServerSecurityConfigStatus,
   issueAdminToken,
   loginAdminPasscode,
+  maskLicenseKey,
   ownerChangeOwnerEmail,
   ownerManageAdminAccount,
   submitRenewalRequest,
@@ -158,6 +159,9 @@ async function startServer() {
         };
       }
       if (!verified.valid) {
+        console.log(
+          `[appcheck] REJECTED path=${req.path} token=${appCheckToken ? 'present' : 'absent'} reason=${verified.reason || 'unknown'}`,
+        );
         return res.status(401).json({
           error: verified.reason || 'Unauthorized: Valid Firebase App Check token is required in production.',
           errorCode: 'appcheck_required',
@@ -1164,6 +1168,9 @@ async function startServer() {
       userId,
       userEmail,
     });
+    console.log(
+      `[license-activate] device=${deviceId} keyMasked=${maskLicenseKey(licenseKey)} appCheck=${req.headers['x-firebase-appcheck'] ? 'present' : 'absent'} activated=${result.activated} errorCode=${result.errorCode || '-'}`,
+    );
     if (!result.activated) {
       return res.status(403).json(result);
     }
@@ -1179,6 +1186,9 @@ async function startServer() {
       return res.status(400).json({ activated: false, errorCode: 'invalid', errorMessage: 'Missing key or device.' });
     }
     const result = validateLicenseForDevice({ licenseKey, deviceId });
+    console.log(
+      `[license-validate] device=${deviceId} keyMasked=${maskLicenseKey(licenseKey)} appCheck=${req.headers['x-firebase-appcheck'] ? 'present' : 'absent'} activated=${result.activated} errorCode=${result.errorCode || '-'}`,
+    );
     if (!result.activated) {
       return res.status(403).json(result);
     }
