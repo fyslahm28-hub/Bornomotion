@@ -26,7 +26,17 @@ function normalizeServiceAccount(parsed: Record<string, unknown>): Record<string
   // private key". Normalize to real newlines before use.
   const key = parsed.private_key;
   if (typeof key === 'string') {
-    parsed.private_key = key.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n');
+    let pem = key.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n');
+    // Rebuild the PEM from its base64 body so any mangling of the
+    // whitespace (spaces instead of newlines, collapsed lines, etc.)
+    // still yields a parseable key.
+    const match = pem.match(/-----BEGIN ([A-Z ]*PRIVATE KEY)-----([\s\S]*?)-----END \1-----/);
+    if (match) {
+      const body = match[2].replace(/[^A-Za-z0-9+/=]/g, '');
+      const wrapped = body.match(/.{1,64}/g)?.join('\n') ?? body;
+      pem = `-----BEGIN ${match[1]}-----\n${wrapped}\n-----END ${match[1]}-----\n`;
+    }
+    parsed.private_key = pem;
   }
   return parsed;
 }
