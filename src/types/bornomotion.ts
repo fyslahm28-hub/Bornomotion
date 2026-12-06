@@ -261,6 +261,9 @@ export interface SceneItem {
   /** SRT cue timing when this scene comes from a subtitle cue. */
   srtStartSec?: number;
   srtEndSec?: number;
+  /** Scene recipe id + slots (see server/sceneRecipes.ts) — applied by enforceRhythm. */
+  recipe?: string;
+  slots?: Record<string, unknown>;
 }
 
 export interface ProjectVisualSettings {
