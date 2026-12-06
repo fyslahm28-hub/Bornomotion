@@ -87,6 +87,34 @@ function replaceReleaseAsset() {
   execFileSync('gh', ['release', 'upload', `v${versionName}`, apkPath, '--clobber'], { stdio: 'inherit' });
 }
 
+// Make sure the file the phone will actually download IS this build.
+// The workflow skips `gh release create` when the tag already exists, so
+// on a re-run the release asset can be an older rebuild of the same
+// version. Publishing the new SHA while the old file is still served
+// recreates the SHA-256 mismatch on the phone. Used in BOTH the
+// same-version and fresh-version paths: a wiped server takes the fresh
+// path (no existing record), and without this check the new SHA is
+// published against the stale asset — exactly what happened to v19.0.61
+// (manifest 45c3607e…, served file d87f3d8b…, the original build).
+async function ensureServedAssetMatches() {
+  let servedSha = null;
+  try {
+    servedSha = await sha256OfUrl(assetUrl);
+    console.log('Served asset SHA-256:', servedSha);
+  } catch (err) {
+    console.log('Could not download the current release asset:', err.message);
+  }
+  if (servedSha !== sha256) {
+    console.log('Served asset does not match the built APK; replacing the release asset...');
+    replaceReleaseAsset();
+    servedSha = await sha256OfUrl(assetUrl);
+    console.log('Served asset SHA-256 after re-upload:', servedSha);
+    if (servedSha !== sha256) {
+      throw new Error('Release asset still does not match the built APK after re-upload; refusing to publish a mismatched SHA-256.');
+    }
+  }
+}
+
 const changelog = commitSubject
   ? `নতুন আপডেট ${versionName}: ${commitSubject}`
   : `নতুন আপডেট ${versionName} এসেছে।`;
@@ -104,25 +132,7 @@ let releaseId;
 if (existing) {
   releaseId = existing.id;
   console.log(`Existing server release for ${versionName} (${versionCode}): ${releaseId} (status ${existing.status})`);
-  // Make sure the file the phone downloads IS this build. If the release
-  // asset is an older rebuild, replace it first — publishing the new SHA
-  // while the old file is still served would recreate the mismatch.
-  let servedSha = null;
-  try {
-    servedSha = await sha256OfUrl(assetUrl);
-    console.log('Served asset SHA-256:', servedSha);
-  } catch (err) {
-    console.log('Could not download the current release asset:', err.message);
-  }
-  if (servedSha !== sha256) {
-    console.log('Served asset does not match the built APK; replacing the release asset...');
-    replaceReleaseAsset();
-    servedSha = await sha256OfUrl(assetUrl);
-    console.log('Served asset SHA-256 after re-upload:', servedSha);
-    if (servedSha !== sha256) {
-      throw new Error('Release asset still does not match the built APK after re-upload; refusing to publish a mismatched SHA-256.');
-    }
-  }
+  await ensureServedAssetMatches();
   // PUT flips a published release back to draft/unverified, so the
   // verify + publish calls below are required (publishRelease
   // re-verifies anyway).
@@ -132,6 +142,11 @@ if (existing) {
   }, auth);
   console.log('Updated release:', updated.release.id, 'status:', updated.release.status);
 } else {
+  // Fresh path (no server record — e.g. the server was wiped by a
+  // restart): the GitHub release may still exist with a STALE asset from
+  // an earlier build of this same version, so reconcile the asset BEFORE
+  // creating the record that advertises the new SHA.
+  await ensureServedAssetMatches();
   const created = await call('POST', '/api/admin/updates', {
     versionName,
     versionCode,
@@ -155,5 +170,23 @@ const check = await (await fetch(`${BASE}/api/updates/manifest?currentVersionCod
 console.log('Manifest after publish:', check.latestVersionName, check.latestVersionCode, 'updateAvailable:', check.updateAvailable, 'sha256:', check.manifest?.sha256);
 if (!check.updateAvailable || Number(check.latestVersionCode) !== versionCode || String(check.manifest?.sha256 || '').toLowerCase() !== sha256) {
   throw new Error('Publish verification failed: manifest does not offer the new version with the built APK SHA-256.');
+}
+// End-to-end proof: the bytes the phone actually downloads through the
+// server's own /api/updates/apk endpoint (which redirects to the release
+// asset when no APK is hosted on the server disk) must hash to the
+// manifest SHA. The manifest check above only proves the server ADVERTISES
+// the right hash; a stale/cached asset can still be served underneath it
+// (v19.0.61: manifest 45c3607e… while the served file was d87f3d8b…).
+// If the served bytes do not match, fail LOUDLY here instead of leaving
+// a mismatched update published for phones to reject.
+const servedApkRes = await fetch(`${BASE}/api/updates/apk/${releaseId}`, { redirect: 'follow' });
+if (!servedApkRes.ok) {
+  throw new Error(`Served APK download failed: HTTP ${servedApkRes.status} for /api/updates/apk/${releaseId}; refusing to leave a published update whose file cannot be downloaded.`);
+}
+const servedApkBuf = Buffer.from(await servedApkRes.arrayBuffer());
+const servedApkSha = crypto.createHash('sha256').update(servedApkBuf).digest('hex');
+console.log('Served APK SHA-256 (via /api/updates/apk):', servedApkSha, `(${servedApkBuf.length} bytes)`);
+if (servedApkSha !== sha256) {
+  throw new Error(`Served APK hash ${servedApkSha} does not match manifest SHA-256 ${sha256}; refusing to leave a mismatched update published.`);
 }
 console.log('AUTO-UPDATE PUBLISHED:', versionName, versionCode);
