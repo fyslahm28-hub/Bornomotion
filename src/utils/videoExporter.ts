@@ -9,6 +9,9 @@ import {
   normalizeTransitionId,
   stripVoiceTags,
 } from './bornoCatalog';
+import { isKineticAnim, drawKineticLine } from './kineticText.ts';
+import { drawDepthLayers, drawVignetteGrain } from './depthLayers.ts';
+import { idleDrift } from './motionKit.ts';
 
 export interface RenderVerificationReport {
   durationSec: number;
@@ -639,6 +642,8 @@ function drawAnimatedSceneText(
   } else if (anim === 'shake_text' || anim === 'glitch_text') {
     alpha = 1;
     dx = Math.sin(localTime * 36) * 4 * u;
+  } else if (isKineticAnim(anim)) {
+    alpha = 1; // প্রতিটি শব্দ/অক্ষর নিজের alpha নেয়
   }
 
   ctx.save();
@@ -673,6 +678,15 @@ function drawAnimatedSceneText(
   ctx.scale(scale, scale);
 
   lines.forEach((line, idx) => {
+    if (isKineticAnim(anim)) {
+      drawKineticLine(ctx, line, {
+        anim, t: localTime, fontSize, lineH,
+        lineIndex: idx, lineCount: lines.length, y: idx * lineH,
+        fill: visual.textColor || '#ECFDF5', accent: visual.accentColor || '#34D399',
+        keyword: scene.highlightedKeyword, u,
+      });
+      return;
+    }
     const ly = idx * lineH;
     if (anim === 'highlight_sweep' || anim === 'highlighter_marker') {
       const lw = ctx.measureText(line).width;
@@ -924,9 +938,10 @@ function drawSingleScene(
     ctx.filter = `blur(${cam.blur.toFixed(1)}px)`;
   }
 
-  ctx.translate(width / 2 + cam.dx * width, height / 2 + cam.dy * height);
+  const drift = idleDrift(localTime, progress);
+  ctx.translate(width / 2 + (cam.dx + drift.dx) * width, height / 2 + (cam.dy + drift.dy) * height);
   if (cam.rot) ctx.rotate(cam.rot);
-  ctx.scale(cam.scale, cam.scale);
+  ctx.scale(cam.scale * drift.scale, cam.scale * drift.scale);
   ctx.translate(-width / 2, -height / 2);
 
   // Scene atmospheric gradient
@@ -951,6 +966,7 @@ function drawSingleScene(
   orb.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = orb;
   ctx.fillRect(0, 0, width, height);
+  drawDepthLayers(ctx, width, height, localTime, accent, hashStr(`${scene.id}:depth:${sceneIdx}`));
 
   // Catalog Background FX (93 effects — supports single fx or multiple effects array)
   const fxList =
@@ -976,6 +992,7 @@ function drawSingleScene(
 
   // Catalog Scene Look (9 colour grades)
   applySceneLook(ctx, scene.look, width, height);
+  drawVignetteGrain(ctx, width, height, localTime, 0.045);
 
   // Subtle top/bottom accent hairline
   ctx.fillStyle = hexToRgba(visual.secondaryGoldColor || '#E5B84B', 0.45);
