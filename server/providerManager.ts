@@ -1193,64 +1193,6 @@ export async function connectAndVerifyProviderKey(params: {
     }
   }
 
-  // If authenticated live /models discovery succeeded (HTTP 200 with models for this key)
-  // and the key was NOT rejected with 401/402, mark the provider Ready with the first discovered model.
-  if (
-    discoveryMethod === 'live_api' &&
-    discoveredModels.length > 0 &&
-    lastHttpStatus !== 401 &&
-    lastErrorClass !== '402_quota' &&
-    provider.id !== 'openrouter' &&
-    provider.id !== 'aihubmix'
-  ) {
-    const selectedModel = discoveredModels[0] || refreshedProvider.modelId;
-    const inferredCaps = inferModelCapabilities(refreshedProvider, selectedModel);
-    const finalStore = loadStore();
-    const targetProvider = finalStore.providers.find((p) => p.id === provider.id);
-    if (targetProvider) {
-      targetProvider.enabled = true;
-      targetProvider.health = 'healthy';
-      targetProvider.modelId = selectedModel;
-      targetProvider.availableModels = discoveredModels;
-      targetProvider.capabilities = inferredCaps;
-      targetProvider.lastLatencyMs = discoveryLatencyMs || 250;
-      targetProvider.lastCheckedAt = new Date().toISOString();
-      targetProvider.lastError = undefined;
-      targetProvider.lastErrorClass = undefined;
-    }
-    if (keyId) {
-      const keyRecord = finalStore.encryptedProviderKeys[provider.id]?.find(
-        (k) => k.id === keyId,
-      );
-      if (keyRecord) {
-        keyRecord.status = 'active';
-        keyRecord.lastUsedAt = new Date().toISOString();
-        keyRecord.lastError = undefined;
-      }
-    }
-    const currentPrimary = finalStore.providers.find(
-      (p) => p.id === finalStore.settings.primaryProviderId,
-    );
-    if (!currentPrimary || currentPrimary.health !== 'healthy') {
-      finalStore.settings.primaryProviderId = provider.id;
-    }
-    finalStore.settings.lastUsedProviderId = provider.id;
-    saveStore(finalStore);
-
-    return {
-      ok: true,
-      ready: true,
-      keySaved,
-      keyId,
-      providerId: provider.id,
-      providerName: provider.name,
-      selectedModelId: selectedModel,
-      discoveredModels,
-      discoveryMethod,
-      capabilities: inferredCaps,
-      latencyMs: discoveryLatencyMs || 250,
-    };
-  }
 
   // Verification failed: preserve saved key securely, do NOT mark provider Ready, store actual error
   const formattedFailMsg = formatHumanReadableConnectError(
