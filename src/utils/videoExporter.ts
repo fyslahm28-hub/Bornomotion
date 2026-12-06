@@ -83,7 +83,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+export function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const rows: string[] = [];
   for (const par of String(text || '').split('\n')) {
     const words = par.split(/\s+/).filter(Boolean);
