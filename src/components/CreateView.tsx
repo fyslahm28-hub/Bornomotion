@@ -53,6 +53,7 @@ import { SelectDropdown, type SelectOptionItem } from './ui/SelectDropdown';
 import { ProviderSelector } from './ui/ProviderSelector';
 import { SecretInput } from './ui/SecretInput';
 import { AgentErrorBanner } from './ui/AgentErrorBanner';
+import { CopyBtn, PasteBtn } from './ui/CopyPasteButtons';
 import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
@@ -299,6 +300,47 @@ export const CreateView: React.FC<CreateViewProps> = ({
     return target ? `${target.name} · ${target.modelId}` : undefined;
   }, [providers, primaryProviderId]);
 
+  // Fix 2: বক্সের নিচে লাইভ যাচাই — বৈধ JSON হলে সবুজ সারাংশ, ভুল হলে হলুদ নোট।
+  const pasteValidation = useMemo(() => {
+    if (importTab !== 'paste' || !rawCode.trim()) return null;
+    const attempt = extractBornoSceneJsonAttempt(rawCode);
+    if (!attempt.isJsonAttempt) return null;
+    if (attempt.isSceneJsonAttempt && attempt.parsed && !attempt.errorBn) {
+      const parsed = attempt.parsed as Record<string, unknown>;
+      const rawScenes = Array.isArray(parsed.scenes)
+        ? parsed.scenes
+        : Array.isArray((parsed.project as Record<string, unknown> | undefined)?.scenes)
+          ? ((parsed.project as Record<string, unknown>).scenes as unknown[])
+          : [];
+      const totalSec = rawScenes.reduce((acc, s) => {
+        const sc = (s || {}) as Record<string, unknown>;
+        const d = Number(sc.durationSec ?? sc.duration_sec ?? sc.duration ?? 0);
+        return acc + (Number.isFinite(d) && d > 0 ? d : 0);
+      }, 0);
+      const aspect = String(
+        parsed.aspect_ratio ??
+          parsed.aspectRatio ??
+          (parsed.project as Record<string, unknown> | undefined)?.aspect_ratio ??
+          (parsed.project as Record<string, unknown> | undefined)?.aspectRatio ??
+          '9:16',
+      );
+      return {
+        ok: true as const,
+        text: `✓ ${rawScenes.length} টি দৃশ্য${totalSec > 0 ? `, ${totalSec} সেকেন্ড` : ''}, ${aspect}`,
+      };
+    }
+    if (attempt.errorBn) return { ok: false as const, text: attempt.errorBn };
+    return null;
+  }, [rawCode, importTab]);
+
+  // Fix 2: খালি বক্সে বোতাম বন্ধ — লাল এরর নয়, ধূসর নোট দেখাবে।
+  const isRunDisabled =
+    codeLoading ||
+    (importTab === 'paste' && !rawCode.trim()) ||
+    (importTab === 'files' && uploadedFiles.length === 0) ||
+    (importTab === 'github' && !githubUrl.trim()) ||
+    (importTab === 'url' && !sourceUrl.trim());
+
   useEffect(() => {
     if (skills.length > 0) return;
     let active = true;
@@ -340,7 +382,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
         setUploadedFiles(picked);
       }
     } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'Android file picker failed.');
+      setCodeError(err instanceof Error ? err.message : 'ফাইল বাছাই ব্যর্থ হয়েছে।');
     }
   };
 
@@ -623,7 +665,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
 
       onProjectCreatedAndPreview(project, bundle);
     } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'Code import failed.');
+      setCodeError(err instanceof Error ? err.message : 'কোড ইমপোর্ট ব্যর্থ হয়েছে।');
     } finally {
       setCodeLoading(false);
     }
@@ -645,7 +687,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
       const data = await safeParseJsonResponse(repRes);
       if (!repRes.ok || !data) {
         throw new Error(
-          data?.error || `Repair failed (HTTP ${repRes.status}). Check backend connection in Settings.`,
+          data?.error || `মেরামত ব্যর্থ হয়েছে (HTTP ${repRes.status})। সেটিংসে ব্যাকএন্ড সংযোগ দেখুন।`,
         );
       }
       if (data.files) {
@@ -655,7 +697,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
         setFailedBundleInfo(null);
       }
     } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'Repair failed.');
+      setCodeError(err instanceof Error ? err.message : 'মেরামত ব্যর্থ হয়েছে।');
     } finally {
       setCodeLoading(false);
     }
@@ -915,6 +957,26 @@ export const CreateView: React.FC<CreateViewProps> = ({
                   </button>
                 </div>
               </div>
+              {/* Fix 7: কোড বক্সে পেস্ট/কপি/মুছুন */}
+              <div className="flex items-center gap-2">
+                <PasteBtn
+                  onText={(text) => {
+                    setRawCode(text);
+                    setCodeError(null);
+                  }}
+                />
+                <CopyBtn value={rawCode} />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRawCode('');
+                    setCodeError(null);
+                  }}
+                  className="min-h-[40px] px-3 rounded-lg bg-[#102A21] border border-emerald-500/25 text-xs text-[#ECFDF5] cursor-pointer"
+                >
+                  মুছুন
+                </button>
+              </div>
               <textarea
                 ref={rawCodeTextareaRef}
                 value={rawCode}
@@ -940,6 +1002,15 @@ export const CreateView: React.FC<CreateViewProps> = ({
                 placeholder={copy.create.pastePlaceholder}
                 className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 focus:border-emerald-400 focus:outline-none p-4 text-xs font-mono-tabular text-emerald-100 placeholder:text-[#5B7E70]"
               />
+              {pasteValidation && (
+                <p
+                  className={`text-xs leading-relaxed ${
+                    pasteValidation.ok ? 'text-emerald-300' : 'text-[#FDE68A]'
+                  }`}
+                >
+                  {pasteValidation.text}
+                </p>
+              )}
             </div>
           )}
 
@@ -1063,6 +1134,10 @@ export const CreateView: React.FC<CreateViewProps> = ({
                 <span>{copy.create.buildErrorTitle}</span>
               </div>
               <pre className="text-xs font-mono-tabular text-red-200 whitespace-pre-wrap">{codeError}</pre>
+              {/* Fix 7: এরর বক্সে "ত্রুটি কপি করুন" */}
+              <div className="flex items-center gap-2">
+                <CopyBtn value={codeError} label="ত্রুটি কপি করুন" />
+              </div>
               {failedBundleInfo && (
                 <button
                   type="button"
@@ -1078,7 +1153,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
 
           <button
             type="button"
-            disabled={codeLoading}
+            disabled={isRunDisabled}
             onClick={handleRunCodeImport}
             className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-semibold text-sm transition-colors cursor-pointer"
           >
@@ -1087,6 +1162,9 @@ export const CreateView: React.FC<CreateViewProps> = ({
               ? copy.create.buildingPreview
               : copy.create.runInstantPreview}
           </button>
+          {isRunDisabled && !codeLoading && (
+            <p className="text-xs text-[#7FA697] text-center">কোড বা JSON পেস্ট করুন</p>
+          )}
         </div>
       ) : (
         <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 sm:p-6 space-y-5">

@@ -36,6 +36,7 @@ import {
   summarizeLegacyLicenses,
   type LegacyLicenseRecord,
 } from '../utils/legacyLicense';
+import { copyText } from '../utils/clip';
 
 function dateText(value: unknown): string {
   const timestamp = value as Timestamp | undefined;
@@ -334,8 +335,9 @@ export const LegacyLicenseAdmin: React.FC<{ keyScope?: 'user' | 'admin_grant' }>
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard.writeText(newKeys.join('\n'));
-                setMessage('কপি হয়েছে');
+                void copyText(newKeys.join('\n')).then((ok) => {
+                  setMessage(ok ? 'কপি হয়েছে' : 'কপি করা গেল না');
+                });
               }}
               className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#102A21] text-xs text-emerald-300"
             >
