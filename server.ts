@@ -23,6 +23,7 @@ import {
 import { decryptSecret, encryptSecret, redactSecretsFromText } from './server/cryptoVault.ts';
 import { startLicenseFirestoreSync } from './server/licenseFirestore.ts';
 import { startProviderFirestoreSync } from './server/providerFirestore.ts';
+import { startAppReleaseFirestoreSync } from './server/appReleaseFirestore.ts';
 import {
   AgentExecutionError,
   connectAndVerifyProviderKey,
@@ -121,6 +122,9 @@ async function startServer() {
   // Hydrate providers + encrypted keys from Firestore (when configured) so
   // user-added providers survive restarts on ephemeral filesystems.
   startProviderFirestoreSync(loadStore, saveStore);
+  // Hydrate published update records from Firestore (when configured) so
+  // the active update manifest survives restarts on ephemeral filesystems.
+  startAppReleaseFirestoreSync(loadStore, saveStore);
 
   // Startup security check & zero-downtime key rotation
   const startupSec = getServerSecurityConfigStatus();
