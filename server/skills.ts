@@ -57,6 +57,7 @@ export const SKILL_REGISTRY: AgentSkillDefinition[] = [
       accentColor: '#E5B84B',
       brandBoxText: 'গল্প-কথা',
       styleName: 'Stylized 2D/2.5D Bengali Cartoon',
+      captionStyle: 'soft_slide_up',
     },
     sceneRules: [
       'One scene per narration line; if SRT/script is supplied, preserve line breakdown.',
@@ -131,6 +132,7 @@ QA before finishing: read every on-screen word; caption text matches the line ex
       backgroundColor: '#071411',
       accentColor: '#34D399',
       styleName: 'Vector Kinetic Motion Graphics',
+      captionStyle: 'word_pop',
     },
     sceneRules: [
       'One scene per beat (3-4 beats by default, ~60s total). One idea per screen.',
@@ -193,6 +195,7 @@ QA: every visual is shapes+text; one idea per screen; highlight word correct; ha
       backgroundColor: '#0A0F1E',
       accentColor: '#FACC15',
       styleName: 'Dark Cartoon Vector Stickman',
+      captionStyle: 'zoom_punch',
     },
     sceneRules: [
       'State every character pose from the pose table (stand, walk, wave, point, sit) and movement per scene.',

@@ -1376,7 +1376,7 @@ export async function startMp4RenderJob(params: {
         );
       } else {
         // Hybrid mode: WebM video uploaded from client canvas capture + FFmpeg H.264/AAC encoding
-        const hasEmbeddedAudio = audioPath ? true : await probeHasAudio(inputWebmPath);
+        const hasEmbeddedAudio = await probeHasAudio(inputWebmPath);
         if (!audioPath && !hasEmbeddedAudio && resolvedProject) {
           const synthAudio = path.join(jobDir, 'synthesized_project_audio.wav');
           synthesizeProjectAudioWav(resolvedProject, synthAudio, expectedDurationSec);
@@ -1384,26 +1384,37 @@ export async function startMp4RenderJob(params: {
         }
 
         const args: string[] = ['-y', '-i', inputWebmPath];
-
+        let audioInputCount = 0;
         if (audioPath) {
           args.push('-i', audioPath);
-        } else if (!hasEmbeddedAudio) {
-          args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
+          audioInputCount++;
         }
-
+        if (!audioPath && !hasEmbeddedAudio) {
+          args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
+          audioInputCount++;
+        }
         if (srtPath) {
           args.push('-i', srtPath);
         }
 
-        args.push(
-          '-map',
-          '0:v:0',
-          '-map',
-          audioPath || !hasEmbeddedAudio ? '1:a:0' : '0:a:0',
-        );
+        args.push('-map', '0:v:0');
+        if (audioPath && hasEmbeddedAudio) {
+          // ন্যারেশন + ক্লায়েন্টের SFX/মিউজিক একসাথে মিক্স করো (আগে ন্যারেশন থাকলে ক্লায়েন্ট অডিও ফেলে দেওয়া হতো)
+          args.push(
+            '-filter_complex',
+            '[0:a][1:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]',
+            '-map',
+            '[aout]',
+          );
+        } else if (audioPath || !hasEmbeddedAudio) {
+          args.push('-map', `${audioInputCount ? 1 : 0}:a:0`);
+        } else {
+          args.push('-map', '0:a:0');
+        }
 
         if (srtPath) {
-          args.push('-map', '2:0', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=ben');
+          const srtIdx = 1 + audioInputCount;
+          args.push('-map', `${srtIdx}:0`, '-c:s', 'mov_text', '-metadata:s:s:0', 'language=ben');
         }
 
         args.push(
