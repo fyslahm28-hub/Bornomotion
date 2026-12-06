@@ -585,6 +585,23 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       return;
     }
     if (!agentPrompt.trim()) return;
+    // শুধু প্রজেক্ট আইডি পেস্ট করলে (কপি বোতাম থেকে) এজেন্টকে কাজ বলা হয় না।
+    if (/^bm-[a-z0-9]+(-[a-z0-9]+)*$/i.test(agentPrompt.trim())) {
+      setAgentLogs((prev) => [
+        {
+          id: `log-id-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          agent: 'orchestrator',
+          providerId: agentProviderId,
+          modelId: '',
+          status: 'failed',
+          message:
+            'প্রজেক্ট আইডি দিতে হবে না — প্রজেক্ট এমনিতেই খোলা আছে। কী বদলাতে চান তা লিখুন, যেমন: "দ্বিতীয় দৃশ্যের লেখা ছোট করো"।',
+        },
+        ...prev,
+      ]);
+      return;
+    }
     setAgentBusy(true);
     const logId = `log-${Date.now()}`;
     setAgentLogs((prev) => [
@@ -608,6 +625,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           projectId: project.id,
           instruction: agentPrompt.trim(),
           providerId: agentProviderId,
+          // সার্ভারে প্রজেক্ট না থাকলে সার্ভার এটা থেকে পুনরুদ্ধার করবে।
+          project,
         }),
       });
       const rawText = await res.text();
@@ -634,35 +653,44 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         await rebuildSandbox(updated.files);
       }
       setAgentPrompt('');
-      setAgentLogs((prev) => [
-        {
-          id: `${logId}-done`,
-          timestamp: new Date().toISOString(),
-          agent: updated.projectType === 'bornomotion-scenes' ? 'design' : 'coding',
-          tool: 'patch_file',
-          providerId: data.providerId,
-          modelId: data.modelId,
-          status: 'completed',
-          message: data.explanation,
-          diffPreview: data.diffSummary,
-        },
-        ...prev,
-      ]);
+      // চলমান ('running') এন্ট্রিটাই শেষ অবস্থায় বদলে দিই — নইলে "running" লগ চিরকাল আটকে থাকত।
+      setAgentLogs((prev) =>
+        prev.map((l) =>
+          l.id === logId
+            ? {
+                ...l,
+                id: `${logId}-done`,
+                timestamp: new Date().toISOString(),
+                agent: updated.projectType === 'bornomotion-scenes' ? 'design' : 'coding',
+                tool: 'patch_file',
+                providerId: data.providerId,
+                modelId: data.modelId,
+                status: 'completed',
+                message: data.explanation,
+                diffPreview: data.diffSummary,
+              }
+            : l,
+        ),
+      );
     } catch (err) {
       const errWithDiag = err as Error & { diagnostics?: AgentErrorDiagnostics };
-      setAgentLogs((prev) => [
-        {
-          id: `${logId}-err`,
-          timestamp: new Date().toISOString(),
-          agent: errWithDiag.diagnostics?.agent || 'debugging',
-          providerId: errWithDiag.diagnostics?.providerId || agentProviderId,
-          modelId: errWithDiag.diagnostics?.modelId || '',
-          status: 'failed',
-          message: err instanceof Error ? err.message : 'Agent error',
-          diagnostics: errWithDiag.diagnostics,
-        },
-        ...prev,
-      ]);
+      setAgentLogs((prev) =>
+        prev.map((l) =>
+          l.id === logId
+            ? {
+                ...l,
+                id: `${logId}-err`,
+                timestamp: new Date().toISOString(),
+                agent: errWithDiag.diagnostics?.agent || 'debugging',
+                providerId: errWithDiag.diagnostics?.providerId || agentProviderId,
+                modelId: errWithDiag.diagnostics?.modelId || '',
+                status: 'failed',
+                message: err instanceof Error ? err.message : 'Agent error',
+                diagnostics: errWithDiag.diagnostics,
+              }
+            : l,
+        ),
+      );
     } finally {
       setAgentBusy(false);
     }
