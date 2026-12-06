@@ -109,6 +109,74 @@ export interface DiversifyContext {
   lockTransition?: boolean;
 }
 
+/**
+ * Semantic visual concept of a scene (subject + location + metaphor),
+ * derived deterministically from its visual prompt / narration / title.
+ * Camera, colour and SFX changes do NOT make a new concept — only a
+ * different subject, action, location or metaphor does.
+ */
+export function extractVisualConcept(scene: {
+  visualPrompt?: string;
+  narration?: string;
+  title?: string;
+  onScreenText?: string;
+}): string {
+  const text = `${scene.visualPrompt || ''} ${scene.title || ''} ${scene.narration || ''}`.trim();
+  if (!text) return '';
+  // First meaningful clause of the visual prompt carries the concept.
+  const first = text.split(/[.;।\n]/)[0].trim();
+  const words = first.split(/\s+/).filter(Boolean);
+  return words.slice(0, 12).join(' ');
+}
+
+export interface ConceptIssue {
+  sceneId: string;
+  previousSceneId: string;
+  similarity: number;
+  detail: string;
+}
+
+/**
+ * Flags adjacent scenes whose visual concepts are near-identical.
+ * Uses word-overlap on concept keywords (>= 0.6 = same concept repeated).
+ * Pure + deterministic — used by QA, never silently rewrites scenes.
+ */
+export function semanticDiversityIssues(
+  scenes: Array<{ id: string; visualPrompt?: string; narration?: string; title?: string }>,
+): ConceptIssue[] {
+  const stop = new Set(
+    'আর এবং কিন্তু তাই তারপর যে যা কি কে সে তার এই ওই একটি একটা করে থেকে জন্য সাথে দিয়ে নিয়ে the a an and or of to in on for with is are was were it this that by at as from'.split(
+      ' ',
+    ),
+  );
+  const keywords = (t: string) =>
+    new Set(
+      (t || '')
+        .toLowerCase()
+        .replace(/[^a-z\u0980-\u09ff\u0600-\u06ff\u0900-\u097f0-9\s]/gu, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 1 && !stop.has(w)),
+    );
+  const issues: ConceptIssue[] = [];
+  for (let i = 1; i < scenes.length; i++) {
+    const a = keywords(`${scenes[i - 1].visualPrompt || ''} ${scenes[i - 1].narration || ''}`);
+    const b = keywords(`${scenes[i].visualPrompt || ''} ${scenes[i].narration || ''}`);
+    if (a.size === 0 || b.size === 0) continue;
+    let inter = 0;
+    for (const w of a) if (b.has(w)) inter++;
+    const sim = inter / (a.size + b.size - inter);
+    if (sim >= 0.6) {
+      issues.push({
+        sceneId: scenes[i].id,
+        previousSceneId: scenes[i - 1].id,
+        similarity: Math.round(sim * 100) / 100,
+        detail: `দৃশ্য ${scenes[i - 1].id} ও ${scenes[i].id}-এর ভিজ্যুয়াল ধারণা প্রায় একই (মিল ${Math.round(sim * 100)}%) — শুধু রং/ক্যামেরা বদলালে নতুন ধারণা হয় না।`,
+      });
+    }
+  }
+  return issues;
+}
+
 /** সব দৃশ্য জুড়ে ক্যামেরা/অ্যানিমেশন/ইফেক্ট/ট্রানজিশন/এলিমেন্ট/সাউন্ড/পটভূমি আলাদা রাখে (স্কিল অনুযায়ী পুল থেকে)। */
 export function diversifyScenes<T extends Record<string, any>>(scenes: T[], ctx: DiversifyContext): T[] {
   const prof = profileFor(ctx.skillId, ctx.isCalm);

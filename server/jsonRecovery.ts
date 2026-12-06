@@ -10,8 +10,17 @@ import { executeAgentAIRequest, AgentExecutionError } from './providerManager.ts
 import type { UnifiedLLMRequest, UnifiedLLMResponse } from './providerManager.ts';
 import { parseJsonLoose } from './jsonRepair.ts';
 
-const COMPACT =
-  '\n\nOUTPUT RULES (must follow): Return ONLY one compact JSON object, no markdown, no comments. Keep every text field short. Max 2 elements and max 2 sfx per scene. Never exceed the requested number of scenes. visualPrompt max 160 characters.';
+/**
+ * Retry rules for truncated/invalid JSON. The old COMPACT text forced
+ * "visualPrompt max 160 characters" and "keep every text field short" —
+ * recovery then silently threw away visual detail, narration units and
+ * scene mappings to fit the limit. Recovery must preserve production
+ * information, not shrink the plan.
+ */
+export const RECOVERY_OUTPUT_RULES =
+  '\n\nOUTPUT RULES (must follow): Return ONLY one compact JSON object, no markdown, no comments. Max 2 elements and max 2 sfx per scene. Never exceed the requested number of scenes. visualPrompt must be 250-500 characters: subject, action, environment, props, composition, shot size, camera movement, lighting, visual style, character appearance, expression, animation, layer relationships and continuity — never pad with filler words. NEVER drop any narration line, SRT cue, scene mapping, timing, skill assignment or character-continuity detail from the original request.';
+
+const COMPACT = RECOVERY_OUTPUT_RULES;
 
 export async function generateJsonWithRecovery<T>(
   req: UnifiedLLMRequest,
