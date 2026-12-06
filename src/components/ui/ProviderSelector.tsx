@@ -29,7 +29,12 @@ function getProviderMonogram(p: ProviderConfig): string {
 }
 
 function isProviderConfigured(p: ProviderConfig): boolean {
-  if (p.isServerManaged) return Boolean(p.serverKeyConfigured);
+  if (p.isServerManaged) {
+    return (
+      Boolean(p.serverKeyConfigured) ||
+      p.keyPool.some((k) => k.enabled && k.status !== 'disabled')
+    );
+  }
   return p.keyPool.some((k) => k.enabled && k.status !== 'disabled');
 }
 
@@ -53,22 +58,29 @@ function getProviderStatusMeta(
   }
   if (p.health === 'error') {
     return {
-      text: 'Error',
+      text: 'Connection Failed',
       dotClass: 'bg-red-400',
       textClass: 'text-red-300',
     };
   }
   if (p.health === 'degraded') {
     return {
-      text: 'Degraded',
+      text: 'Rate Limited',
       dotClass: 'bg-[#E5B84B]',
       textClass: 'text-[#FDE68A]',
     };
   }
+  if (p.health === 'healthy') {
+    return {
+      text: 'Ready',
+      dotClass: 'bg-emerald-400',
+      textClass: 'text-emerald-300',
+    };
+  }
   return {
-    text: p.health === 'healthy' ? labels.active : labels.configured,
-    dotClass: 'bg-emerald-400',
-    textClass: 'text-emerald-300',
+    text: 'Saved (Unverified)',
+    dotClass: 'bg-[#E5B84B]',
+    textClass: 'text-[#FDE68A]',
   };
 }
 

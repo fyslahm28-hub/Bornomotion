@@ -94,33 +94,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // Provider Manager states
   const [expandedProviderId, setExpandedProviderId] = useState<string>('gemini-server');
+  const [quickApiKey, setQuickApiKey] = useState('');
+  const [quickProviderId, setQuickProviderId] = useState<string>('auto');
+  const [quickConnecting, setQuickConnecting] = useState(false);
+  const [quickConnectStatus, setQuickConnectStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   const [providerDrafts, setProviderDrafts] = useState<
-    Record<string, { baseUrl?: string; modelId?: string; priority?: number }>
+    Record<string, { baseUrl?: string }>
   >({});
   const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
   const [newKeyInput, setNewKeyInput] = useState<Record<string, string>>({});
-  const [newKeyLabel, setNewKeyLabel] = useState<Record<string, string>>({});
+  const [connectingKeyId, setConnectingKeyId] = useState<string | null>(null);
   const [providerMsg, setProviderMsg] = useState<Record<string, string>>({});
+  const [providerErrorState, setProviderErrorState] = useState<Record<string, boolean>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
 
-  // Add Custom Provider modal/inline
+  // Add Custom Provider modal/inline (for exceptional custom endpoints)
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customProtocol, setCustomProtocol] = useState<ProviderProtocol>('openai-compatible');
   const [customBaseUrl, setCustomBaseUrl] = useState('');
-  const [customModelId, setCustomModelId] = useState('');
   const [customApiKey, setCustomApiKey] = useState('');
 
-  // Narration credentials
+  // Narration credentials (API-Key-Only auto-connect)
   const [elKey, setElKey] = useState('');
-  const [elVoice, setElVoice] = useState(narrationCredentials.elevenlabs.defaultVoiceId);
-  const [elModel, setElModel] = useState(narrationCredentials.elevenlabs.defaultModelId);
   const [ctKey, setCtKey] = useState('');
-  const [ctVoice, setCtVoice] = useState(narrationCredentials.cartesia.defaultVoiceId);
-  const [ctModel, setCtModel] = useState(narrationCredentials.cartesia.defaultModelId);
+  const [connectingNarration, setConnectingNarration] = useState<'elevenlabs' | 'cartesia' | null>(null);
   const [narrationVoices, setNarrationVoices] = useState<Record<string, Array<{ id: string; name: string }>>>({});
   const [narrationMsg, setNarrationMsg] = useState<string | null>(null);
+  const [narrationErr, setNarrationErr] = useState<string | null>(null);
 
   // User License Dashboard (Admin sub-view is ONLY exposed when verifiedAdminSession is active)
   const [licenseSubView, setLicenseSubView] = useState<'user' | 'admin'>('user');
@@ -175,44 +181,84 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     else if (data.error) setProviderMsg((m) => ({ ...m, [id]: data.error }));
   };
 
-  const saveProviderDraft = async (provider: ProviderConfig) => {
-    const draft = providerDrafts[provider.id];
-    if (!draft) return;
-    setSavingProviderId(provider.id);
+  const handleQuickAutoConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawKey = quickApiKey.trim();
+    if (!rawKey) return;
+    setQuickConnecting(true);
+    setQuickConnectStatus(null);
     try {
-      await updateProvider(provider.id, {
-        ...(draft.baseUrl !== undefined ? { baseUrl: draft.baseUrl } : {}),
-        ...(draft.modelId !== undefined ? { modelId: draft.modelId } : {}),
-        ...(draft.priority !== undefined ? { priority: draft.priority } : {}),
+      const res = await fetch('/api/providers/auto-connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: rawKey,
+          providerId: quickProviderId === 'auto' ? undefined : quickProviderId,
+        }),
       });
-      setProviderDrafts((prev) => {
-        const next = { ...prev };
-        delete next[provider.id];
-        return next;
+      const data = await res.json();
+      if (data.providers) onProvidersUpdated(data.providers);
+      if (data.settings) onSettingsUpdated(data.settings);
+      setQuickApiKey('');
+      if (data.result?.providerId) {
+        setExpandedProviderId(data.result.providerId);
+      }
+      if (res.ok && data.ready) {
+        setQuickConnectStatus({
+          ok: true,
+          message: `Ready: Connected to ${data.result.providerName} · Auto-selected model ${data.result.selectedModelId} (${data.result.discoveredModels?.length || 1} models available, ${data.result.latencyMs || 0}ms).`,
+        });
+      } else {
+        setQuickConnectStatus({
+          ok: false,
+          message: `Key saved securely, but connection failed: ${data.error || 'Authentication error'}`,
+        });
+      }
+    } catch (err) {
+      setQuickConnectStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Auto-connect request failed.',
       });
-      setProviderMsg((m) => ({ ...m, [provider.id]: copy.editor.savedNotice }));
     } finally {
-      setSavingProviderId(null);
+      setQuickConnecting(false);
     }
   };
 
   const addProviderKey = async (id: string) => {
     const keyVal = newKeyInput[id]?.trim();
     if (!keyVal) return;
-    const res = await fetch(`/api/providers/${id}/keys`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        label: newKeyLabel[id] || 'API Key',
-        apiKey: keyVal,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok && data.providers) {
-      onProvidersUpdated(data.providers);
+    setConnectingKeyId(id);
+    setProviderMsg((m) => ({ ...m, [id]: '' }));
+    try {
+      const draftBaseUrl = providerDrafts[id]?.baseUrl;
+      const res = await fetch(`/api/providers/${id}/keys`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: keyVal,
+          baseUrl: draftBaseUrl,
+        }),
+      });
+      const data = await res.json();
+      if (data.providers) onProvidersUpdated(data.providers);
+      if (data.settings) onSettingsUpdated(data.settings);
       setNewKeyInput((m) => ({ ...m, [id]: '' }));
-      setNewKeyLabel((m) => ({ ...m, [id]: '' }));
-      setProviderMsg((m) => ({ ...m, [id]: 'OK' }));
+
+      if (data.ready) {
+        setProviderErrorState((prev) => ({ ...prev, [id]: false }));
+        setProviderMsg((m) => ({
+          ...m,
+          [id]: `Ready · Verified ${data.result?.selectedModelId || ''} (${data.result?.discoveredModels?.length || 1} models discovered, ${data.result?.latencyMs || 0}ms)`,
+        }));
+      } else {
+        setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+        setProviderMsg((m) => ({
+          ...m,
+          [id]: `Key saved securely · Connection failed: ${data.error || 'Authentication failed.'}`,
+        }));
+      }
+    } finally {
+      setConnectingKeyId(null);
     }
   };
 
@@ -229,11 +275,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await fetch(`/api/providers/${id}/test`, { method: 'POST' });
       const data = await res.json();
       if (data.providers) onProvidersUpdated(data.providers);
+      if (data.settings) onSettingsUpdated(data.settings);
+      setProviderErrorState((prev) => ({ ...prev, [id]: !res.ok }));
       setProviderMsg((m) => ({
         ...m,
         [id]: res.ok
-          ? `OK (${data.latencyMs}ms): ${data.reply}`
-          : data.error || 'Provider test failed.',
+          ? `Ready (${data.latencyMs}ms): Auto-selected ${data.modelId}`
+          : data.error || 'Provider verification failed.',
       }));
     } finally {
       setTestingId(null);
@@ -246,10 +294,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await fetch(`/api/providers/${id}/models/discover`, { method: 'POST' });
       const data = await res.json();
       if (data.providers) onProvidersUpdated(data.providers);
+      setProviderErrorState((prev) => ({ ...prev, [id]: !res.ok }));
       setProviderMsg((m) => ({
         ...m,
         [id]: res.ok
-          ? `${data.models?.length || 0} models`
+          ? `Discovered ${data.models?.length || 0} compatible models`
           : data.error || 'Model discovery failed.',
       }));
     } finally {
@@ -266,7 +315,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         name: customName,
         protocol: customProtocol,
         baseUrl: customBaseUrl,
-        modelId: customModelId,
         apiKey: customApiKey,
       }),
     });
@@ -276,7 +324,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setShowAddCustom(false);
       setCustomName('');
       setCustomBaseUrl('');
-      setCustomModelId('');
       setCustomApiKey('');
     } else {
       setProviderMsg((m) => ({ ...m, custom: data.error || 'Failed to add provider.' }));
@@ -285,38 +332,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const saveNarrationCreds = async (provider: 'elevenlabs' | 'cartesia') => {
     setNarrationMsg(null);
-    const res = await fetch('/api/narration/credentials', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        provider === 'elevenlabs'
-          ? { provider, apiKey: elKey || undefined, defaultVoiceId: elVoice, defaultModelId: elModel }
-          : { provider, apiKey: ctKey || undefined, defaultVoiceId: ctVoice, defaultModelId: ctModel },
-      ),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      onNarrationUpdated(data.narrationCredentials);
+    setNarrationErr(null);
+    setConnectingNarration(provider);
+    try {
+      const res = await fetch('/api/narration/credentials', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          provider === 'elevenlabs'
+            ? { provider, apiKey: elKey || undefined }
+            : { provider, apiKey: ctKey || undefined },
+        ),
+      });
+      const data = await res.json();
+      if (data.narrationCredentials) {
+        onNarrationUpdated(data.narrationCredentials);
+      }
+      if (data.voices && Array.isArray(data.voices)) {
+        setNarrationVoices((v) => ({ ...v, [provider]: data.voices }));
+      }
       if (provider === 'elevenlabs') setElKey('');
       else setCtKey('');
-      setNarrationMsg(`${provider}: ${copy.common.save}`);
+
+      if (data.ok !== false && !data.error) {
+        setNarrationMsg(
+          `${provider === 'elevenlabs' ? 'ElevenLabs' : 'Cartesia'} Ready: API key verified & default voice/model selected automatically (${data.voices?.length || 0} voices discovered).`,
+        );
+      } else {
+        setNarrationErr(
+          `Key saved securely, but verification failed: ${data.error}`,
+        );
+      }
+    } finally {
+      setConnectingNarration(null);
     }
   };
 
   const testNarrationProvider = async (provider: 'elevenlabs' | 'cartesia') => {
     setNarrationMsg(null);
-    const res = await fetch('/api/narration/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider }),
-    });
-    const data = await res.json();
-    if (data.narrationCredentials) onNarrationUpdated(data.narrationCredentials);
-    if (res.ok) {
-      setNarrationVoices((v) => ({ ...v, [provider]: data.voices || [] }));
-      setNarrationMsg(`${provider}: ${data.voices?.length || 0} voices`);
-    } else {
-      setNarrationMsg(data.error || `${provider} verification failed.`);
+    setNarrationErr(null);
+    setConnectingNarration(provider);
+    try {
+      const res = await fetch('/api/narration/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider }),
+      });
+      const data = await res.json();
+      if (data.narrationCredentials) onNarrationUpdated(data.narrationCredentials);
+      if (res.ok) {
+        setNarrationVoices((v) => ({ ...v, [provider]: data.voices || [] }));
+        setNarrationMsg(
+          `${provider === 'elevenlabs' ? 'ElevenLabs' : 'Cartesia'} Ready: Verified (${data.voices?.length || 0} voices available).`,
+        );
+      } else {
+        setNarrationErr(data.error || `${provider} verification failed.`);
+      }
+    } finally {
+      setConnectingNarration(null);
     }
   };
 
@@ -386,9 +459,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         })}
       </div>
 
-      {/* TAB 1: UNIFIED PROVIDER MANAGER */}
+      {/* TAB 1: API-KEY-ONLY AUTO-CONNECT PROVIDER SYSTEM */}
       {tab === 'providers' && (
         <div className="space-y-4">
+          {/* Quick One-Step API Key Auto-Connect Card */}
+          <form
+            onSubmit={handleQuickAutoConnect}
+            className="rounded-2xl bg-[#0B1F18] border border-emerald-500/25 p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[#ECFDF5]">
+                  API Key Auto-Connect
+                </h2>
+                <p className="text-xs text-[#93B8AA] mt-0.5">
+                  শুধু API Key দিন — সিস্টেম স্বয়ংক্রিয়ভাবে প্রোভাইডার চিনবে, কানেকশন যাচাই করবে, মডেল ডিসকভার করবে এবং সবচেয়ে উপযুক্ত মডেল সিলেক্ট করবে।
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300">
+                Zero Model Config Required
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="sm:w-64 shrink-0">
+                <SelectDropdown<string>
+                  value={quickProviderId}
+                  onChange={(val) => setQuickProviderId(val)}
+                  ariaLabel="Target Provider"
+                  options={[
+                    { value: 'auto', label: 'Auto-Detect Provider from Key' },
+                    ...providers.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                    })),
+                  ]}
+                />
+              </div>
+              <SecretInput
+                wrapperClassName="flex-1"
+                value={quickApiKey}
+                onChange={(e) => setQuickApiKey(e.target.value)}
+                placeholder="Paste your API Key here (AIza..., sk-or-v1-..., gsk_..., sk-ant-..., etc.)"
+                showLabel={copy.settings.showKeyLabel}
+                hideLabel={copy.settings.hideKeyLabel}
+              />
+              <button
+                type="submit"
+                disabled={quickConnecting || !quickApiKey.trim()}
+                className="min-h-[42px] px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                {quickConnecting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <KeyRound className="w-4 h-4" />
+                )}
+                <span>Save & Auto-Connect</span>
+              </button>
+            </div>
+
+            {quickConnectStatus && (
+              <div
+                className={`p-3 rounded-xl border text-xs font-mono-tabular ${
+                  quickConnectStatus.ok
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-red-950/50 border-red-500/30 text-red-300'
+                }`}
+              >
+                {quickConnectStatus.message}
+              </div>
+            )}
+          </form>
+
+          {/* Primary Routing & Automatic Failover Bar */}
           <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-4 flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-wrap items-end gap-4 flex-1 min-w-[260px]">
               <ProviderSelector
@@ -396,8 +539,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={settings.primaryProviderId}
                 providers={providers}
                 onChange={(providerId) => updateGlobalSettings({ primaryProviderId: providerId })}
-                activeLabel={copy.settings.activeTag}
-                configuredLabel={copy.settings.configuredTag}
+                activeLabel="Ready"
+                configuredLabel="Saved (Unverified)"
                 setupNeededLabel={copy.settings.setupNeededTag}
                 disabledLabel={copy.create.disabledTag}
                 className="w-full sm:w-80"
@@ -417,7 +560,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAddCustom((v) => !v)}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#102A21] border border-emerald-500/25 text-emerald-300 text-xs font-semibold cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {copy.settings.addCustomBtn}
@@ -445,8 +588,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onSubmit={handleAddCustomProvider}
               className="rounded-2xl bg-[#0B1F18] border border-emerald-400/35 p-5 space-y-3"
             >
-              <h3 className="text-sm font-semibold text-[#ECFDF5]">{copy.settings.addCustomTitle}</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[#ECFDF5]">{copy.settings.addCustomTitle}</h3>
+                <p className="text-xs text-[#93B8AA] mt-0.5">
+                  Exceptional requirement: Self-hosted or private proxy gateways require their custom HTTPS endpoint URL in addition to the API key. Standard providers do not need this.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <input
                   type="text"
                   required
@@ -473,14 +621,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   placeholder="https://api.example.com/v1"
                   className="min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
                 />
-                <input
-                  type="text"
-                  required
-                  value={customModelId}
-                  onChange={(e) => setCustomModelId(e.target.value)}
-                  placeholder={copy.settings.modelIdPlaceholder}
-                  className="min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                />
               </div>
               <SecretInput
                 value={customApiKey}
@@ -505,16 +645,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const isOpen = expandedProviderId === p.id;
               const draft = providerDrafts[p.id];
               const currentBaseUrl = draft?.baseUrl ?? p.baseUrl;
-              const currentModelId = draft?.modelId ?? p.modelId;
-              const currentPriority = draft?.priority ?? p.priority;
-              const hasDraftChanges =
-                Boolean(draft) &&
-                (currentBaseUrl !== p.baseUrl ||
-                  currentModelId !== p.modelId ||
-                  currentPriority !== p.priority);
-              const isConfigured = p.isServerManaged
-                ? Boolean(p.serverKeyConfigured)
-                : p.keyPool.some((k) => k.enabled && k.status !== 'disabled');
+              const isCustomEndpointProvider =
+                p.id === 'custom-gateway' || p.protocol === 'custom';
+              const isConfigured =
+                Boolean(p.serverKeyConfigured) ||
+                p.keyPool.some((k) => k.enabled && k.status !== 'disabled');
               const monogram =
                 p.name
                   .trim()
@@ -523,22 +658,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   .map((w) => w[0] || '')
                   .join('')
                   .toUpperCase() || p.name.slice(0, 2).toUpperCase();
+
+              // Strict Part A behavior:
+              // - Saving a key does not mean it is connected.
+              // - A provider is Ready ONLY after verification passes (health === 'healthy').
               const statusLabel = !p.enabled
                 ? copy.create.disabledTag
                 : !isConfigured
                   ? copy.settings.setupNeededTag
                   : p.health === 'error'
-                    ? 'Error'
-                    : p.health === 'healthy'
-                      ? copy.settings.activeTag
-                      : copy.settings.configuredTag;
+                    ? 'Connection Failed'
+                    : p.health === 'degraded'
+                      ? 'Rate Limited'
+                      : p.health === 'healthy'
+                        ? 'Ready'
+                        : 'Saved (Unverified)';
+
               const statusBadgeClass = !p.enabled
                 ? 'bg-[#06140F] text-[#7FA697] border-emerald-500/15'
                 : !isConfigured
                   ? 'bg-[#E5B84B]/12 text-[#FDE68A] border-[#E5B84B]/30'
                   : p.health === 'error'
                     ? 'bg-red-950/60 text-red-300 border-red-500/30'
-                    : 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30';
+                    : p.health === 'healthy'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : 'bg-[#E5B84B]/15 text-[#FDE68A] border-[#E5B84B]/35';
 
               return (
                 <div
@@ -580,7 +724,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           )}
                         </div>
                         <div className="text-[11px] font-mono-tabular text-[#93B8AA] truncate mt-0.5">
-                          {currentModelId} · #{p.priority}
+                          Auto Model: {p.modelId} · {p.availableModels.length} compatible model(s)
                           {p.lastLatencyMs ? ` · ${p.lastLatencyMs}ms` : ''}
                         </div>
                       </div>
@@ -603,7 +747,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#15362B] border border-emerald-500/25 text-xs text-emerald-300 cursor-pointer"
                       >
                         {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        {copy.settings.testBtn}
+                        Verify Connection
                       </button>
                       <button
                         type="button"
@@ -622,210 +766,181 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   {isOpen && (
                     <div className="p-4 pt-3 border-t border-emerald-500/15 space-y-4 text-xs bg-[#091A14]/60">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[#93B8AA]">
-                        <span>
-                          {copy.settings.capabilitiesLabel}:{' '}
-                          {[
-                            p.capabilities.text && 'Text',
-                            p.capabilities.vision && 'Vision',
-                            p.capabilities.toolCalling && 'Tools',
-                            p.capabilities.jsonOutput && 'JSON',
-                            p.capabilities.reasoning && 'Reasoning',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}{' '}
-                          · {(p.capabilities.contextLength / 1000).toFixed(0)}K
-                        </span>
-                        {p.docsUrl && (
-                          <a
-                            href={p.docsUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
-                          >
-                            {copy.settings.officialDocs} <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                          <label className="block text-[11px] text-[#93B8AA] mb-1">
-                            {copy.settings.baseUrl}
-                          </label>
-                          <input
-                            type="url"
-                            disabled={p.isServerManaged}
-                            value={currentBaseUrl}
-                            onChange={(e) =>
-                              setProviderDrafts((prev) => ({
-                                ...prev,
-                                [p.id]: { ...prev[p.id], baseUrl: e.target.value },
-                              }))
-                            }
-                            className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5] disabled:opacity-60"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-[#93B8AA] mb-1">
-                            {copy.settings.activeModelId}
-                          </label>
-                          <input
-                            type="text"
-                            value={currentModelId}
-                            onChange={(e) =>
-                              setProviderDrafts((prev) => ({
-                                ...prev,
-                                [p.id]: { ...prev[p.id], modelId: e.target.value },
-                              }))
-                            }
-                            className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs font-mono-tabular text-[#ECFDF5]"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-[#93B8AA] mb-1">
-                            {copy.settings.failoverPriority}
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={50}
-                            value={currentPriority}
-                            onChange={(e) =>
-                              setProviderDrafts((prev) => ({
-                                ...prev,
-                                [p.id]: { ...prev[p.id], priority: Number(e.target.value) || 1 },
-                              }))
-                            }
-                            className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs font-mono-tabular text-[#ECFDF5]"
-                          />
-                        </div>
-                      </div>
-
-                      {p.availableModels.length > 0 && (
-                        <SelectDropdown<string>
-                          compact
-                          label={copy.settings.selectDiscoveredModel}
-                          value={
-                            p.availableModels.includes(currentModelId)
-                              ? currentModelId
-                              : p.availableModels[0]
-                          }
-                          onChange={(modelId) => {
-                            setProviderDrafts((prev) => ({
-                              ...prev,
-                              [p.id]: { ...prev[p.id], modelId },
-                            }));
-                            void updateProvider(p.id, { modelId });
-                          }}
-                          options={p.availableModels.map((m) => ({
-                            value: m,
-                            label: m,
-                          }))}
-                        />
-                      )}
-
-                      {/* Separated Save, Test, and Discover actions */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          disabled={savingProviderId === p.id || !hasDraftChanges}
-                          onClick={() => saveProviderDraft(p)}
-                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-[#04120C] text-xs font-semibold cursor-pointer"
-                        >
-                          {savingProviderId === p.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Save className="w-3.5 h-3.5" />
-                          )}
-                          <span>{copy.settings.saveProviderChangesBtn}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={discoveringId === p.id}
-                          onClick={() => handleDiscoverModels(p.id)}
-                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-emerald-500/20 text-xs text-emerald-300 cursor-pointer"
-                        >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 ${discoveringId === p.id ? 'animate-spin' : ''}`}
-                          />
-                          <span>{copy.settings.discoverModelsBtn}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={testingId === p.id}
-                          onClick={() => handleTestProvider(p.id)}
-                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-[#E5B84B]/25 text-xs text-[#E5B84B] cursor-pointer"
-                        >
-                          {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          <span>{copy.settings.testBtn}</span>
-                        </button>
-                      </div>
-
-                      {p.isServerManaged ? (
-                        <div className="rounded-xl bg-[#06140F] border border-emerald-500/15 p-3 text-xs text-[#93B8AA]">
-                          {p.serverKeyConfigured ? (
-                            <span className="text-emerald-400">{copy.settings.serverKeyConfigured}</span>
-                          ) : (
-                            <span className="text-[#E5B84B]">{copy.settings.serverKeyMissing}</span>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5 pt-2 border-t border-emerald-500/10">
-                          <div className="text-[11px] font-semibold text-[#ECFDF5]">
-                            {copy.settings.keyPoolTitle} ({p.keyPool.length})
+                      {/* Verified Automatic Model & Capability Summary */}
+                      <div className="rounded-xl bg-[#06140F] border border-emerald-500/15 p-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="text-[11px] text-[#93B8AA]">
+                            Internal Auto-Selected Model:{' '}
+                            <span className="font-mono-tabular font-semibold text-emerald-300">
+                              {p.modelId}
+                            </span>{' '}
+                            ({p.availableModels.length} discovered models in automatic failover pool)
                           </div>
-                          {p.keyPool.map((k) => (
-                            <div
-                              key={k.id}
-                              className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#06140F] border border-emerald-500/10"
+                          <div className="text-[11px] text-[#93B8AA]">
+                            {copy.settings.capabilitiesLabel}:{' '}
+                            {[
+                              p.capabilities.text && 'Text',
+                              p.capabilities.jsonOutput && 'Structured JSON',
+                              p.capabilities.reasoning && 'Reasoning',
+                              p.capabilities.toolCalling && 'Tool Calling',
+                              p.capabilities.vision && 'Vision',
+                              p.capabilities.imageAudioVideo && 'Multimodal Audio/Video',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}{' '}
+                            · {(p.capabilities.contextLength / 1000).toFixed(0)}K Context
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={discoveringId === p.id}
+                            onClick={() => handleDiscoverModels(p.id)}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#102A21] hover:bg-[#16382C] border border-emerald-500/20 text-[11px] text-emerald-300 cursor-pointer"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${discoveringId === p.id ? 'animate-spin' : ''}`}
+                            />
+                            <span>Refresh Models</span>
+                          </button>
+                          {p.docsUrl && (
+                            <a
+                              href={p.docsUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-emerald-400 hover:underline text-[11px]"
                             >
-                              <span className="font-mono-tabular text-[#ECFDF5] truncate">
-                                {k.label}: {k.maskedKey} ·{' '}
-                                <span className={k.status === 'active' ? 'text-emerald-400' : 'text-red-400'}>
-                                  {k.status}
-                                </span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => deleteProviderKey(p.id, k.id)}
-                                aria-label="Delete key"
-                                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#93B8AA] hover:text-red-400 hover:bg-red-950/40 cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
+                              {copy.settings.officialDocs} <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Exceptional Requirement: Only shown when provider is a custom/self-hosted gateway */}
+                      {isCustomEndpointProvider && (
+                        <div className="rounded-xl bg-[#06140F] border border-[#E5B84B]/30 p-3 space-y-2">
+                          <div className="text-[11px] text-[#FDE68A] font-medium">
+                            Exceptional Requirement (Custom Gateway Only): Because this provider connects to a self-hosted or custom proxy server, provide your HTTPS gateway endpoint URL below.
+                          </div>
                           <div className="flex flex-col sm:flex-row gap-2">
                             <input
-                              type="text"
-                              value={newKeyLabel[p.id] || ''}
-                              onChange={(e) => setNewKeyLabel((m) => ({ ...m, [p.id]: e.target.value }))}
-                              placeholder={copy.settings.keyLabelPlaceholder}
-                              className="sm:w-36 min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-                            />
-                            <SecretInput
-                              wrapperClassName="flex-1"
-                              value={newKeyInput[p.id] || ''}
-                              onChange={(e) => setNewKeyInput((m) => ({ ...m, [p.id]: e.target.value }))}
-                              placeholder={copy.settings.pasteKeyPlaceholder}
-                              showLabel={copy.settings.showKeyLabel}
-                              hideLabel={copy.settings.hideKeyLabel}
+                              type="url"
+                              value={currentBaseUrl}
+                              onChange={(e) =>
+                                setProviderDrafts((prev) => ({
+                                  ...prev,
+                                  [p.id]: { baseUrl: e.target.value },
+                                }))
+                              }
+                              placeholder="https://your-gateway.example.com/v1"
+                              className="flex-1 min-h-[40px] rounded-xl bg-[#0B1F18] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
                             />
                             <button
                               type="button"
-                              onClick={() => addProviderKey(p.id)}
-                              className="min-h-[42px] px-4 rounded-xl bg-emerald-500 text-[#04120C] font-semibold cursor-pointer whitespace-nowrap"
+                              disabled={savingProviderId === p.id || currentBaseUrl === p.baseUrl}
+                              onClick={async () => {
+                                setSavingProviderId(p.id);
+                                try {
+                                  await updateProvider(p.id, { baseUrl: currentBaseUrl });
+                                } finally {
+                                  setSavingProviderId(null);
+                                }
+                              }}
+                              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer disabled:opacity-45"
                             >
-                              {copy.settings.saveEncryptedKeyBtn}
+                              Save Endpoint
                             </button>
                           </div>
                         </div>
                       )}
 
+                      {/* API Key Entry & Saved Key Pool (Available on ALL providers including Gemini) */}
+                      <div className="space-y-2.5 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[11px] font-semibold text-[#ECFDF5]">
+                            API Key ({p.keyPool.length} saved)
+                          </div>
+                          {p.isServerManaged && p.serverKeyConfigured && p.keyPool.length === 0 && (
+                            <span className="text-[11px] text-emerald-400">
+                              Server environment Gemini key active (or enter your own key below)
+                            </span>
+                          )}
+                        </div>
+
+                        {p.keyPool.map((k) => (
+                          <div
+                            key={k.id}
+                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#06140F] border border-emerald-500/10"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-mono-tabular text-[#ECFDF5] truncate">
+                                {k.label}: {k.maskedKey} ·{' '}
+                                <span
+                                  className={
+                                    k.status === 'active'
+                                      ? 'text-emerald-400'
+                                      : k.status === 'unverified'
+                                        ? 'text-[#FDE68A]'
+                                        : 'text-red-400'
+                                  }
+                                >
+                                  {k.status === 'active'
+                                    ? 'verified & ready'
+                                    : k.status === 'unverified'
+                                      ? 'saved (unverified)'
+                                      : k.status}
+                                </span>
+                              </div>
+                              {k.lastError && (
+                                <div className="text-[11px] text-red-300 truncate mt-0.5">
+                                  {k.lastError}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => deleteProviderKey(p.id, k.id)}
+                              aria-label="Delete key"
+                              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#93B8AA] hover:text-red-400 hover:bg-red-950/40 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <SecretInput
+                            wrapperClassName="flex-1"
+                            value={newKeyInput[p.id] || ''}
+                            onChange={(e) => setNewKeyInput((m) => ({ ...m, [p.id]: e.target.value }))}
+                            placeholder={`Enter ${p.name} API Key`}
+                            showLabel={copy.settings.showKeyLabel}
+                            hideLabel={copy.settings.hideKeyLabel}
+                          />
+                          <button
+                            type="button"
+                            disabled={connectingKeyId === p.id || !newKeyInput[p.id]?.trim()}
+                            onClick={() => addProviderKey(p.id)}
+                            className="min-h-[42px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-semibold cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-1.5"
+                          >
+                            {connectingKeyId === p.id && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>Save & Auto-Connect</span>
+                          </button>
+                        </div>
+                      </div>
+
                       {(providerMsg[p.id] || p.lastError) && (
-                        <div className="p-2.5 rounded-xl bg-[#06140F] text-xs font-mono-tabular text-emerald-300">
-                          {providerMsg[p.id] || `${p.lastErrorClass}: ${p.lastError}`}
+                        <div
+                          className={`p-2.5 rounded-xl border text-xs font-mono-tabular ${
+                            providerErrorState[p.id] || p.health === 'error'
+                              ? 'bg-red-950/50 border-red-500/30 text-red-300'
+                              : 'bg-[#06140F] border-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {providerMsg[p.id] || `${p.lastErrorClass || 'Error'}: ${p.lastError}`}
                         </div>
                       )}
                     </div>
@@ -837,12 +952,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {/* TAB 2: VOICE & NARRATION SERVICES */}
+      {/* TAB 2: VOICE & NARRATION SERVICES (API-KEY-ONLY AUTO-CONNECT) */}
       {tab === 'narration' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#ECFDF5]">{copy.settings.elevenLabsTitle}</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#ECFDF5]">{copy.settings.elevenLabsTitle}</h2>
+                <span
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase ${
+                    narrationCredentials.elevenlabs.status === 'verified'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : narrationCredentials.elevenlabs.status === 'error'
+                        ? 'bg-red-950/60 text-red-300 border-red-500/30'
+                        : narrationCredentials.elevenlabs.configured
+                          ? 'bg-[#E5B84B]/15 text-[#FDE68A] border-[#E5B84B]/30'
+                          : 'bg-[#06140F] text-[#7FA697] border-emerald-500/15'
+                  }`}
+                >
+                  {narrationCredentials.elevenlabs.status === 'verified'
+                    ? 'Ready'
+                    : narrationCredentials.elevenlabs.status === 'error'
+                      ? 'Connection Failed'
+                      : narrationCredentials.elevenlabs.configured
+                        ? 'Saved (Unverified)'
+                        : 'Key Needed'}
+                </span>
+              </div>
               <a
                 href="https://elevenlabs.io/docs/overview/intro/"
                 target="_blank"
@@ -853,64 +989,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </a>
             </div>
             <div className="text-xs text-[#93B8AA] font-mono-tabular">
-              {copy.settings.statusLabel}: {narrationCredentials.elevenlabs.status}{' '}
-              {narrationCredentials.elevenlabs.maskedKey && `(${narrationCredentials.elevenlabs.maskedKey})`}
+              Auto Model: {narrationCredentials.elevenlabs.defaultModelId || 'eleven_multilingual_v2'}
+              {narrationCredentials.elevenlabs.maskedKey &&
+                ` · Key: ${narrationCredentials.elevenlabs.maskedKey}`}
             </div>
+            {narrationCredentials.elevenlabs.lastError && (
+              <div className="p-2.5 rounded-xl bg-red-950/50 border border-red-500/30 text-xs text-red-300 font-mono-tabular">
+                {narrationCredentials.elevenlabs.lastError}
+              </div>
+            )}
             <SecretInput
               value={elKey}
               onChange={(e) => setElKey(e.target.value)}
-              placeholder="ElevenLabs API Key (xi-api-key)"
+              placeholder="Paste ElevenLabs API Key (xi-api-key)"
               showLabel={copy.settings.showKeyLabel}
               hideLabel={copy.settings.hideKeyLabel}
-            />
-            <input
-              type="text"
-              value={elVoice}
-              onChange={(e) => setElVoice(e.target.value)}
-              placeholder={copy.settings.voiceIdPlaceholder}
-              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-            />
-            <input
-              type="text"
-              value={elModel}
-              onChange={(e) => setElModel(e.target.value)}
-              placeholder="Model ID (eleven_multilingual_v2)"
-              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
             />
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
+                disabled={connectingNarration === 'elevenlabs' || !elKey.trim()}
                 onClick={() => saveNarrationCreds('elevenlabs')}
-                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 disabled:opacity-50 text-[#04120C] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
               >
-                {copy.settings.saveKeyBtn}
+                {connectingNarration === 'elevenlabs' && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Save & Auto-Connect</span>
               </button>
               <button
                 type="button"
+                disabled={connectingNarration === 'elevenlabs'}
                 onClick={() => testNarrationProvider('elevenlabs')}
                 className="min-h-[40px] px-4 rounded-xl bg-[#102A21] text-xs text-emerald-300 cursor-pointer"
               >
-                {copy.settings.testFetchVoicesBtn}
+                Verify & Discover Voices
               </button>
             </div>
-            {narrationVoices.elevenlabs && narrationVoices.elevenlabs.length > 0 && (
-              <SelectDropdown<string>
-                compact
-                ariaLabel="ElevenLabs voice"
-                value={elVoice}
-                onChange={(val) => setElVoice(val)}
-                options={narrationVoices.elevenlabs.map((v) => ({
-                  value: v.id,
-                  label: v.name,
-                  sublabel: v.id,
-                }))}
-              />
-            )}
           </div>
 
           <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#ECFDF5]">{copy.settings.cartesiaTitle}</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#ECFDF5]">{copy.settings.cartesiaTitle}</h2>
+                <span
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase ${
+                    narrationCredentials.cartesia.status === 'verified'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                      : narrationCredentials.cartesia.status === 'error'
+                        ? 'bg-red-950/60 text-red-300 border-red-500/30'
+                        : narrationCredentials.cartesia.configured
+                          ? 'bg-[#E5B84B]/15 text-[#FDE68A] border-[#E5B84B]/30'
+                          : 'bg-[#06140F] text-[#7FA697] border-emerald-500/15'
+                  }`}
+                >
+                  {narrationCredentials.cartesia.status === 'verified'
+                    ? 'Ready'
+                    : narrationCredentials.cartesia.status === 'error'
+                      ? 'Connection Failed'
+                      : narrationCredentials.cartesia.configured
+                        ? 'Saved (Unverified)'
+                        : 'Key Needed'}
+                </span>
+              </div>
               <a
                 href="https://docs.cartesia.ai/"
                 target="_blank"
@@ -921,60 +1062,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </a>
             </div>
             <div className="text-xs text-[#93B8AA] font-mono-tabular">
-              {copy.settings.statusLabel}: {narrationCredentials.cartesia.status}{' '}
-              {narrationCredentials.cartesia.maskedKey && `(${narrationCredentials.cartesia.maskedKey})`}
+              Auto Model: {narrationCredentials.cartesia.defaultModelId || 'sonic-2'}
+              {narrationCredentials.cartesia.maskedKey &&
+                ` · Key: ${narrationCredentials.cartesia.maskedKey}`}
             </div>
+            {narrationCredentials.cartesia.lastError && (
+              <div className="p-2.5 rounded-xl bg-red-950/50 border border-red-500/30 text-xs text-red-300 font-mono-tabular">
+                {narrationCredentials.cartesia.lastError}
+              </div>
+            )}
             <SecretInput
               value={ctKey}
               onChange={(e) => setCtKey(e.target.value)}
-              placeholder="Cartesia API Key"
+              placeholder="Paste Cartesia API Key"
               showLabel={copy.settings.showKeyLabel}
               hideLabel={copy.settings.hideKeyLabel}
-            />
-            <input
-              type="text"
-              value={ctVoice}
-              onChange={(e) => setCtVoice(e.target.value)}
-              placeholder={copy.settings.voiceIdPlaceholder}
-              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
-            />
-            <input
-              type="text"
-              value={ctModel}
-              onChange={(e) => setCtModel(e.target.value)}
-              placeholder="Model ID (sonic-2)"
-              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-xs text-[#ECFDF5]"
             />
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
+                disabled={connectingNarration === 'cartesia' || !ctKey.trim()}
                 onClick={() => saveNarrationCreds('cartesia')}
-                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 disabled:opacity-50 text-[#04120C] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
               >
-                {copy.settings.saveKeyBtn}
+                {connectingNarration === 'cartesia' && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Save & Auto-Connect</span>
               </button>
               <button
                 type="button"
+                disabled={connectingNarration === 'cartesia'}
                 onClick={() => testNarrationProvider('cartesia')}
                 className="min-h-[40px] px-4 rounded-xl bg-[#102A21] text-xs text-emerald-300 cursor-pointer"
               >
-                {copy.settings.testFetchVoicesBtn}
+                Verify & Discover Voices
               </button>
             </div>
-            {narrationVoices.cartesia && narrationVoices.cartesia.length > 0 && (
-              <SelectDropdown<string>
-                compact
-                ariaLabel="Cartesia voice"
-                value={ctVoice}
-                onChange={(val) => setCtVoice(val)}
-                options={narrationVoices.cartesia.map((v) => ({
-                  value: v.id,
-                  label: v.name,
-                  sublabel: v.id,
-                }))}
-              />
-            )}
           </div>
+
+          {narrationErr && (
+            <div className="md:col-span-2 rounded-xl bg-red-950/50 border border-red-500/30 p-3 text-xs text-red-300 font-mono-tabular">
+              {narrationErr}
+            </div>
+          )}
 
           {narrationMsg && (
             <div className="md:col-span-2 rounded-xl bg-[#0B1F18] border border-emerald-500/25 p-3 text-xs text-emerald-300">

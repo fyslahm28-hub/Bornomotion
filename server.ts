@@ -23,6 +23,7 @@ import {
 import { decryptSecret, encryptSecret, redactSecretsFromText } from './server/cryptoVault.ts';
 import { startLicenseFirestoreSync } from './server/licenseFirestore.ts';
 import {
+  connectAndVerifyProviderKey,
   discoverProviderModels,
   generateWithUnifiedProvider,
   validateExternalHttpsUrl,
@@ -83,6 +84,7 @@ import {
   listDiagnosticLogs,
   recordDiagnosticLog,
   startMp4RenderJob,
+  waitForMp4RenderJob,
 } from './server/renderService.ts';
 import {
   attachUploadedApkToRelease,
@@ -521,30 +523,97 @@ async function startServer() {
     res.json({ providers: sanitizeProvidersForClient(store) });
   });
 
-  app.post('/api/providers/:id/keys', requireProductionSecurityReady, (req, res) => {
-    const store = loadStore();
-    const provider = store.providers.find((p) => p.id === req.params.id);
-    if (!provider) return res.status(404).json({ error: 'Provider not found.' });
-    if (provider.isServerManaged) {
-      return res.status(400).json({ error: 'Server-managed Gemini key is configured via environment secrets.' });
+  app.post('/api/providers/auto-connect', requireProductionSecurityReady, async (req, res) => {
+    try {
+      const { apiKey, providerId, label, baseUrl } = req.body as {
+        apiKey?: string;
+        providerId?: string;
+        label?: string;
+        baseUrl?: string;
+      };
+      if (!apiKey?.trim() && !providerId?.trim()) {
+        return res.status(400).json({ error: 'API Key is required.' });
+      }
+      const result = await connectAndVerifyProviderKey({
+        apiKey,
+        providerId,
+        label,
+        baseUrl,
+      });
+      const latest = loadStore();
+      res.status(result.ok ? 200 : 400).json({
+        ok: result.ok,
+        ready: result.ready,
+        keySaved: result.keySaved,
+        result,
+        error: result.error,
+        providers: sanitizeProvidersForClient(latest),
+        settings: latest.settings,
+      });
+    } catch (err) {
+      const latest = loadStore();
+      res.status(400).json({
+        ok: false,
+        ready: false,
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Auto-connect failed.'),
+        providers: sanitizeProvidersForClient(latest),
+        settings: latest.settings,
+      });
     }
-    const { label, apiKey } = req.body as { label?: string; apiKey?: string };
-    if (!apiKey?.trim()) return res.status(400).json({ error: 'API key cannot be empty.' });
-    addEncryptedProviderKey(provider.id, label || 'API Key', apiKey);
-    // Automatically enable provider when user adds a key
-    const latest = loadStore();
-    const target = latest.providers.find((p) => p.id === provider.id);
-    if (target) {
-      target.enabled = true;
-      saveStore(latest);
+  });
+
+  app.post('/api/providers/:id/keys', requireProductionSecurityReady, async (req, res) => {
+    try {
+      const store = loadStore();
+      const provider = store.providers.find((p) => p.id === req.params.id);
+      if (!provider) return res.status(404).json({ error: 'Provider not found.' });
+      const { label, apiKey, baseUrl } = req.body as {
+        label?: string;
+        apiKey?: string;
+        baseUrl?: string;
+      };
+      if (!apiKey?.trim()) return res.status(400).json({ error: 'API key cannot be empty.' });
+
+      const result = await connectAndVerifyProviderKey({
+        providerId: provider.id,
+        apiKey,
+        label: label || `${provider.name} Key`,
+        baseUrl,
+      });
+      const latest = loadStore();
+      res.json({
+        ok: result.ok,
+        ready: result.ready,
+        keySaved: result.keySaved,
+        result,
+        error: result.error,
+        providers: sanitizeProvidersForClient(latest),
+        settings: latest.settings,
+      });
+    } catch (err) {
+      const latest = loadStore();
+      res.status(400).json({
+        ok: false,
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Could not save API key.'),
+        providers: sanitizeProvidersForClient(latest),
+        settings: latest.settings,
+      });
     }
-    res.json({ providers: sanitizeProvidersForClient(loadStore()) });
   });
 
   app.delete('/api/providers/:id/keys/:keyId', (req, res) => {
     const store = loadStore();
     const list = store.encryptedProviderKeys[req.params.id] ?? [];
     store.encryptedProviderKeys[req.params.id] = list.filter((k) => k.id !== req.params.keyId);
+    const provider = store.providers.find((p) => p.id === req.params.id);
+    if (
+      provider &&
+      store.encryptedProviderKeys[req.params.id].length === 0 &&
+      !(provider.id === 'gemini-server' && Boolean(process.env.GEMINI_API_KEY?.trim()))
+    ) {
+      provider.health = 'unknown';
+      provider.lastError = undefined;
+    }
     saveStore(store);
     res.json({ providers: sanitizeProvidersForClient(store) });
   });
@@ -562,18 +631,31 @@ async function startServer() {
 
   app.post('/api/providers/:id/test', async (req, res) => {
     try {
-      const result = await generateWithUnifiedProvider({
-        preferredProviderId: req.params.id,
-        prompt: 'Reply with strictly one short line: BornoMotion provider test OK.',
-        timeoutMs: 20000,
+      const result = await connectAndVerifyProviderKey({
+        providerId: req.params.id,
       });
+      const latest = loadStore();
+      if (!result.ok) {
+        return res.status(400).json({
+          ok: false,
+          ready: false,
+          error: result.error || 'Provider verification failed.',
+          result,
+          providers: sanitizeProvidersForClient(latest),
+          settings: latest.settings,
+        });
+      }
       res.json({
         ok: true,
+        ready: true,
         providerId: result.providerId,
-        modelId: result.modelId,
+        modelId: result.selectedModelId,
+        discoveredModels: result.discoveredModels,
+        capabilities: result.capabilities,
         latencyMs: result.latencyMs,
-        reply: result.text.slice(0, 120),
-        providers: sanitizeProvidersForClient(loadStore()),
+        reply: `Verified ${result.providerName} (${result.selectedModelId})`,
+        providers: sanitizeProvidersForClient(latest),
+        settings: latest.settings,
       });
     } catch (err) {
       res.status(400).json({
@@ -598,7 +680,7 @@ async function startServer() {
   });
 
   // --- NARRATION PROVIDERS (ELEVENLABS & CARTESIA) ---
-  app.put('/api/narration/credentials', requireProductionSecurityReady, (req, res) => {
+  app.put('/api/narration/credentials', requireProductionSecurityReady, async (req, res) => {
     const store = loadStore();
     const body = req.body as {
       provider: 'elevenlabs' | 'cartesia';
@@ -606,29 +688,117 @@ async function startServer() {
       defaultVoiceId?: string;
       defaultModelId?: string;
     };
+    let voices: Array<{ id: string; name: string }> = [];
+    let verifyError: string | undefined;
+
     if (body.provider === 'elevenlabs') {
       if (body.apiKey?.trim()) {
         store.narrationSecrets.elevenlabsEncryptedKey = encryptSecret(body.apiKey.trim());
+        store.narrationSecrets.elevenlabsStatus = 'unconfigured';
+        store.narrationSecrets.elevenlabsLastError = undefined;
       }
-      if (body.defaultVoiceId !== undefined) {
+      if (body.defaultVoiceId?.trim()) {
         store.narrationSecrets.elevenlabsDefaultVoiceId = body.defaultVoiceId.trim();
       }
-      if (body.defaultModelId !== undefined) {
+      if (body.defaultModelId?.trim()) {
         store.narrationSecrets.elevenlabsDefaultModelId = body.defaultModelId.trim();
+      } else if (!store.narrationSecrets.elevenlabsDefaultModelId) {
+        store.narrationSecrets.elevenlabsDefaultModelId = 'eleven_multilingual_v2';
+      }
+      saveStore(store);
+
+      // Automatically verify & discover voices when an API key is submitted
+      if (body.apiKey?.trim()) {
+        try {
+          const r = await fetch('https://api.elevenlabs.io/v1/voices', {
+            headers: { 'xi-api-key': body.apiKey.trim() },
+          });
+          if (!r.ok) {
+            const errTxt = await r.text();
+            throw new Error(`ElevenLabs HTTP ${r.status}: ${errTxt.slice(0, 140)}`);
+          }
+          const data = (await r.json()) as {
+            voices?: Array<{ voice_id: string; name: string }>;
+          };
+          voices = (data.voices ?? [])
+            .slice(0, 30)
+            .map((v) => ({ id: v.voice_id, name: v.name }));
+          if (voices.length > 0 && !body.defaultVoiceId?.trim()) {
+            store.narrationSecrets.elevenlabsDefaultVoiceId = voices[0].id;
+          }
+          store.narrationSecrets.elevenlabsDefaultModelId =
+            store.narrationSecrets.elevenlabsDefaultModelId || 'eleven_multilingual_v2';
+          store.narrationSecrets.elevenlabsStatus = 'verified';
+          store.narrationSecrets.elevenlabsVerifiedAt = new Date().toISOString();
+          store.narrationSecrets.elevenlabsLastError = undefined;
+          saveStore(store);
+        } catch (err) {
+          verifyError = redactSecretsFromText(
+            err instanceof Error ? err.message : 'ElevenLabs verification failed.',
+          );
+          store.narrationSecrets.elevenlabsStatus = 'error';
+          store.narrationSecrets.elevenlabsLastError = verifyError;
+          saveStore(store);
+        }
       }
     } else if (body.provider === 'cartesia') {
       if (body.apiKey?.trim()) {
         store.narrationSecrets.cartesiaEncryptedKey = encryptSecret(body.apiKey.trim());
+        store.narrationSecrets.cartesiaStatus = 'unconfigured';
+        store.narrationSecrets.cartesiaLastError = undefined;
       }
-      if (body.defaultVoiceId !== undefined) {
+      if (body.defaultVoiceId?.trim()) {
         store.narrationSecrets.cartesiaDefaultVoiceId = body.defaultVoiceId.trim();
       }
-      if (body.defaultModelId !== undefined) {
+      if (body.defaultModelId?.trim()) {
         store.narrationSecrets.cartesiaDefaultModelId = body.defaultModelId.trim();
+      } else if (!store.narrationSecrets.cartesiaDefaultModelId) {
+        store.narrationSecrets.cartesiaDefaultModelId = 'sonic-2';
+      }
+      saveStore(store);
+
+      if (body.apiKey?.trim()) {
+        try {
+          const r = await fetch('https://api.cartesia.ai/voices', {
+            headers: {
+              'X-API-Key': body.apiKey.trim(),
+              'Cartesia-Version': '2024-11-13',
+            },
+          });
+          if (!r.ok) {
+            const errTxt = await r.text();
+            throw new Error(`Cartesia HTTP ${r.status}: ${errTxt.slice(0, 140)}`);
+          }
+          const data = (await r.json()) as
+            | Array<{ id: string; name: string }>
+            | { data?: Array<{ id: string; name: string }> };
+          const list = Array.isArray(data) ? data : (data.data ?? []);
+          voices = list.slice(0, 30).map((v) => ({ id: v.id, name: v.name }));
+          if (voices.length > 0 && !body.defaultVoiceId?.trim()) {
+            store.narrationSecrets.cartesiaDefaultVoiceId = voices[0].id;
+          }
+          store.narrationSecrets.cartesiaDefaultModelId =
+            store.narrationSecrets.cartesiaDefaultModelId || 'sonic-2';
+          store.narrationSecrets.cartesiaStatus = 'verified';
+          store.narrationSecrets.cartesiaVerifiedAt = new Date().toISOString();
+          store.narrationSecrets.cartesiaLastError = undefined;
+          saveStore(store);
+        } catch (err) {
+          verifyError = redactSecretsFromText(
+            err instanceof Error ? err.message : 'Cartesia verification failed.',
+          );
+          store.narrationSecrets.cartesiaStatus = 'error';
+          store.narrationSecrets.cartesiaLastError = verifyError;
+          saveStore(store);
+        }
       }
     }
-    saveStore(store);
-    res.json({ narrationCredentials: getNarrationCredentialsState(store) });
+    res.json({
+      ok: !verifyError,
+      voices,
+      error: verifyError,
+      narrationCredentials: getNarrationCredentialsState(store),
+    });
   });
 
   app.post('/api/narration/test', async (req, res) => {
@@ -645,12 +815,19 @@ async function startServer() {
         });
         if (!r.ok) throw new Error(`ElevenLabs HTTP ${r.status}`);
         const data = (await r.json()) as { voices?: Array<{ voice_id: string; name: string }> };
+        const voices = (data.voices ?? [])
+          .slice(0, 30)
+          .map((v) => ({ id: v.voice_id, name: v.name }));
+        if (voices.length > 0 && !store.narrationSecrets.elevenlabsDefaultVoiceId) {
+          store.narrationSecrets.elevenlabsDefaultVoiceId = voices[0].id;
+        }
         store.narrationSecrets.elevenlabsStatus = 'verified';
         store.narrationSecrets.elevenlabsVerifiedAt = new Date().toISOString();
+        store.narrationSecrets.elevenlabsLastError = undefined;
         saveStore(store);
         return res.json({
           ok: true,
-          voices: (data.voices ?? []).slice(0, 30).map((v) => ({ id: v.voice_id, name: v.name })),
+          voices,
           narrationCredentials: getNarrationCredentialsState(store),
         });
       }
@@ -668,21 +845,34 @@ async function startServer() {
       if (!r.ok) throw new Error(`Cartesia HTTP ${r.status}`);
       const data = (await r.json()) as Array<{ id: string; name: string }> | { data?: Array<{ id: string; name: string }> };
       const list = Array.isArray(data) ? data : (data.data ?? []);
+      const voices = list.slice(0, 30).map((v) => ({ id: v.id, name: v.name }));
+      if (voices.length > 0 && !store.narrationSecrets.cartesiaDefaultVoiceId) {
+        store.narrationSecrets.cartesiaDefaultVoiceId = voices[0].id;
+      }
       store.narrationSecrets.cartesiaStatus = 'verified';
       store.narrationSecrets.cartesiaVerifiedAt = new Date().toISOString();
+      store.narrationSecrets.cartesiaLastError = undefined;
       saveStore(store);
       return res.json({
         ok: true,
-        voices: list.slice(0, 30).map((v) => ({ id: v.id, name: v.name })),
+        voices,
         narrationCredentials: getNarrationCredentialsState(store),
       });
     } catch (err) {
-      if (provider === 'elevenlabs') store.narrationSecrets.elevenlabsStatus = 'error';
-      else store.narrationSecrets.cartesiaStatus = 'error';
+      const msg = redactSecretsFromText(
+        err instanceof Error ? err.message : 'Verification failed.',
+      );
+      if (provider === 'elevenlabs') {
+        store.narrationSecrets.elevenlabsStatus = 'error';
+        store.narrationSecrets.elevenlabsLastError = msg;
+      } else {
+        store.narrationSecrets.cartesiaStatus = 'error';
+        store.narrationSecrets.cartesiaLastError = msg;
+      }
       saveStore(store);
       res.status(400).json({
         ok: false,
-        error: redactSecretsFromText(err instanceof Error ? err.message : 'Verification failed.'),
+        error: msg,
         narrationCredentials: getNarrationCredentialsState(store),
       });
     }
@@ -1624,21 +1814,100 @@ async function startServer() {
 
   app.post('/api/render/mp4', async (req, res) => {
     try {
-      const job = await startMp4RenderJob(req.body || {});
+      const body = (req.body || {}) as {
+        projectId?: string;
+        project?: BornoProject;
+        rawSceneJson?: string;
+        title?: string;
+        videoBase64?: string;
+        uploadId?: string;
+        audioBase64?: string;
+        srtText?: string;
+        width?: number;
+        height?: number;
+        fps?: number;
+        durationSec?: number;
+        wait?: boolean;
+      };
+
+      let resolvedProject = body.project;
+      if (!resolvedProject && body.projectId) {
+        const store = loadStore();
+        resolvedProject = store.projects.find((p) => p.id === body.projectId);
+      }
+      if (!resolvedProject && body.rawSceneJson?.trim()) {
+        const attempt = extractBornoSceneJsonAttempt(body.rawSceneJson);
+        if (attempt.errorBn || !attempt.parsed) {
+          return res.status(400).json({
+            error:
+              attempt.errorBn ||
+              'Invalid BornoMotion scene JSON provided for MP4 rendering.',
+          });
+        }
+        const normalized = normalizeImportedBornoSceneProject(attempt.parsed, {
+          fallbackName: body.title || 'BornoMotion Video',
+        });
+        const now = new Date().toISOString();
+        resolvedProject = {
+          id: body.projectId || `bm-render-${Date.now().toString(36)}`,
+          name: normalized.name,
+          description: normalized.description || 'Direct JSON MP4 render',
+          projectType: 'bornomotion-scenes',
+          entryFile: 'project.json',
+          theme: normalized.theme,
+          language: normalized.language,
+          createdAt: now,
+          updatedAt: now,
+          visual: normalized.visual,
+          audio: normalized.audio,
+          scenes: normalized.scenes,
+          files: [],
+          checkpoints: [],
+        };
+      }
+
+      const initialJob = await startMp4RenderJob({
+        ...body,
+        project: resolvedProject,
+      });
+
+      const job = body.wait
+        ? await waitForMp4RenderJob(initialJob.jobId, 120000)
+        : initialJob;
+
+      if (body.wait && job.status === 'failed') {
+        return res.status(400).json({
+          error: job.error || 'MP4 rendering failed.',
+          job,
+        });
+      }
+
       res.json({
         job: {
           jobId: job.jobId,
           status: job.status,
           progress: job.progress,
           outputFileName: job.outputFileName,
+          outputSizeBytes: job.outputSizeBytes,
           width: job.width,
           height: job.height,
           fps: job.fps,
-          logs: job.logs,
+          expectedDurationSec: job.expectedDurationSec,
+          verification: job.verification,
+          error: job.error,
+          logs: job.logs.slice(-15),
+          downloadUrl:
+            job.status === 'completed'
+              ? `/api/render/${encodeURIComponent(job.jobId)}/download`
+              : undefined,
         },
       });
     } catch (err) {
-      res.status(400).json({ error: redactSecretsFromText(err instanceof Error ? err.message : 'Could not start MP4 render.') });
+      res.status(400).json({
+        error: redactSecretsFromText(
+          err instanceof Error ? err.message : 'Could not start MP4 render.',
+        ),
+      });
     }
   });
 
@@ -1652,9 +1921,17 @@ async function startServer() {
         progress: job.progress,
         outputFileName: job.outputFileName,
         outputSizeBytes: job.outputSizeBytes,
+        width: job.width,
+        height: job.height,
+        fps: job.fps,
+        expectedDurationSec: job.expectedDurationSec,
+        verification: job.verification,
         error: job.error,
         logs: job.logs.slice(-15),
-        downloadUrl: job.status === 'completed' ? `/api/render/${encodeURIComponent(job.jobId)}/download` : undefined,
+        downloadUrl:
+          job.status === 'completed'
+            ? `/api/render/${encodeURIComponent(job.jobId)}/download`
+            : undefined,
       },
     });
   });
@@ -1664,9 +1941,33 @@ async function startServer() {
     if (!job || job.status !== 'completed' || !job.outputPath || !fs.existsSync(job.outputPath)) {
       return res.status(404).json({ error: 'Rendered MP4 file not available.' });
     }
+    const stat = fs.statSync(job.outputPath);
+    const totalSize = stat.size;
     res.setHeader('Content-Type', 'video/mp4');
-    res.setHeader('Content-Disposition', `attachment; filename="${job.outputFileName}"`);
+    res.setHeader(
+      'Content-Disposition',
+      `${req.query.inline === '1' ? 'inline' : 'attachment'}; filename="${job.outputFileName}"`,
+    );
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'no-store');
+
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d+)-(\d*)$/.exec(range.trim());
+      if (m) {
+        const start = Number(m[1]);
+        const end = m[2] ? Math.min(Number(m[2]), totalSize - 1) : totalSize - 1;
+        if (start < totalSize && start <= end) {
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+          res.setHeader('Content-Length', String(end - start + 1));
+          fs.createReadStream(job.outputPath, { start, end }).pipe(res);
+          return;
+        }
+      }
+    }
+
+    res.setHeader('Content-Length', String(totalSize));
     fs.createReadStream(job.outputPath).pipe(res);
   });
 

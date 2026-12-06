@@ -89,11 +89,18 @@ export function classifyHttpError(status: number, message: string): ErrorClassif
   return 'network';
 }
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+function getGeminiClient(apiKeyOverride?: string): GoogleGenAI {
+  const userKeys = getDecryptedProviderKeys('gemini-server');
+  const apiKey =
+    apiKeyOverride?.trim() ||
+    userKeys[0]?.key?.trim() ||
+    process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured in server secrets. Configure it in Settings > Secrets.',
+    throw Object.assign(
+      new Error(
+        'No Gemini API key configured. Enter your Gemini API key (AIza...) in Settings or configure GEMINI_API_KEY.',
+      ),
+      { statusCode: 401 },
     );
   }
   return new GoogleGenAI({
@@ -106,6 +113,241 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
+  'gemini-server': [
+    'gemini-4-hydrogen',
+    'gemini-3.1-flash-lite',
+    'gemini-4-neon',
+    'gemini-4-carbon',
+    'gemini-4-argon',
+  ],
+  openrouter: [
+    'google/gemini-2.5-flash',
+    'deepseek/deepseek-chat-v3-0324:free',
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'qwen/qwen-2.5-72b-instruct',
+    'anthropic/claude-3.5-sonnet',
+  ],
+  groq: [
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+    'qwen-qwq-32b',
+    'mixtral-8x7b-32768',
+  ],
+  cerebras: ['llama-3.3-70b', 'llama3.1-8b', 'qwen-3-32b'],
+  together: [
+    'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    'Qwen/Qwen2.5-72B-Instruct-Turbo',
+    'deepseek-ai/DeepSeek-V3',
+  ],
+  fireworks: [
+    'accounts/fireworks/models/llama-v3p3-70b-instruct',
+    'accounts/fireworks/models/deepseek-v3',
+    'accounts/fireworks/models/qwen2p5-72b-instruct',
+  ],
+  mistral: [
+    'mistral-large-latest',
+    'mistral-small-latest',
+    'codestral-latest',
+  ],
+  cohere: ['command-a-03-2025', 'command-r-plus-08-2024', 'command-r-08-2024'],
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  anthropic: [
+    'claude-3-7-sonnet-latest',
+    'claude-3-5-sonnet-latest',
+    'claude-3-5-haiku-latest',
+  ],
+  xai: ['grok-2-latest', 'grok-3-beta', 'grok-3-mini-beta'],
+  perplexity: ['sonar-pro', 'sonar', 'sonar-reasoning-pro'],
+  nvidia: [
+    'meta/llama-3.3-70b-instruct',
+    'deepseek-ai/deepseek-r1',
+    'qwen/qwen2.5-72b-instruct',
+  ],
+  sambanova: [
+    'Meta-Llama-3.3-70B-Instruct',
+    'DeepSeek-R1',
+    'Qwen2.5-72B-Instruct',
+  ],
+};
+
+export function detectProviderFromApiKey(
+  rawKey: string,
+  preferredProviderId?: string,
+): string {
+  const trimmed = rawKey.trim();
+  const explicit =
+    preferredProviderId &&
+    preferredProviderId.trim() !== '' &&
+    preferredProviderId.trim().toLowerCase() !== 'auto'
+      ? preferredProviderId.trim()
+      : undefined;
+
+  if (/^AIza[0-9A-Za-z_-]{20,}/.test(trimmed)) return 'gemini-server';
+  if (/^sk-or-v1-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'openrouter';
+  if (/^gsk_[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'groq';
+  if (/^sk-ant-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'anthropic';
+  if (/^csk-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'cerebras';
+  if (/^fw_[0-9A-Za-z_-]{12,}/.test(trimmed)) return 'fireworks';
+  if (/^nvapi-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'nvidia';
+  if (/^xai-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'xai';
+  if (/^pplx-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'perplexity';
+  if (/^r8_[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'replicate';
+  if (/^hf_[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'huggingface';
+
+  if (explicit) return explicit;
+  if (/^sk-[0-9A-Za-z_-]{20,}/.test(trimmed)) return 'deepseek';
+  return 'openrouter';
+}
+
+export function isNonGenerationModelId(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.includes('whisper') ||
+    lower.includes('embedding') ||
+    lower.includes('text-embedding') ||
+    lower.includes('bge-') ||
+    lower.includes('rerank') ||
+    lower.includes('moderation') ||
+    lower.includes('llama-guard') ||
+    lower.includes('prompt-guard') ||
+    lower.includes('tts-') ||
+    lower.includes('playai-tts') ||
+    lower.includes('stable-diffusion') ||
+    lower.includes('flux-') ||
+    lower.includes('dall-e')
+  );
+}
+
+export function inferModelCapabilities(
+  provider: ProviderConfig,
+  modelId: string,
+): ProviderConfig['capabilities'] {
+  const lower = (modelId || provider.modelId || '').toLowerCase();
+  const isGemini =
+    provider.protocol === 'gemini-native' || lower.includes('gemini');
+
+  if (isNonGenerationModelId(lower)) {
+    return {
+      text: false,
+      vision: false,
+      toolCalling: false,
+      jsonOutput: false,
+      reasoning: false,
+      imageAudioVideo: false,
+      contextLength: 0,
+      maxOutput: 0,
+    };
+  }
+
+  const vision =
+    isGemini ||
+    lower.includes('vision') ||
+    lower.includes('vl') ||
+    lower.includes('claude-3') ||
+    lower.includes('gpt-4o') ||
+    lower.includes('pixtral') ||
+    lower.includes('llava') ||
+    lower.includes('grok-2-vision');
+
+  const imageAudioVideo =
+    isGemini ||
+    lower.includes('omni') ||
+    lower.includes('audio') ||
+    lower.includes('multimodal');
+
+  const reasoning =
+    isGemini ||
+    lower.includes('70b') ||
+    lower.includes('72b') ||
+    lower.includes('405b') ||
+    lower.includes('r1') ||
+    lower.includes('reason') ||
+    lower.includes('qwq') ||
+    lower.includes('sonnet') ||
+    lower.includes('opus') ||
+    lower.includes('deepseek') ||
+    lower.includes('mistral-large') ||
+    lower.includes('command-a') ||
+    lower.includes('command-r-plus') ||
+    lower.includes('grok-3');
+
+  const jsonOutput =
+    !lower.includes('instruct-v0.1') && !lower.includes('base');
+
+  const toolCalling =
+    isGemini ||
+    lower.includes('llama-3') ||
+    lower.includes('qwen') ||
+    lower.includes('claude-3') ||
+    lower.includes('mistral') ||
+    lower.includes('command') ||
+    lower.includes('deepseek') ||
+    lower.includes('gpt-4');
+
+  return {
+    text: true,
+    vision,
+    toolCalling,
+    jsonOutput,
+    reasoning,
+    imageAudioVideo,
+    contextLength: isGemini ? 1048576 : 128000,
+    maxOutput: isGemini ? 65536 : 8192,
+  };
+}
+
+export function selectCandidateModelsForTask(
+  provider: ProviderConfig,
+  req?: UnifiedLLMRequest,
+): string[] {
+  const pool = new Set<string>();
+  if (req?.preferredModelId?.trim()) {
+    pool.add(req.preferredModelId.trim());
+  }
+  if (provider.modelId?.trim()) {
+    pool.add(provider.modelId.trim());
+  }
+  for (const m of provider.availableModels ?? []) {
+    if (m?.trim()) pool.add(m.trim());
+  }
+  for (const m of VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? []) {
+    if (m?.trim()) pool.add(m.trim());
+  }
+
+  const candidates = Array.from(pool).filter((m) => {
+    const caps = inferModelCapabilities(provider, m);
+    if (!caps.text) return false;
+    // Never select a text-only model when audio/video/multimodal input is required
+    if (req?.audioBase64 && !caps.imageAudioVideo) return false;
+    return true;
+  });
+
+  const catalogOrder = VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [];
+
+  candidates.sort((a, b) => {
+    const scoreModel = (m: string): number => {
+      let s = 0;
+      const caps = inferModelCapabilities(provider, m);
+      if (req?.preferredModelId && m === req.preferredModelId) s += 500;
+      if (m === provider.modelId) s += 150;
+      const catIdx = catalogOrder.indexOf(m);
+      if (catIdx !== -1) s += Math.max(20, 120 - catIdx * 20);
+      if (req?.jsonMode && caps.jsonOutput) s += 60;
+      if (req?.audioBase64 && caps.imageAudioVideo) s += 200;
+      if (caps.reasoning) s += 40;
+      if (caps.toolCalling) s += 20;
+      const lower = m.toLowerCase();
+      if (lower.includes('preview') || lower.includes('experimental')) s -= 15;
+      if (lower.includes('guard') || lower.includes('moderation')) s -= 500;
+      return s;
+    };
+    return scoreModel(b) - scoreModel(a);
+  });
+
+  return candidates.slice(0, 5);
+}
+
 async function callSingleProvider(
   provider: ProviderConfig,
   modelId: string,
@@ -114,26 +356,84 @@ async function callSingleProvider(
   const timeoutMs = req.timeoutMs ?? 45000;
 
   if (provider.protocol === 'gemini-native') {
-    const ai = getGeminiClient();
-    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-    if (req.audioBase64) {
-      parts.push({ inlineData: req.audioBase64 });
-    }
-    parts.push({ text: req.prompt });
+    const userKeys = getDecryptedProviderKeys(provider.id);
+    const envKey = process.env.GEMINI_API_KEY?.trim();
+    const keyCandidates: { id?: string; key: string }[] = [
+      ...userKeys.map((k) => ({ id: k.id, key: k.key })),
+      ...(envKey ? [{ id: undefined, key: envKey }] : []),
+    ];
 
-    const response = await ai.models.generateContent({
-      model: modelId || 'gemini-4-hydrogen',
-      contents: { parts },
-      config: {
-        ...(req.systemInstruction ? { systemInstruction: req.systemInstruction } : {}),
-        ...(req.jsonMode ? { responseMimeType: 'application/json' } : {}),
-      },
-    });
-    const text = response.text;
-    if (!text) {
-      throw new Error('Gemini returned an empty response.');
+    if (keyCandidates.length === 0) {
+      throw Object.assign(
+        new Error(
+          'No Gemini API key configured. Enter your Gemini API key (AIza...) in Settings.',
+        ),
+        { statusCode: 401 },
+      );
     }
-    return text;
+
+    let lastErr: Error | null = null;
+    for (const candidate of keyCandidates) {
+      try {
+        const ai = getGeminiClient(candidate.key);
+        const parts: Array<
+          { text: string } | { inlineData: { mimeType: string; data: string } }
+        > = [];
+        if (req.audioBase64) {
+          parts.push({ inlineData: req.audioBase64 });
+        }
+        parts.push({ text: req.prompt });
+
+        const response = await ai.models.generateContent({
+          model: modelId || 'gemini-4-hydrogen',
+          contents: { parts },
+          config: {
+            ...(req.systemInstruction
+              ? { systemInstruction: req.systemInstruction }
+              : {}),
+            ...(req.jsonMode ? { responseMimeType: 'application/json' } : {}),
+          },
+        });
+        const text = response.text;
+        if (!text) {
+          throw new Error('Gemini returned an empty response.');
+        }
+        if (candidate.id) {
+          const store = loadStore();
+          const pool = store.encryptedProviderKeys[provider.id];
+          const target = pool?.find((k) => k.id === candidate.id);
+          if (target) {
+            target.status = 'active';
+            target.lastUsedAt = new Date().toISOString();
+            target.lastError = undefined;
+            saveStore(store);
+          }
+        }
+        return text;
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        const status = (err as { statusCode?: number; status?: number }).statusCode ??
+          (err as { status?: number }).status ??
+          0;
+        const errClass = classifyHttpError(status, lastErr.message);
+        if (candidate.id) {
+          const store = loadStore();
+          const pool = store.encryptedProviderKeys[provider.id];
+          const target = pool?.find((k) => k.id === candidate.id);
+          if (target) {
+            target.lastUsedAt = new Date().toISOString();
+            target.lastError = redactSecretsFromText(lastErr.message);
+            if (errClass === '429_rate_limit') target.status = 'rate_limited';
+            else if (errClass === '401_403_auth') target.status = 'auth_error';
+            else if (errClass === '402_quota') target.status = 'quota_exceeded';
+            saveStore(store);
+          }
+        }
+        if (keyCandidates.length > 1) continue;
+        throw lastErr;
+      }
+    }
+    throw lastErr ?? new Error('Gemini API call failed.');
   }
 
   // Third-party provider using encrypted key pool
@@ -181,6 +481,15 @@ async function callSingleProvider(
         };
         const text = data.content?.find((c) => c.type === 'text')?.text ?? '';
         if (!text) throw new Error('Anthropic-compatible endpoint returned empty content.');
+
+        const store = loadStore();
+        const target = store.encryptedProviderKeys[provider.id]?.find((k) => k.id === keyEntry.id);
+        if (target) {
+          target.status = 'active';
+          target.lastUsedAt = new Date().toISOString();
+          target.lastError = undefined;
+          saveStore(store);
+        }
         return text;
       }
 
@@ -220,6 +529,15 @@ async function callSingleProvider(
       };
       const text = data.choices?.[0]?.message?.content ?? '';
       if (!text) throw new Error('Provider returned empty choices content.');
+
+      const store = loadStore();
+      const target = store.encryptedProviderKeys[provider.id]?.find((k) => k.id === keyEntry.id);
+      if (target) {
+        target.status = 'active';
+        target.lastUsedAt = new Date().toISOString();
+        target.lastError = undefined;
+        saveStore(store);
+      }
       return text;
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
@@ -253,7 +571,10 @@ function sleep(ms: number): Promise<void> {
 
 export function isProviderReadyWithCredentials(provider: ProviderConfig): boolean {
   if (provider.protocol === 'gemini-native' || provider.isServerManaged) {
-    return Boolean(process.env.GEMINI_API_KEY?.trim());
+    return (
+      Boolean(process.env.GEMINI_API_KEY?.trim()) ||
+      getDecryptedProviderKeys(provider.id).length > 0
+    );
   }
   return getDecryptedProviderKeys(provider.id).length > 0;
 }
@@ -261,14 +582,17 @@ export function isProviderReadyWithCredentials(provider: ProviderConfig): boolea
 function scoreProviderForRequest(provider: ProviderConfig, req: UnifiedLLMRequest): number {
   let score = 0;
   if (isProviderReadyWithCredentials(provider)) score += 1000;
-  if (provider.health === 'healthy') score += 120;
-  else if (provider.health === 'unknown') score += 60;
-  else if (provider.health === 'degraded') score += 20;
-  else if (provider.health === 'error') score -= 40;
+  if (provider.health === 'healthy') score += 160;
+  else if (provider.health === 'unknown') score += 40;
+  else if (provider.health === 'degraded') score += 10;
+  else if (provider.health === 'error') score -= 80;
 
   if (req.jsonMode && provider.capabilities.jsonOutput) score += 40;
-  if (req.audioBase64 && provider.capabilities.imageAudioVideo) score += 200;
-  if (!req.audioBase64 && provider.capabilities.reasoning) score += 15;
+  if (req.audioBase64) {
+    if (provider.capabilities.imageAudioVideo) score += 300;
+    else score -= 500;
+  }
+  if (!req.audioBase64 && provider.capabilities.reasoning) score += 20;
   score -= Math.min(50, provider.priority);
   return score;
 }
@@ -283,12 +607,11 @@ export async function generateWithUnifiedProvider(
   const failoverEnabled = store.settings.failoverEnabled;
 
   const enabledProviders = store.providers
-    .filter((p) => p.enabled)
+    .filter((p) => p.enabled || isProviderReadyWithCredentials(p))
     .sort((a, b) => a.priority - b.priority);
 
   const ordered: ProviderConfig[] = [];
   if (isAutoMode) {
-    // Intelligent AUTO routing: prioritize configured & capable providers, then primary preference
     const sortedAuto = enabledProviders
       .slice()
       .sort((a, b) => {
@@ -300,11 +623,11 @@ export async function generateWithUnifiedProvider(
       });
     for (const p of sortedAuto) {
       if (isProviderReadyWithCredentials(p)) {
+        if (req.audioBase64 && !p.capabilities.imageAudioVideo) continue;
         ordered.push(p);
       }
     }
     if (ordered.length === 0 && sortedAuto.length > 0) {
-      // Fail honestly by trying configured primary/enabled rather than silently masking missing keys
       ordered.push(sortedAuto[0]);
     }
   } else {
@@ -315,6 +638,7 @@ export async function generateWithUnifiedProvider(
     if (failoverEnabled) {
       for (const p of enabledProviders) {
         if (!ordered.some((o) => o.id === p.id) && isProviderReadyWithCredentials(p)) {
+          if (req.audioBase64 && !p.capabilities.imageAudioVideo) continue;
           ordered.push(p);
         }
       }
@@ -323,135 +647,457 @@ export async function generateWithUnifiedProvider(
 
   if (ordered.length === 0) {
     throw new Error(
-      'No configured & enabled AI provider found. Add an API key or enable a configured provider in Settings.',
+      'No configured & enabled AI provider found. Enter an API key in Settings to auto-connect.',
     );
   }
 
   const attempts: UnifiedLLMResponse['attempts'] = [];
 
   for (const provider of ordered) {
-    const modelToUse =
-      provider.id === primaryId && req.preferredModelId
-        ? req.preferredModelId
-        : provider.modelId;
+    const candidateModels = selectCandidateModelsForTask(
+      provider,
+      provider.id === primaryId ? req : { ...req, preferredModelId: undefined },
+    );
+    const modelsToTry =
+      candidateModels.length > 0 ? candidateModels.slice(0, 3) : [provider.modelId];
 
-    // Up to 2 attempts per provider with exponential backoff on transient 429/5xx
-    for (let retry = 0; retry < 2; retry++) {
-      const start = Date.now();
-      try {
-        const text = await callSingleProvider(provider, modelToUse, req);
-        const latencyMs = Date.now() - start;
+    for (const modelToUse of modelsToTry) {
+      let authFailedForProvider = false;
 
-        // Update provider health in store
-        const latest = loadStore();
-        const found = latest.providers.find((p) => p.id === provider.id);
-        if (found) {
-          found.health = 'healthy';
-          found.lastLatencyMs = latencyMs;
-          found.lastCheckedAt = new Date().toISOString();
-          found.lastError = undefined;
-          found.lastErrorClass = undefined;
-        }
-        latest.settings.lastUsedProviderId = provider.id;
-        saveStore(latest);
+      for (let retry = 0; retry < 2; retry++) {
+        const start = Date.now();
+        try {
+          const text = await callSingleProvider(provider, modelToUse, req);
+          const latencyMs = Date.now() - start;
 
-        return {
-          text,
-          providerId: provider.id,
-          providerName: provider.name,
-          modelId: modelToUse,
-          latencyMs,
-          attempts,
-        };
-      } catch (err) {
-        const msg = redactSecretsFromText(err instanceof Error ? err.message : String(err));
-        const status = (err as { statusCode?: number }).statusCode ?? 0;
-        const errClass = classifyHttpError(status, msg);
-
-        attempts.push({
-          providerId: provider.id,
-          modelId: modelToUse,
-          errorClass: errClass,
-          message: msg,
-        });
-
-        const latest = loadStore();
-        const found = latest.providers.find((p) => p.id === provider.id);
-        if (found) {
-          found.health = errClass === '429_rate_limit' ? 'degraded' : 'error';
-          found.lastCheckedAt = new Date().toISOString();
-          found.lastError = msg;
-          found.lastErrorClass = errClass;
+          const latest = loadStore();
+          const found = latest.providers.find((p) => p.id === provider.id);
+          if (found) {
+            found.health = 'healthy';
+            found.modelId = modelToUse;
+            found.capabilities = inferModelCapabilities(found, modelToUse);
+            found.lastLatencyMs = latencyMs;
+            found.lastCheckedAt = new Date().toISOString();
+            found.lastError = undefined;
+            found.lastErrorClass = undefined;
+          }
+          latest.settings.lastUsedProviderId = provider.id;
           saveStore(latest);
-        }
 
-        if ((errClass === '429_rate_limit' || errClass === '5xx_server') && retry === 0) {
-          await sleep(600);
-          continue;
+          return {
+            text,
+            providerId: provider.id,
+            providerName: provider.name,
+            modelId: modelToUse,
+            latencyMs,
+            attempts,
+          };
+        } catch (err) {
+          const msg = redactSecretsFromText(
+            err instanceof Error ? err.message : String(err),
+          );
+          const status = (err as { statusCode?: number }).statusCode ?? 0;
+          const errClass = classifyHttpError(status, msg);
+
+          attempts.push({
+            providerId: provider.id,
+            modelId: modelToUse,
+            errorClass: errClass,
+            message: msg,
+          });
+
+          const latest = loadStore();
+          const found = latest.providers.find((p) => p.id === provider.id);
+          if (found) {
+            found.health = errClass === '429_rate_limit' ? 'degraded' : 'error';
+            found.lastCheckedAt = new Date().toISOString();
+            found.lastError = msg;
+            found.lastErrorClass = errClass;
+            saveStore(latest);
+          }
+
+          if (errClass === '401_403_auth' || errClass === '402_quota') {
+            authFailedForProvider = true;
+            break;
+          }
+
+          if ((errClass === '429_rate_limit' || errClass === '5xx_server') && retry === 0) {
+            await sleep(500);
+            continue;
+          }
+          // Try next compatible model in candidateModels
+          break;
         }
+      }
+
+      if (authFailedForProvider) {
         break;
       }
     }
   }
 
   const summary = attempts
-    .map((a) => `${a.providerId} (${a.errorClass}): ${a.message}`)
+    .map((a) => `${a.providerId}/${a.modelId} (${a.errorClass}): ${a.message}`)
     .join(' | ');
   throw new Error(`All configured providers failed: ${summary}`);
 }
 
-export async function discoverProviderModels(providerId: string): Promise<string[]> {
+export async function discoverProviderModels(
+  providerId: string,
+  apiKeyOverride?: string,
+): Promise<string[]> {
+  const result = await discoverProviderModelsDetailed(providerId, apiKeyOverride);
+  return result.models;
+}
+
+export async function discoverProviderModelsDetailed(
+  providerId: string,
+  apiKeyOverride?: string,
+): Promise<{
+  models: string[];
+  discoveryMethod: 'live_api' | 'verified_catalog';
+}> {
   const store = loadStore();
   const provider = store.providers.find((p) => p.id === providerId);
   if (!provider) throw new Error('Provider not found.');
 
   if (provider.protocol === 'gemini-native') {
-    const models = [
-      'gemini-4-hydrogen',
-      'gemini-3.1-flash-lite',
-      'gemini-4-neon',
-      'gemini-4-carbon',
-      'gemini-4-argon',
-    ];
-    provider.availableModels = models;
-    saveStore(store);
-    return models;
+    const catalog = VERIFIED_PROVIDER_MODEL_CATALOG['gemini-server'];
+    try {
+      const ai = getGeminiClient(apiKeyOverride);
+      const pager = await ai.models.list();
+      const liveIds: string[] = [];
+      for await (const item of pager) {
+        const rawName = String(item.name ?? '').replace(/^models\//, '').trim();
+        if (
+          rawName &&
+          rawName.startsWith('gemini-') &&
+          !isNonGenerationModelId(rawName)
+        ) {
+          liveIds.push(rawName);
+        }
+        if (liveIds.length >= 25) break;
+      }
+      const merged = Array.from(new Set([...catalog, ...liveIds]));
+      provider.availableModels = merged;
+      saveStore(store);
+      return { models: merged, discoveryMethod: 'live_api' };
+    } catch {
+      provider.availableModels = catalog;
+      saveStore(store);
+      return { models: catalog, discoveryMethod: 'verified_catalog' };
+    }
   }
 
   const keys = getDecryptedProviderKeys(provider.id);
+  const activeKey = apiKeyOverride?.trim() || keys[0]?.key;
   const baseUrl = validateExternalHttpsUrl(provider.baseUrl).toString().replace(/\/+$/, '');
   const endpoint = baseUrl.endsWith('/models') ? baseUrl : `${baseUrl}/models`;
 
   const headers: Record<string, string> = {
     ...(provider.customHeaders ?? {}),
   };
-  if (keys[0]?.key) {
+  if (activeKey) {
     if (provider.protocol === 'anthropic-compatible') {
-      headers['x-api-key'] = keys[0].key;
+      headers['x-api-key'] = activeKey;
       headers['anthropic-version'] = provider.apiVersion || '2023-06-01';
     } else {
-      headers['Authorization'] = `Bearer ${keys[0].key}`;
+      headers['Authorization'] = `Bearer ${activeKey}`;
     }
   }
 
-  const res = await fetch(endpoint, { headers });
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(redactSecretsFromText(`Model discovery failed (HTTP ${res.status}): ${txt.slice(0, 180)}`));
-  }
-  const payload = (await res.json()) as {
-    data?: Array<{ id?: string; name?: string }>;
-    models?: Array<{ id?: string; name?: string }>;
-  };
-  const rawList: Array<{ id?: string; name?: string }> = payload.data ?? payload.models ?? [];
-  const ids: string[] = rawList
-    .map((m) => String(m.id ?? m.name ?? '').trim())
-    .filter((s): s is string => s.length > 0)
-    .slice(0, 80);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(endpoint, { headers, signal: controller.signal });
+    if (!res.ok) {
+      const txt = await res.text();
+      if (res.status === 401 || res.status === 403) {
+        throw Object.assign(
+          new Error(
+            redactSecretsFromText(
+              `Authentication rejected by ${provider.name} (HTTP ${res.status}): ${txt.slice(0, 180)}`,
+            ),
+          ),
+          { statusCode: res.status },
+        );
+      }
+      // If the provider does not expose a /models discovery endpoint (404/405/501),
+      // use the verified internal compatibility catalog without inventing models.
+      const fallback = VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [provider.modelId];
+      provider.availableModels = fallback;
+      saveStore(store);
+      return { models: fallback, discoveryMethod: 'verified_catalog' };
+    }
 
-  if (ids.length > 0) {
-    provider.availableModels = ids;
+    const payload = (await res.json()) as {
+      data?: Array<{ id?: string; name?: string }>;
+      models?: Array<{ id?: string; name?: string }>;
+    };
+    const rawList: Array<{ id?: string; name?: string }> =
+      payload.data ?? payload.models ?? [];
+    const ids: string[] = rawList
+      .map((m) => String(m.id ?? m.name ?? '').trim())
+      .filter((s): s is string => s.length > 0 && !isNonGenerationModelId(s))
+      .slice(0, 80);
+
+    if (ids.length > 0) {
+      provider.availableModels = ids;
+      saveStore(store);
+      return { models: ids, discoveryMethod: 'live_api' };
+    }
+
+    const fallback = VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [provider.modelId];
+    provider.availableModels = fallback;
     saveStore(store);
+    return { models: fallback, discoveryMethod: 'verified_catalog' };
+  } finally {
+    clearTimeout(timer);
   }
-  return ids;
+}
+
+export interface AutoConnectKeyResult {
+  ok: boolean;
+  ready: boolean;
+  keySaved: boolean;
+  keyId?: string;
+  providerId: string;
+  providerName: string;
+  selectedModelId: string;
+  discoveredModels: string[];
+  discoveryMethod: 'live_api' | 'verified_catalog';
+  capabilities: ProviderConfig['capabilities'];
+  latencyMs?: number;
+  error?: string;
+  errorClass?: ErrorClassification;
+}
+
+export async function connectAndVerifyProviderKey(params: {
+  providerId?: string;
+  apiKey?: string;
+  label?: string;
+  baseUrl?: string;
+}): Promise<AutoConnectKeyResult> {
+  const rawApiKey = params.apiKey?.trim() ?? '';
+  const resolvedProviderId = rawApiKey
+    ? detectProviderFromApiKey(rawApiKey, params.providerId)
+    : (params.providerId?.trim() || 'gemini-server');
+
+  const store = loadStore();
+  const provider = store.providers.find((p) => p.id === resolvedProviderId);
+  if (!provider) {
+    throw new Error(`Provider '${resolvedProviderId}' is not registered.`);
+  }
+
+  if (params.baseUrl?.trim()) {
+    provider.baseUrl = validateExternalHttpsUrl(params.baseUrl.trim()).toString();
+  }
+
+  let keyId: string | undefined;
+  let keySaved = false;
+
+  if (rawApiKey) {
+    if (rawApiKey.length < 8) {
+      throw new Error('API Key is too short. Please paste a valid API Key.');
+    }
+    // Step 1 & 2: Save encrypted key immediately with status 'unverified'
+    // Saving a key does NOT mark the provider Ready until verification passes.
+    provider.health = 'unknown';
+    provider.lastError = undefined;
+    provider.lastErrorClass = undefined;
+    saveStore(store);
+
+    const { addEncryptedProviderKey } = await import('./storage.ts');
+    keyId = addEncryptedProviderKey(
+      provider.id,
+      params.label?.trim() || `${provider.name} Auto-Key`,
+      rawApiKey,
+      'unverified',
+    );
+    keySaved = true;
+  } else {
+    keySaved = isProviderReadyWithCredentials(provider);
+  }
+
+  // Step 3, 4, 5: Connect to provider & discover available models
+  let discoveredModels: string[] = provider.availableModels ?? [];
+  let discoveryMethod: 'live_api' | 'verified_catalog' = 'verified_catalog';
+  try {
+    const disc = await discoverProviderModelsDetailed(
+      provider.id,
+      rawApiKey || undefined,
+    );
+    discoveredModels = disc.models;
+    discoveryMethod = disc.discoveryMethod;
+  } catch (discErr) {
+    const msg = redactSecretsFromText(
+      discErr instanceof Error ? discErr.message : String(discErr),
+    );
+    const status = (discErr as { statusCode?: number }).statusCode ?? 0;
+    const errClass = classifyHttpError(status, msg);
+    if (errClass === '401_403_auth') {
+      const latest = loadStore();
+      const targetProvider = latest.providers.find((p) => p.id === provider.id);
+      if (targetProvider) {
+        targetProvider.health = 'error';
+        targetProvider.lastCheckedAt = new Date().toISOString();
+        targetProvider.lastError = msg;
+        targetProvider.lastErrorClass = errClass;
+      }
+      if (keyId) {
+        const keyRecord = latest.encryptedProviderKeys[provider.id]?.find(
+          (k) => k.id === keyId,
+        );
+        if (keyRecord) {
+          keyRecord.status = 'auth_error';
+          keyRecord.lastError = msg;
+          keyRecord.lastUsedAt = new Date().toISOString();
+        }
+      }
+      saveStore(latest);
+      return {
+        ok: false,
+        ready: false,
+        keySaved,
+        keyId,
+        providerId: provider.id,
+        providerName: provider.name,
+        selectedModelId: provider.modelId,
+        discoveredModels: provider.availableModels,
+        discoveryMethod: 'verified_catalog',
+        capabilities: provider.capabilities,
+        error: msg,
+        errorClass: errClass,
+      };
+    }
+    discoveredModels =
+      VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [provider.modelId];
+  }
+
+  // Step 6 & 7: Identify model capabilities and automatically select the best model
+  const refreshedStore = loadStore();
+  const refreshedProvider =
+    refreshedStore.providers.find((p) => p.id === provider.id) ?? provider;
+  refreshedProvider.availableModels = discoveredModels;
+
+  const candidates = selectCandidateModelsForTask(refreshedProvider, {
+    prompt: 'Verification check',
+    jsonMode: false,
+  });
+  const modelsToTry =
+    candidates.length > 0 ? candidates.slice(0, 3) : [refreshedProvider.modelId];
+
+  // Step 4 & 8: Verify actual authentication via live generation request before marking Ready
+  let lastErrorMsg = 'Connection verification failed.';
+  let lastErrorClass: ErrorClassification = 'network';
+
+  for (const candidateModel of modelsToTry) {
+    const start = Date.now();
+    try {
+      await callSingleProvider(refreshedProvider, candidateModel, {
+        prompt: 'Reply with the single word: READY',
+        timeoutMs: 18000,
+      });
+      const latencyMs = Date.now() - start;
+      const inferredCaps = inferModelCapabilities(refreshedProvider, candidateModel);
+
+      const finalStore = loadStore();
+      const targetProvider = finalStore.providers.find((p) => p.id === provider.id);
+      if (targetProvider) {
+        targetProvider.enabled = true;
+        targetProvider.health = 'healthy';
+        targetProvider.modelId = candidateModel;
+        targetProvider.availableModels = discoveredModels;
+        targetProvider.capabilities = inferredCaps;
+        targetProvider.lastLatencyMs = latencyMs;
+        targetProvider.lastCheckedAt = new Date().toISOString();
+        targetProvider.lastError = undefined;
+        targetProvider.lastErrorClass = undefined;
+      }
+
+      if (keyId) {
+        const keyRecord = finalStore.encryptedProviderKeys[provider.id]?.find(
+          (k) => k.id === keyId,
+        );
+        if (keyRecord) {
+          keyRecord.status = 'active';
+          keyRecord.lastUsedAt = new Date().toISOString();
+          keyRecord.lastError = undefined;
+        }
+      }
+
+      const currentPrimary = finalStore.providers.find(
+        (p) => p.id === finalStore.settings.primaryProviderId,
+      );
+      if (!currentPrimary || currentPrimary.health !== 'healthy') {
+        finalStore.settings.primaryProviderId = provider.id;
+      }
+      finalStore.settings.lastUsedProviderId = provider.id;
+      saveStore(finalStore);
+
+      return {
+        ok: true,
+        ready: true,
+        keySaved,
+        keyId,
+        providerId: provider.id,
+        providerName: provider.name,
+        selectedModelId: candidateModel,
+        discoveredModels,
+        discoveryMethod,
+        capabilities: inferredCaps,
+        latencyMs,
+      };
+    } catch (err) {
+      lastErrorMsg = redactSecretsFromText(
+        err instanceof Error ? err.message : String(err),
+      );
+      const status = (err as { statusCode?: number }).statusCode ?? 0;
+      lastErrorClass = classifyHttpError(status, lastErrorMsg);
+      if (lastErrorClass === '401_403_auth' || lastErrorClass === '402_quota') {
+        break;
+      }
+    }
+  }
+
+  // Verification failed: preserve saved key securely, do NOT mark provider Ready, store actual error
+  const failStore = loadStore();
+  const failProvider = failStore.providers.find((p) => p.id === provider.id);
+  if (failProvider) {
+    failProvider.health = 'error';
+    failProvider.lastCheckedAt = new Date().toISOString();
+    failProvider.lastError = lastErrorMsg;
+    failProvider.lastErrorClass = lastErrorClass;
+  }
+  if (keyId) {
+    const keyRecord = failStore.encryptedProviderKeys[provider.id]?.find(
+      (k) => k.id === keyId,
+    );
+    if (keyRecord) {
+      keyRecord.status =
+        lastErrorClass === '429_rate_limit'
+          ? 'rate_limited'
+          : lastErrorClass === '402_quota'
+          ? 'quota_exceeded'
+          : 'auth_error';
+      keyRecord.lastError = lastErrorMsg;
+      keyRecord.lastUsedAt = new Date().toISOString();
+    }
+  }
+  saveStore(failStore);
+
+  return {
+    ok: false,
+    ready: false,
+    keySaved,
+    keyId,
+    providerId: provider.id,
+    providerName: provider.name,
+    selectedModelId: refreshedProvider.modelId,
+    discoveredModels,
+    discoveryMethod,
+    capabilities: refreshedProvider.capabilities,
+    error: lastErrorMsg,
+    errorClass: lastErrorClass,
+  };
 }

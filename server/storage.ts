@@ -33,7 +33,7 @@ interface StoredKeySecret {
   encryptedKey: string;
   priority: number;
   enabled: boolean;
-  status: 'active' | 'rate_limited' | 'auth_error' | 'quota_exceeded' | 'disabled';
+  status: 'unverified' | 'active' | 'rate_limited' | 'auth_error' | 'quota_exceeded' | 'disabled';
   lastUsedAt?: string;
   lastError?: string;
 }
@@ -49,11 +49,13 @@ export interface StoredData {
     elevenlabsDefaultModelId: string;
     elevenlabsStatus: 'unconfigured' | 'verified' | 'error';
     elevenlabsVerifiedAt?: string;
+    elevenlabsLastError?: string;
     cartesiaEncryptedKey?: string;
     cartesiaDefaultVoiceId: string;
     cartesiaDefaultModelId: string;
     cartesiaStatus: 'unconfigured' | 'verified' | 'error';
     cartesiaVerifiedAt?: string;
+    cartesiaLastError?: string;
   };
   settings: AppSettings;
   admins: AdminUserRecord[];
@@ -209,9 +211,11 @@ export function sanitizeProvidersForClient(store: StoredData): ProviderConfig[] 
     .sort((a, b) => a.priority - b.priority)
     .map((p) => {
       const keys = store.encryptedProviderKeys[p.id] ?? [];
+      const hasUserKey = keys.some((k) => k.enabled && k.status !== 'disabled');
       return {
         ...p,
-        serverKeyConfigured: p.id === 'gemini-server' ? geminiConfigured : undefined,
+        serverKeyConfigured:
+          p.id === 'gemini-server' ? geminiConfigured || hasUserKey : undefined,
         keyPool: keys.map((k) => {
           const decrypted = decryptSecret(k.encryptedKey);
           return {
@@ -233,20 +237,23 @@ export function addEncryptedProviderKey(
   providerId: string,
   label: string,
   rawApiKey: string,
-): void {
+  initialStatus: StoredKeySecret['status'] = 'unverified',
+): string {
   const store = loadStore();
   const list = store.encryptedProviderKeys[providerId] ?? [];
   const nextPriority = list.length + 1;
+  const keyId = `key-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   list.push({
-    id: `key-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: keyId,
     label: label.trim() || `Key #${nextPriority}`,
     encryptedKey: encryptSecret(rawApiKey.trim()),
     priority: nextPriority,
     enabled: true,
-    status: 'active',
+    status: initialStatus,
   });
   store.encryptedProviderKeys[providerId] = list;
   saveStore(store);
+  return keyId;
 }
 
 export function getDecryptedProviderKeys(providerId: string): { id: string; key: string; priority: number }[] {
@@ -277,6 +284,7 @@ export function getNarrationCredentialsState(store: StoredData): NarrationCreden
       defaultVoiceId: store.narrationSecrets.elevenlabsDefaultVoiceId,
       defaultModelId: store.narrationSecrets.elevenlabsDefaultModelId,
       lastVerifiedAt: store.narrationSecrets.elevenlabsVerifiedAt,
+      lastError: store.narrationSecrets.elevenlabsLastError,
       status: store.narrationSecrets.elevenlabsStatus,
     },
     cartesia: {
@@ -285,6 +293,7 @@ export function getNarrationCredentialsState(store: StoredData): NarrationCreden
       defaultVoiceId: store.narrationSecrets.cartesiaDefaultVoiceId,
       defaultModelId: store.narrationSecrets.cartesiaDefaultModelId,
       lastVerifiedAt: store.narrationSecrets.cartesiaVerifiedAt,
+      lastError: store.narrationSecrets.cartesiaLastError,
       status: store.narrationSecrets.cartesiaStatus,
     },
   };

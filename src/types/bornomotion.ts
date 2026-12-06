@@ -397,7 +397,7 @@ export interface KeyPoolEntry {
   maskedKey: string;
   priority: number;
   enabled: boolean;
-  status: 'active' | 'rate_limited' | 'auth_error' | 'quota_exceeded' | 'disabled';
+  status: 'unverified' | 'active' | 'rate_limited' | 'auth_error' | 'quota_exceeded' | 'disabled';
   lastUsedAt?: string;
   lastError?: string;
 }
@@ -442,6 +442,7 @@ export interface NarrationCredentialsState {
     defaultVoiceId: string;
     defaultModelId: string;
     lastVerifiedAt?: string;
+    lastError?: string;
     status: 'unconfigured' | 'verified' | 'error';
   };
   cartesia: {
@@ -450,6 +451,7 @@ export interface NarrationCredentialsState {
     defaultVoiceId: string;
     defaultModelId: string;
     lastVerifiedAt?: string;
+    lastError?: string;
     status: 'unconfigured' | 'verified' | 'error';
   };
 }

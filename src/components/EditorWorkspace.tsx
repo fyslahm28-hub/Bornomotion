@@ -1245,13 +1245,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 </button>
 
                 {exportResult && (
-                  <div className="rounded-xl bg-[#06140F] border border-emerald-500/25 p-3.5 space-y-2 text-xs">
+                  <div className="rounded-xl bg-[#06140F] border border-emerald-500/25 p-3.5 space-y-2.5 text-xs">
                     <div className="font-semibold text-emerald-300">
                       {copy.editor.outputVerified} ({exportResult.report.width}×{exportResult.report.height} · {exportResult.report.fps}fps · {exportResult.report.mimeType})
                     </div>
                     <div className="text-[#93B8AA] font-mono-tabular">
                       {(exportResult.report.fileSizeBytes / 1024).toFixed(1)} KB · {exportResult.report.durationSec.toFixed(1)}s
                     </div>
+                    {exportResult.report.mimeType.startsWith('video/') && (
+                      <video
+                        controls
+                        playsInline
+                        src={exportResult.url}
+                        className="w-full rounded-lg border border-emerald-500/20 bg-black max-h-60"
+                      />
+                    )}
                     {exportResult.savedPath && (
                       <div className="text-[11px] font-mono-tabular text-emerald-400">
                         {copy.mobile.savedToDevice}: {exportResult.savedPath}
