@@ -747,6 +747,128 @@ export function playSfxSample(sfxType: string, volume = 0.65): void {
 }
 
 /**
+ * Renders the project's ambient music + all scene SFX into one offline
+ * AudioBuffer, so the MP4 export carries real audio (not silence).
+ * Music runs for the whole duration (with fade-out), SFX are scheduled
+ * at each scene's start offset + their `at` time.
+ */
+export async function renderProjectSfxBuffer(
+  scenes: SceneItem[],
+  fps: number,
+  audio?: {
+    musicStyle?: string;
+    musicVolume?: number;
+    fadeOutAt?: number;
+    sfxVolume?: number;
+  },
+): Promise<AudioBuffer> {
+  const totalDur = Math.max(
+    0.5,
+    scenes.reduce((a, s) => a + (Number(s.durationSec) || 0), 0),
+  );
+  const sr = 44100;
+  const ctx = new OfflineAudioContext(2, Math.ceil(totalDur * sr), sr);
+
+  const musicGain = ctx.createGain();
+  musicGain.gain.value = Math.max(0, Math.min(1, audio?.musicVolume ?? 0.28));
+  musicGain.connect(ctx.destination);
+  const sfxGain = ctx.createGain();
+  sfxGain.gain.value = 1;
+  sfxGain.connect(ctx.destination);
+
+  // --- Ambient music (offline render of the same pad/noise styles) ---
+  const musicStyle = normalizeMusicStyleId(audio?.musicStyle || 'none');
+  const fadeOutAt =
+    typeof audio?.fadeOutAt === 'number' && audio.fadeOutAt > 0 && audio.fadeOutAt < totalDur
+      ? audio.fadeOutAt
+      : totalDur;
+  if (musicStyle !== 'none') {
+    musicGain.gain.setValueAtTime(musicGain.gain.value, fadeOutAt);
+    musicGain.gain.linearRampToValueAtTime(0.0001, totalDur);
+    if (
+      musicStyle === 'rain_ambience' ||
+      musicStyle === 'ocean' ||
+      musicStyle === 'nature' ||
+      musicStyle === 'forest'
+    ) {
+      const noiseBuf = makeNoise(ctx, 20261205);
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = musicStyle === 'rain_ambience' ? 'bandpass' : 'lowpass';
+      filter.frequency.value =
+        musicStyle === 'rain_ambience' ? 1200 : musicStyle === 'ocean' ? 420 : musicStyle === 'forest' ? 680 : 540;
+      filter.Q.value = musicStyle === 'rain_ambience' ? 0.8 : 1.4;
+      src.connect(filter);
+      filter.connect(musicGain);
+      src.start(0);
+      src.stop(totalDur);
+    } else if (musicStyle === 'night_crickets') {
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 4150;
+      amp.gain.value = 0.01;
+      osc.connect(amp);
+      amp.connect(musicGain);
+      osc.start(0);
+      osc.stop(totalDur);
+      for (let t = 0; t < totalDur; t += 0.62) {
+        amp.gain.linearRampToValueAtTime(0.08, t + 0.05);
+        amp.gain.linearRampToValueAtTime(0.01, t + 0.16);
+      }
+    } else {
+      const freqs =
+        musicStyle === 'deep_space'
+          ? [55, 110, 164.8]
+          : musicStyle === 'cinematic_drone'
+            ? [73.4, 110, 146.8]
+            : musicStyle === 'calm_strings_pad'
+              ? [130.8, 196, 261.6, 329.6]
+              : musicStyle === 'soft_hum'
+                ? [110, 220]
+                : [146.8, 220, 293.6];
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 720;
+      filter.connect(musicGain);
+      for (const f of freqs) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = musicStyle === 'calm_strings_pad' ? 'triangle' : 'sine';
+        osc.frequency.value = f;
+        gain.gain.value = 0.14 / freqs.length;
+        osc.connect(gain);
+        gain.connect(filter);
+        osc.start(0);
+        osc.stop(totalDur);
+      }
+    }
+  }
+
+  // --- Scene SFX ---
+  const noise = makeNoise(ctx, 42);
+  const snd: SynthContext = { octx: ctx, master: sfxGain, noise };
+  const sfxVol = Math.max(0.05, Math.min(1.5, audio?.sfxVolume ?? 0.65));
+  let start = 0;
+  for (const sc of scenes) {
+    const sfxList = Array.isArray(sc.sfx) ? sc.sfx : [];
+    for (const s of sfxList) {
+      const id = normalizeSfxId(s.type);
+      if (!id || !SFX_SYNTH[id]) continue;
+      const t0 = start + (s.at || 0);
+      if (t0 >= totalDur) continue;
+      const vol = Math.max(0.05, Math.min(1.5, (s.volume ?? sfxVol) * sfxVol));
+      SFX_SYNTH[id](snd, t0, vol, SFX_BEDS.has(id) ? 2.2 : 0, 42);
+    }
+    start += Number(sc.durationSec) || 0;
+  }
+
+  return ctx.startRendering();
+}
+
+/**
  * Generates clean procedural ambient music & soundscapes using Web Audio API
  * supporting all 11 Borno Catalog music styles + scheduled scene SFX playback.
  */
