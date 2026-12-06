@@ -30,6 +30,7 @@ import {
 } from './cryptoVault.ts';
 import { mirrorLicensesToFirestore } from './licenseFirestore.ts';
 import { mirrorProvidersToFirestore } from './providerFirestore.ts';
+import { mirrorAppReleasesToFirestore } from './appReleaseFirestore.ts';
 
 interface StoredKeySecret {
   id: string;
@@ -224,6 +225,11 @@ export function saveStore(data: StoredData): void {
   // Write-through mirror of provider configs + encrypted keys to Firestore
   // when configured, so providers survive restarts on ephemeral filesystems.
   mirrorProvidersToFirestore(data);
+  // Write-through mirror of published update records to Firestore when
+  // configured, so the active update manifest survives restarts on
+  // ephemeral filesystems (otherwise every restart wipes the published
+  // update and the phone is offered nothing).
+  mirrorAppReleasesToFirestore(data);
 }
 
 export function computeProviderRuntimeStatus(
