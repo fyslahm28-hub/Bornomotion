@@ -152,6 +152,8 @@ export interface UnifiedLLMRequest {
   preferredModelId?: string;
   timeoutMs?: number;
   audioBase64?: { mimeType: string; data: string };
+  maxOutputTokens?: number;
+  excludeProviderIds?: string[];
 }
 
 export interface UnifiedLLMResponse {
@@ -164,6 +166,7 @@ export interface UnifiedLLMResponse {
   latencyMs: number;
   failoverAttempted: boolean;
   attempts: AgentAttemptDiagnostic[];
+  truncated?: boolean;
 }
 
 export class AgentExecutionError extends Error {
@@ -190,13 +193,17 @@ export function extractAgentErrorDiagnostics(
   const httpStatus = (err as { statusCode?: number; status?: number })?.statusCode ??
     (err as { status?: number })?.status;
   const errClass = classifyHttpError(httpStatus ?? 0, rawMessage);
+  // A JSON parse failure means the provider DID answer — the answer was
+  // truncated/invalid. Report it as invalid_json, never as "network".
+  const errorCategory: ErrorClassification =
+    err instanceof SyntaxError || /json/i.test(rawMessage) ? 'invalid_json' : errClass;
   return {
     agent: agentDef.role,
     agentName: agentDef.name,
     providerId: 'none',
     providerName: 'Unresolved',
     modelId: 'none',
-    errorCategory: errClass,
+    errorCategory,
     ...(httpStatus ? { httpStatus } : {}),
     message: rawMessage || 'Agent execution failed.',
     failoverAttempted: false,
@@ -749,6 +756,7 @@ function shouldRetryWithoutResponseFormat(status: number, rawBody: string): bool
 interface SingleProviderCallResult {
   text: string;
   retriedWithoutJsonFormat: boolean;
+  truncated?: boolean;
 }
 
 async function callSingleProvider(
@@ -798,12 +806,19 @@ async function callSingleProvider(
               ? { systemInstruction: req.systemInstruction }
               : {}),
             ...(req.jsonMode ? { responseMimeType: 'application/json' } : {}),
+            maxOutputTokens: req.maxOutputTokens ?? 16384,
           },
         });
         const text = response.text;
         if (!text) {
           throw new Error('Gemini returned an empty response.');
         }
+        const geminiFinishReason = (
+          response as unknown as {
+            candidates?: Array<{ finishReason?: string }>;
+          }
+        ).candidates?.[0]?.finishReason;
+        const truncated = geminiFinishReason === 'MAX_TOKENS';
         if (candidate.id) {
           const store = loadStore();
           const pool = store.encryptedProviderKeys[provider.id];
@@ -815,7 +830,7 @@ async function callSingleProvider(
             saveStore(store);
           }
         }
-        return { text, retriedWithoutJsonFormat: false };
+        return { text, retriedWithoutJsonFormat: false, truncated };
       } catch (err) {
         lastErr = err instanceof Error ? err : new Error(String(err));
         const status =
@@ -878,7 +893,7 @@ async function callSingleProvider(
           headers: anthropicHeaders,
           body: JSON.stringify({
             model: modelId || provider.modelId,
-            max_tokens: 4096,
+            max_tokens: req.maxOutputTokens ?? 16000,
             ...(req.systemInstruction ? { system: req.systemInstruction } : {}),
             messages: [{ role: 'user', content: req.prompt }],
           }),
@@ -911,6 +926,7 @@ async function callSingleProvider(
           );
         }
         let data: {
+          stop_reason?: string;
           content?: Array<{ type?: string; text?: string }>;
           choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }>; reasoning_content?: string }; text?: string }>;
         };
@@ -936,7 +952,7 @@ async function callSingleProvider(
             saveStore(store);
           }
         }
-        return { text, retriedWithoutJsonFormat: false };
+        return { text, retriedWithoutJsonFormat: false, truncated: data.stop_reason === 'max_tokens' };
       }
 
       // OpenAI-compatible & custom chat/completions
@@ -969,6 +985,7 @@ async function callSingleProvider(
           body: JSON.stringify({
             model: modelId || provider.modelId,
             messages,
+            ...(req.maxOutputTokens ? { max_tokens: req.maxOutputTokens } : {}),
             ...(includeResponseFormat ? { response_format: { type: 'json_object' } } : {}),
           }),
         });
@@ -997,6 +1014,7 @@ async function callSingleProvider(
 
       let data: {
         choices?: Array<{
+          finish_reason?: string;
           message?: {
             content?: string | Array<{ type?: string; text?: string }>;
             reasoning_content?: string;
@@ -1028,7 +1046,7 @@ async function callSingleProvider(
           saveStore(store);
         }
       }
-      return { text, retriedWithoutJsonFormat };
+      return { text, retriedWithoutJsonFormat, truncated: data.choices?.[0]?.finish_reason === 'length' };
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
       const status = (err as { statusCode?: number }).statusCode ?? 0;
@@ -1163,7 +1181,9 @@ export function resolveCompatibleProvidersForRequest(req: UnifiedLLMRequest): {
   }
 
   return {
-    ordered,
+    ordered: req.excludeProviderIds?.length
+      ? ordered.filter((p) => !req.excludeProviderIds!.includes(p.id))
+      : ordered,
     activeWithCredentialsCount: activeProviders.length,
     isAutoMode,
     requestedProviderId: isAutoMode ? undefined : requestedId,
@@ -1394,6 +1414,7 @@ export async function executeAgentAIRequest(
             latencyMs,
             failoverAttempted: providersTried.size > 1,
             attempts,
+            truncated: callRes.truncated ?? false,
           };
         } catch (err) {
           const msg = redactSecretsFromText(

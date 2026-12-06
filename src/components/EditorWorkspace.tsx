@@ -824,6 +824,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             fileSizeBytes: zipBlob.size,
             mimeType: 'application/zip',
             verifiedPlayable: true,
+            hasAudio: false,
           },
         });
       }

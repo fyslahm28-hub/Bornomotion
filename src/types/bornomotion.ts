@@ -410,6 +410,7 @@ export type ErrorClassification =
   | 'timeout'
   | 'network'
   | 'invalid_request'
+  | 'invalid_json'
   | 'model_unavailable'
   | 'no_compatible_provider'
   | 'no_active_provider';
@@ -670,6 +671,7 @@ export interface PublicSkillSummary {
     accentColor?: string;
     brandBoxText?: string;
     styleName?: string;
+    captionStyle?: CaptionStyle;
   };
 }
 

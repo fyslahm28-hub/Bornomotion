@@ -38,6 +38,9 @@ import {
   executeAgentAIRequest,
   type AgentRequiredCapability,
 } from './providerManager.ts';
+import { generateJsonWithRecovery } from './jsonRecovery.ts';
+import { layoutElements, dedupeScreenText } from '../src/utils/sceneLayout.ts';
+import { diversifyScenes, profileFor } from './designDirector.ts';
 import type { AgentAttemptDiagnostic, AgentRole } from '../src/types/bornomotion.ts';
 import {
   buildSkillPromptFence,
@@ -368,21 +371,6 @@ function resolveAutoAudioAndEffects(params: {
   };
 }
 
-function extractJsonObject<T>(raw: string): T {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  const firstBrace = cleaned.indexOf('{');
-  const lastBrace = cleaned.lastIndexOf('}');
-  const jsonSlice =
-    firstBrace !== -1 && lastBrace !== -1
-      ? cleaned.slice(firstBrace, lastBrace + 1)
-      : cleaned;
-  return JSON.parse(jsonSlice) as T;
-}
-
 function clampTwoLines(text: string): string {
   const lines = text
     .split(/\r?\n/)
@@ -503,6 +491,11 @@ export async function runMasterOrchestratorPlan(params: {
       ? `Auto-selected skill is "${activeSkill.id}". Only override "skillId" if the topic unmistakably fits one of the other registered skills below, and explain why in "skillReason":\n${availableSkillSummary}`
       : `User explicitly locked skillId "${activeSkill.id}". Do NOT override "skillId".`;
 
+  const isCalmOrIslamic =
+    themeRes.theme === 'Religious' ||
+    themeRes.theme === 'Emotional' ||
+    /islam|quran|hadith|dua|allah|prayer|নবী|কুরআন|দোয়া|ইসলাম|নামাজ|হাদিস/i.test(params.topic);
+
   const systemInstruction = `You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, Audio, and QA sub-agents.
 
 ${buildSkillPromptFence(activeSkill)}
@@ -537,24 +530,32 @@ Return strictly valid JSON matching this schema:
       "pose": "Pose table entry & movement if stickman-animation",
       "motionKeyframes": ["kf1: expression/pose change", "kf2: gesture/weight shift"],
       "audioCue": "Emotion, SFX source & music mood cue",
-      "camera": "zoom_in",
+      "camera": "<catalog camera id, DIFFERENT from previous scene>",
       "transition": "${avRes.resolvedTransition}",
-      "textAnimation": "title_in_out",
-      "fx": "sparkles",
-      "look": "golden_hour",
+      "textAnimation": "<catalog id, different each scene>",
+      "fx": "<catalog fx id from SKILL POOL>",
+      "look": "<catalog look id>",
       "elements": [
-        { "type": "star", "animation": "pop", "x": 0.5, "y": 0.48, "size": 0.14 }
+        { "type": "<id from SKILL POOL>", "animation": "pop", "x": 0.2, "y": 0.13, "size": 0.12 }
       ],
       "sfx": [
-        { "type": "whoosh_soft", "at": 0.1, "volume": 0.5 }
+        { "type": "<id from SKILL POOL>", "at": 0.1, "volume": 0.5 }
       ],
       "visualPrompt": "Detailed visual + shot composition description obeying ACTIVE SKILL & ${styleRes.style}",
       "backgroundType": "gradient",
-      "backgroundColor": "${activeSkill.styleDefaults.backgroundColor || '#062018'}",
-      "accentColor": "${activeSkill.styleDefaults.accentColor || '#34D399'}"
+      "backgroundColor": "<hex, DIFFERENT palette per scene>",
+      "accentColor": "<hex, DIFFERENT palette per scene>"
     }
   ]
 }
+DESIGN DIRECTOR RULES (mandatory):
+- SKILL VISUAL POOL (prefer these): ${JSON.stringify(profileFor(activeSkill.id, isCalmOrIslamic))}
+- Every scene must differ from the previous scene in camera, textAnimation, fx, elements and sfx. Never copy the example values.
+- Each scene uses a different background/accent palette that fits the theme; final scene transition = fade.
+- onScreenText is a SHORT hook (max 6 words) and must NOT repeat the subtitle: add the key term, a number, a question, or the reference. subtitleText = the full narration sentence.
+- elements: max 2 per scene, small (size ≤ 0.15), never in the middle text band (the app places them in top/bottom slots).
+- sfx: max 2 per scene, timed to the text entrance (at 0.1–0.6s) and the key word.
+- Output ONLY compact JSON. visualPrompt max 160 characters.
 Use ONLY valid IDs from BORNO MOTION AGENT — COMPLETE CATALOG above for camera, transition, textAnimation, fx, look, elements[].type, elements[].animation, and sfx[].type.
 Ensure the sum of scene durationSec approximates ${totalSec} seconds across ~${defaultScenesForSkill} scenes (and NEVER drop or truncate provided script/SRT lines).
 Keep target language text natural and accurately spelled (including Bengali যুক্তাক্ষর when writing Bengali).`;
@@ -572,17 +573,7 @@ Default Transition: ${avRes.resolvedTransition}
 Subtitles Enabled: ${avRes.resolvedSubtitles ? 'Yes' : 'No'}
 ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}` : ''}`;
 
-  const res = await executeAgentAIRequest({
-    agentRole: 'orchestrator',
-    requiredCapabilities: ['text', 'jsonOutput'],
-    systemInstruction,
-    prompt,
-    jsonMode: true,
-    preferredProviderId: params.providerId,
-    preferredModelId: params.modelId,
-  });
-
-  const parsed = extractJsonObject<{
+  const { parsed, res } = await generateJsonWithRecovery<{
     skillId?: string;
     skillReason?: string;
     characterBible?: SkillCharacterBibleEntry[];
@@ -591,20 +582,30 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
     summary: string;
     steps: AgentTaskPlan['steps'];
     proposedScenes: SceneItem[];
-  }>(res.text);
+  }>(
+    {
+      agentRole: 'orchestrator',
+      requiredCapabilities: ['text', 'jsonOutput'],
+      systemInstruction,
+      prompt,
+      jsonMode: true,
+      preferredProviderId: params.providerId,
+      preferredModelId: params.modelId,
+    },
+    (o) =>
+      Array.isArray(o?.proposedScenes) && o.proposedScenes.length > 0
+        ? null
+        : 'proposedScenes ফাঁকা বা নেই',
+  );
 
   // Resolve final skill (allow model override only in auto mode and only to a valid skill in SKILL_REGISTRY)
   const modelPickedSkill =
     selection.mode === 'auto' && parsed.skillId ? getSkillById(parsed.skillId) : undefined;
   const finalSkill = modelPickedSkill || activeSkill;
-  const isCalmOrIslamic =
-    themeRes.theme === 'Religious' ||
-    themeRes.theme === 'Emotional' ||
-    /islam|quran|hadith|dua|allah|prayer|নবী|কুরআন|দোয়া|ইসলাম|নামাজ|হাদিস/i.test(params.topic);
 
   const taskId = `task-${Date.now().toString(36)}`;
   const rawScenes = parsed.proposedScenes ?? [];
-  const scenes: SceneItem[] = rawScenes.map((s, idx) => {
+  let scenes: SceneItem[] = rawScenes.map((s, idx) => {
     const durSec = Math.max(2, Math.min(60, Number(s.durationSec) || 5));
     const rawOnScreen = s.onScreenText || s.title || '';
     const clampedOnScreen = clampTwoLines(rawOnScreen);
@@ -619,11 +620,9 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
     const normalizedTransition =
       params.transitionsMode && params.transitionsMode !== 'Auto'
         ? params.transitionsMode
-        : finalSkill.id === 'motion-graphics'
-          ? 'cut'
-          : idx === rawScenes.length - 1
-            ? 'fade'
-            : normalizeTransitionId(s.transition || avRes.resolvedTransition);
+        : idx === rawScenes.length - 1
+          ? 'fade'
+          : normalizeTransitionId(s.transition || avRes.resolvedTransition);
 
     const normalizedElements = Array.isArray(s.elements)
       ? s.elements
@@ -699,6 +698,25 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
       ...(s.audioCue ? { audioCue: s.audioCue } : {}),
     };
   });
+
+  // Design director: diversify per skill + keep elements out of the text band + dedupe screen text
+  const seed = Array.from(params.topic).reduce((a, c) => a + c.charCodeAt(0), 0) % 7;
+  scenes = diversifyScenes(scenes, {
+    skillId: finalSkill.id,
+    isCalm: isCalmOrIslamic,
+    seed,
+    lockTransition: !!(params.transitionsMode && params.transitionsMode !== 'Auto'),
+  });
+  scenes = scenes.map((s, i) =>
+    dedupeScreenText({
+      ...s,
+      elements: layoutElements(s.elements as any, {
+        seed: i,
+        hasArabic: !!s.arabicText,
+        hasRef: !!s.referenceText,
+      }),
+    }),
+  );
 
   const isAutoProvider = !params.providerId || params.providerId.toLowerCase() === 'auto';
   const autoDecisions: AutoDecisionRecord[] = [
@@ -885,23 +903,29 @@ Current Project Context:
 ${contextPayload}`;
 
   const editAgentRole: AgentRole = isCodeProject ? 'coding' : 'design';
-  const res = await executeAgentAIRequest({
-    agentRole: editAgentRole,
-    requiredCapabilities: isCodeProject ? ['text', 'coding', 'jsonOutput'] : ['text', 'jsonOutput'],
-    systemInstruction,
-    prompt,
-    jsonMode: true,
-    preferredProviderId: params.providerId,
-    preferredModelId: params.modelId,
-  });
-
-  const parsed = extractJsonObject<{
+  const { parsed, res } = await generateJsonWithRecovery<{
     explanation: string;
     diffSummary: string;
     updatedScenes?: SceneItem[];
     updatedFiles?: { path: string; content: string }[];
     visualPatch?: Partial<BornoProject['visual']>;
-  }>(res.text);
+  }>(
+    {
+      agentRole: editAgentRole,
+      requiredCapabilities: isCodeProject
+        ? ['text', 'coding', 'jsonOutput']
+        : ['text', 'jsonOutput'],
+      systemInstruction,
+      prompt,
+      jsonMode: true,
+      preferredProviderId: params.providerId,
+      preferredModelId: params.modelId,
+    },
+    (o) =>
+      typeof o?.explanation === 'string' && o.explanation.trim()
+        ? null
+        : 'explanation নেই',
+  );
 
   // Guard active skill constraints on edited scenes
   let sanitizedScenes = parsed.updatedScenes;
@@ -965,21 +989,22 @@ Return strictly valid JSON:
     .map((f) => `--- FILE: ${f.path} ---\n${f.content.slice(0, 7000)}`)
     .join('\n\n');
 
-  const res = await executeAgentAIRequest({
-    agentRole: 'debugging',
-    requiredCapabilities: ['text', 'coding', 'jsonOutput'],
-    systemInstruction,
-    prompt: `Entry File: ${params.entryFile}\nErrors:\n${params.errorLogs}\n\nFiles:\n${fileContext}`,
-    jsonMode: true,
-    preferredProviderId: params.providerId,
-    preferredModelId: params.modelId,
-  });
-
-  const parsed = extractJsonObject<{
+  const { parsed, res } = await generateJsonWithRecovery<{
     diagnosis: string;
     diffSummary: string;
     patchedFiles: { path: string; content: string }[];
-  }>(res.text);
+  }>(
+    {
+      agentRole: 'debugging',
+      requiredCapabilities: ['text', 'coding', 'jsonOutput'],
+      systemInstruction,
+      prompt: `Entry File: ${params.entryFile}\nErrors:\n${params.errorLogs}\n\nFiles:\n${fileContext}`,
+      jsonMode: true,
+      preferredProviderId: params.providerId,
+      preferredModelId: params.modelId,
+    },
+    (o) => (Array.isArray(o?.patchedFiles) ? null : 'patchedFiles নেই'),
+  );
 
   return {
     diagnosis: parsed.diagnosis || 'Syntax or runtime issue fixed.',
@@ -1040,21 +1065,25 @@ Return strictly valid JSON:
     ? ['text', 'audioInput', 'jsonOutput']
     : ['text', 'jsonOutput'];
 
-  const res = await executeAgentAIRequest({
-    agentRole: 'audio',
-    requiredCapabilities: reqCaps,
-    systemInstruction,
-    prompt,
-    jsonMode: true,
-    preferredProviderId: params.providerId,
-    preferredModelId: params.modelId,
-    audioBase64: params.audioBase64,
-  });
-
-  const parsed = extractJsonObject<{
+  const { parsed, res } = await generateJsonWithRecovery<{
     srt: string;
     scenes: SceneItem[];
-  }>(res.text);
+  }>(
+    {
+      agentRole: 'audio',
+      requiredCapabilities: reqCaps,
+      systemInstruction,
+      prompt,
+      jsonMode: true,
+      preferredProviderId: params.providerId,
+      preferredModelId: params.modelId,
+      audioBase64: params.audioBase64,
+    },
+    (o) =>
+      typeof o?.srt === 'string' && Array.isArray(o?.scenes)
+        ? null
+        : 'srt বা scenes নেই',
+  );
 
   return {
     srt: parsed.srt || '',

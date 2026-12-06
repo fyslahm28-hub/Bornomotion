@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import type { BornoProject, SceneElementItem, SceneItem } from '../types/bornomotion';
-import { getAspectDimensions } from './audioEngine';
+import { getAspectDimensions, renderProjectSfxBuffer } from './audioEngine';
 import {
   normalizeCameraId,
   normalizeCaptionStyleId,
@@ -18,6 +18,7 @@ export interface RenderVerificationReport {
   fileSizeBytes: number;
   mimeType: string;
   verifiedPlayable: boolean;
+  hasAudio: boolean;
 }
 
 function clamp(v: number, a: number, b: number): number {
@@ -1225,7 +1226,57 @@ export async function exportScenesVideoFile(
     });
   }
 
-  const stream = canvas.captureStream(fps);
+  // Audio: render music + scene SFX offline, then mix narration / uploaded
+  // music on top. The canvas stream alone has no audio track, so without
+  // this the exported MP4 is silent.
+  const audioCtx = new AudioContext();
+  const sfxBuf = await renderProjectSfxBuffer(project.scenes, fps, {
+    musicStyle: project.audio.musicStyle,
+    musicVolume: project.audio.musicVolume,
+    fadeOutAt: project.audio.fadeOutEnabled ? project.audio.fadeStartSec : undefined,
+    sfxVolume: project.audio.sfxVolume,
+  });
+  const audioDest = audioCtx.createMediaStreamDestination();
+  const sfxSrc = audioCtx.createBufferSource();
+  sfxSrc.buffer = sfxBuf;
+  sfxSrc.connect(audioDest);
+  let hasAudio =
+    project.scenes.some((s) => Array.isArray(s.sfx) && s.sfx.length > 0) ||
+    (project.audio.musicStyle !== undefined && project.audio.musicStyle !== 'none');
+  const decodeDataUrl = async (dataUrl: string): Promise<AudioBuffer | null> => {
+    try {
+      const base64 = dataUrl.split(',').pop() || '';
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      return await audioCtx.decodeAudioData(bytes.buffer);
+    } catch {
+      return null;
+    }
+  };
+  if (project.audio.voiceoverDataUrl) {
+    const narBuf = await decodeDataUrl(project.audio.voiceoverDataUrl);
+    if (narBuf) {
+      const narSrc = audioCtx.createBufferSource();
+      narSrc.buffer = narBuf;
+      narSrc.connect(audioDest);
+      narSrc.start(0);
+      hasAudio = true;
+    }
+  }
+  if (project.audio.musicDataUrl) {
+    const musicBuf = await decodeDataUrl(project.audio.musicDataUrl);
+    if (musicBuf) {
+      const musicSrc = audioCtx.createBufferSource();
+      musicSrc.buffer = musicBuf;
+      musicSrc.connect(audioDest);
+      musicSrc.start(0);
+      hasAudio = true;
+    }
+  }
+  sfxSrc.start(0);
+  const stream = new MediaStream([
+    ...canvas.captureStream(fps).getVideoTracks(),
+    ...audioDest.stream.getAudioTracks(),
+  ]);
   const preferredMimes = [
     'video/mp4;codecs=avc1',
     'video/webm;codecs=vp9',
@@ -1252,15 +1303,26 @@ export async function exportScenesVideoFile(
   const totalFrames = Math.ceil(totalSec * fps);
   const frameIntervalMs = 1000 / fps;
 
+  // Real-time loop: MediaRecorder records wall-clock time, so each frame
+  // must be held for exactly one frame interval — the old 0.65x wait made
+  // a 47.5s project export as ~31s.
+  let frameStart = performance.now();
   for (let f = 0; f < totalFrames; f++) {
     const t = f / fps;
     renderSceneFrameToCanvas(ctx, project, t, width, height, logoImg);
     onProgress(Math.round(((f + 1) / totalFrames) * 100));
-    await new Promise((r) => setTimeout(r, Math.max(8, frameIntervalMs * 0.65)));
+    frameStart += frameIntervalMs;
+    const wait = frameStart - performance.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   }
 
   recorder.stop();
   const blob = await donePromise;
+  try {
+    await audioCtx.close();
+  } catch {
+    // ignore
+  }
   const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
   const safeName = (project.name || 'bornomotion').replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -1275,6 +1337,7 @@ export async function exportScenesVideoFile(
       fileSizeBytes: blob.size,
       mimeType,
       verifiedPlayable: blob.size > 1024,
+      hasAudio,
     },
   };
 }

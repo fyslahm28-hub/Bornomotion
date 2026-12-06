@@ -68,6 +68,7 @@ interface CreateViewProps {
   autoRepairEnabled: boolean;
   licenseState: ClientLicenseState;
   onProjectCreatedAndPreview: (project: BornoProject, bundle?: BundledPreviewResult) => void;
+  onNavigateSettings?: () => void;
 }
 
 const SAMPLE_HTML_SNIPPET = `<!DOCTYPE html>
@@ -187,6 +188,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
   autoRepairEnabled,
   licenseState,
   onProjectCreatedAndPreview,
+  onNavigateSettings,
 }) => {
   const canCodeImport = hasFeaturePermission(licenseState, 'codeImportAutoPreview');
   const canAiStudio = hasFeaturePermission(licenseState, 'aiVideoStudio');
@@ -753,6 +755,9 @@ export const CreateView: React.FC<CreateViewProps> = ({
         }
         if (defaults.brandBoxText) {
           baseVisual.endCardText = defaults.brandBoxText;
+        }
+        if (defaults.captionStyle) {
+          baseVisual.captionStyle = defaults.captionStyle;
         }
       }
 
@@ -1412,7 +1417,11 @@ export const CreateView: React.FC<CreateViewProps> = ({
           </label>
 
           {(agentError || agentDiagnostics) && (
-            <AgentErrorBanner message={agentError} diagnostics={agentDiagnostics} />
+            <AgentErrorBanner
+              message={agentError}
+              diagnostics={agentDiagnostics}
+              onNavigateSettings={onNavigateSettings}
+            />
           )}
 
           <button

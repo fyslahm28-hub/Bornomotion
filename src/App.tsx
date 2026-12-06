@@ -694,6 +694,7 @@ export default function App() {
             autoRepairEnabled={settings.autoRepairOnImportError}
             licenseState={licenseState}
             onProjectCreatedAndPreview={handleProjectCreatedAndPreview}
+            onNavigateSettings={() => navigateTo('settings')}
           />
         )}
 

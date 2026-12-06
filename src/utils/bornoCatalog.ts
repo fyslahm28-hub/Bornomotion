@@ -10,6 +10,7 @@ import type {
   ProjectVisualSettings,
   SceneItem,
 } from '../types/bornomotion';
+import { layoutElements, dedupeScreenText } from './sceneLayout';
 
 export const SFX_TYPES = [
   'whoosh', 'whoosh_soft', 'ding', 'chime', 'bell', 'drop', 'water', 'wind', 'birds', 'rain',
@@ -834,12 +835,31 @@ export function normalizeImportedSceneItem(scRaw: Record<string, any>, idx: numb
   const resolvedCaptionAnim =
     sc.captionAnimation ?? sc.caption_animation ?? sc.captionStyle ?? sc.caption_style;
 
+  const safeElements = layoutElements(normalizedElements, {
+    seed: idx,
+    hasArabic: !!(sc.arabicText || sc.arabic_text),
+    hasRef: !!(sc.referenceText || sc.reference_text),
+  });
+  const deduped = dedupeScreenText({
+    onScreenText,
+    subtitleText,
+    narration,
+    highlightedKeyword:
+      sc.highlightedKeyword || sc.highlighted_keyword
+        ? String(sc.highlightedKeyword ?? sc.highlighted_keyword)
+        : undefined,
+    referenceText:
+      sc.referenceText || sc.reference_text
+        ? String(sc.referenceText ?? sc.reference_text)
+        : undefined,
+  });
+
   return {
     id: String(sc.id ?? sc.scene_id ?? `sc-${idx + 1}`),
     title,
     durationSec,
     narration,
-    onScreenText,
+    onScreenText: deduped.onScreenText || onScreenText,
     ...(sc.arabicText || sc.arabic_text ? { arabicText: String(sc.arabicText ?? sc.arabic_text) } : {}),
     ...(sc.referenceText || sc.reference_text
       ? { referenceText: String(sc.referenceText ?? sc.reference_text) }
@@ -864,7 +884,7 @@ export function normalizeImportedSceneItem(scRaw: Record<string, any>, idx: numb
     ...(normalizedEffects.length > 0 ? { effects: normalizedEffects } : {}),
     ...(typeof sc.fxIntensity === 'number' ? { fxIntensity: sc.fxIntensity } : {}),
     ...(sc.look ? { look: normalizeSceneLookId(sc.look) || String(sc.look) } : {}),
-    ...(normalizedElements.length > 0 ? { elements: normalizedElements } : {}),
+    ...(safeElements.length > 0 ? { elements: safeElements } : {}),
     ...(normalizedSfx.length > 0 ? { sfx: normalizedSfx } : {}),
     ...(sc.highlightedKeyword || sc.highlighted_keyword
       ? { highlightedKeyword: String(sc.highlightedKeyword ?? sc.highlighted_keyword) }
