@@ -7,6 +7,8 @@ import { BORNO_AGENT_CATALOG_INSTRUCTIONS } from '../src/utils/bornoCatalog.ts';
 
 export interface AgentSkillDefinition extends PublicSkillSummary {
   fallbackCategory?: 'story' | 'info' | 'comedy';
+  /** What this skill is actually good at (used by the director for routing). */
+  capabilities?: string[];
   workflow: string[];
   sceneRules: string[];
   textRules: string[];
@@ -23,6 +25,18 @@ export const SKILL_REGISTRY: AgentSkillDefinition[] = [
     descriptionBn:
       'চরিত্রের ধারাবাহিকতা, হুবহু সংলাপ-ক্যাপশন, সিনেমাটিক শট ও আবেগনির্ভর ২ডি/২.৫ডি বাংলা কার্টুন গল্পের পরিকল্পনা তৈরি করে।',
     fallbackCategory: 'story',
+    capabilities: [
+      'character-bible',
+      'character-consistency',
+      'facial-expression',
+      'body-language',
+      'cinematic-composition',
+      'environment-design',
+      'storytelling',
+      'scene-continuity',
+      'character-positioning',
+      'verbatim-captions',
+    ],
     useWhen: [
       'গল্প',
       'কাহিনি',
@@ -94,6 +108,18 @@ QA before finishing: read every on-screen word; caption text matches the line ex
     descriptionBn:
       'ভেক্টর শেপ, কাইনেটিক টাইপোগ্রাফি, হার্ড কাট ও প্রতিটি স্ক্রিনে একটি করে মূল কি-ওয়ার্ড হাইলাইটসহ আধুনিক ইনফো ও টেক ভিডিও তৈরি করে।',
     fallbackCategory: 'info',
+    capabilities: [
+      'kinetic-typography',
+      'animated-titles',
+      'infographics',
+      'charts',
+      'icons',
+      'data-visualization',
+      'text-animation',
+      'dynamic-transitions',
+      'layered-composition',
+      'vector-shapes',
+    ],
     useWhen: [
       'তথ্য',
       'টেক',
@@ -166,6 +192,17 @@ QA: every visual is shapes+text; one idea per screen; highlight word correct; ha
     descriptionBn:
       'জয়েন্ট-ভিত্তিক ভেক্টর স্টিকম্যান রিগ, পোজ টেবিল ও ফ্ল্যাট ভেক্টর ব্যাকগ্রাউন্ড দিয়ে মজার বা ভূতের ছোট গল্প তৈরি করে।',
     fallbackCategory: 'comedy',
+    capabilities: [
+      'character-rig',
+      'pose-planning',
+      'joint-movement',
+      'walk-run-jump',
+      'body-language',
+      'character-interaction',
+      'background-animation',
+      'action-timing',
+      'scene-continuity',
+    ],
     useWhen: [
       'স্টিকম্যান',
       'stickman',
@@ -343,6 +380,49 @@ export function selectSkillForTopic(params: {
       ? `গল্প ও বর্ণনাধর্মী বিষয় হওয়ায় "${fallbackSkill.nameBn}" স্কিলটি স্বয়ংক্রিয়ভাবে নির্বাচিত হয়েছে।`
       : `তথ্য ও ব্যাখ্যামূলক বিষয় হওয়ায় "${fallbackSkill.nameBn}" স্কিলটি স্বয়ংক্রিয়ভাবে নির্বাচিত হয়েছে।`,
   };
+}
+
+export function isKnownSkillId(id?: string | null): boolean {
+  return Boolean(id && SKILL_REGISTRY.some((s) => s.id === id));
+}
+
+/**
+ * Multi-skill routing (Universal Video Director).
+ * The old `selectSkillForTopic` picked exactly ONE skill; a documentary with
+ * animated characters, or a stickman explainer with charts, genuinely needs
+ * two. Primary = best keyword score; supporting = any other skill scoring
+ * >= 2 and >= 40% of the best score. Explicit user lock = primary only.
+ * Never activates all three without evidence.
+ */
+export function selectSkillsForTopic(params: {
+  skillId?: string;
+  topic: string;
+  srtOrNotes?: string;
+}): {
+  primary: AgentSkillDefinition;
+  supporting: AgentSkillDefinition[];
+  mode: 'explicit' | 'auto';
+  reasonBn: string;
+} {
+  const single = selectSkillForTopic(params);
+  if (single.mode === 'explicit') {
+    return { primary: single.skill, supporting: [], mode: 'explicit', reasonBn: single.autoReasonBn };
+  }
+  const haystack = `${params.topic || ''}\n${params.srtOrNotes || ''}`.toLowerCase();
+  const scored = SKILL_REGISTRY.map((skill) => ({
+    skill,
+    ...scoreKeywords(haystack, skill.useWhen),
+  })).sort((a, b) => b.score - a.score);
+  const best = scored[0];
+  const supporting = scored
+    .slice(1)
+    .filter((s) => s.score >= 2 && s.score >= best.score * 0.4)
+    .map((s) => s.skill);
+  const reasonBn =
+    supporting.length > 0
+      ? `${single.autoReasonBn} এছাড়া "${supporting.map((s) => s.nameBn).join('", "')}" স্কিলও লাগবে বলে চিহ্নিত হয়েছে (সহায়ক স্কিল)।`
+      : single.autoReasonBn;
+  return { primary: best.skill, supporting, mode: 'auto', reasonBn };
 }
 
 export function buildSkillPromptFence(skill: AgentSkillDefinition): string {

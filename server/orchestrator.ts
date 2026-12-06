@@ -40,16 +40,31 @@ import {
 } from './providerManager.ts';
 import { generateJsonWithRecovery } from './jsonRecovery.ts';
 import { layoutElements, dedupeScreenText } from '../src/utils/sceneLayout.ts';
-import { diversifyScenes, profileFor } from './designDirector.ts';
 import type { AgentAttemptDiagnostic, AgentRole } from '../src/types/bornomotion.ts';
 import {
   buildSkillPromptFence,
   getPublicSkillList,
   getSkillById,
+  isKnownSkillId,
   selectSkillForTopic,
+  selectSkillsForTopic,
   type AgentSkillDefinition,
 } from './skills.ts';
 import { getNarrationCredentialsState, loadStore } from './storage.ts';
+import {
+  buildScriptUnits,
+  checkScriptCoverage,
+  matchSceneToUnit,
+  type ScriptUnit,
+} from './scriptMapping.ts';
+import {
+  bindStepsToExecution,
+  newExecutionId,
+  runWithRetry,
+  summarizeExecution,
+} from './agentExecution.ts';
+import { runFullQa } from './qaChecks.ts';
+import { diversifyScenes, extractVisualConcept, profileFor } from './designDirector.ts';
 
 function parseDurationPresetToSec(preset: DurationPreset): number | null {
   if (preset === 'Auto') return null;
@@ -413,6 +428,31 @@ export async function runMasterOrchestratorPlan(params: {
   });
   const activeSkill = selection.skill;
 
+  // Universal Video Director: primary skill + supporting skills when the
+  // topic genuinely needs a second capability (never all three blindly).
+  const multiSkill = selectSkillsForTopic({
+    skillId: params.skillId,
+    topic: params.topic,
+    srtOrNotes: params.srtOrNotes,
+  });
+  const directorSkillIds = [multiSkill.primary.id, ...multiSkill.supporting.map((s) => s.id)];
+
+  // Deterministic script units: one per SRT cue, else one per sentence.
+  // The model must map EVERY unit to exactly one scene (checked after).
+  const scriptUnits: ScriptUnit[] = buildScriptUnits({
+    srtOrNotes: params.srtOrNotes,
+    topic: params.topic,
+  });
+  const scriptUnitsBlock =
+    scriptUnits.length > 0
+      ? `SCRIPT UNITS — map EVERY unit below to exactly one scene, in order. Never drop, reorder, paraphrase away or invent a unit:\n${scriptUnits
+          .map(
+            (u) =>
+              `- [${u.id}] (${u.kind}${u.kind === 'srt' ? ` ${u.startSec}s-${u.endSec}s` : ''}) ${u.text}`,
+          )
+          .join('\n')}`
+      : 'No attached script/SRT — write the narration lines first, then one scene per line.';
+
   const durRes = resolveAutoDuration(params.duration || 'Auto', params.topic, params.srtOrNotes);
   const arRes = resolveAutoAspectRatio(params.aspectRatio || 'Auto', params.topic, activeSkill);
   const langRes = resolveAutoLanguage(params.language || 'Auto', params.uiLanguage, params.topic, params.srtOrNotes);
@@ -526,6 +566,10 @@ Return strictly valid JSON matching this schema:
       "arabicText": "Optional Arabic Ayah/Dua if religious topic",
       "referenceText": "Optional reference (e.g. সূরা ইবরাহীম, ১৪:৭) if religious/quote topic",
       "subtitleText": "Verbatim subtitle/caption line matching narration word-for-word (with [bracket] tags stripped)",
+      "sourceUnitId": "Script unit id from the brief (e.g. srt-2 or sen-3) — exactly one scene per unit",
+      "sourceText": "Verbatim script unit text this scene visualizes",
+      "requiredSkill": "Skill id for this scene — primary or a supporting skill when its capability is genuinely needed",
+      "visualConcept": "Subject + location + metaphor in a few words (e.g. 'lonely boy at dawn window, hope as first light')",
       "highlightedKeyword": "Single accent keyword if motion-graphics",
       "pose": "Pose table entry & movement if stickman-animation",
       "motionKeyframes": ["kf1: expression/pose change", "kf2: gesture/weight shift"],
@@ -555,7 +599,11 @@ DESIGN DIRECTOR RULES (mandatory):
 - onScreenText is a SHORT hook (max 6 words) and must NOT repeat the subtitle: add the key term, a number, a question, or the reference. subtitleText = the full narration sentence.
 - elements: max 2 per scene, small (size ≤ 0.15), never in the middle text band (the app places them in top/bottom slots).
 - sfx: max 2 per scene, timed to the text entrance (at 0.1–0.6s) and the key word.
-- Output ONLY compact JSON. visualPrompt max 160 characters.
+- Output ONLY compact JSON. visualPrompt: 250-500 characters per scene — subject, action, environment, props, composition, shot size, camera movement, lighting, visual style, character appearance, expression, animation, layer relationships, continuity. No filler words just to add length.
+- SCRIPT-TO-SCENE (mandatory): every script unit in the brief gets exactly one scene, in order, with matching "sourceUnitId" and verbatim "sourceText". Never drop, reorder, paraphrase away or invent narration. Long units are already split at natural visual beats.
+- MULTI-SKILL: primary skill "${activeSkill.id}". Supporting skills: ${multiSkill.supporting.length > 0 ? multiSkill.supporting.map((s) => s.id).join(', ') : 'none'}. Set each scene's "requiredSkill" to the skill that fits that scene; use a supporting skill only where its capability is genuinely needed. One skill's work must never break another skill's rules.
+- SEMANTIC DIVERSITY: each scene must show its narration through a DIFFERENT visual concept (different subject, action, location or metaphor — see "visualConcept"). Changing only colour, zoom, camera or SFX does not make a new scene.
+- CONTEXT & CONTINUITY: keep character appearance and outfit from characterBible identical in every scene; keep locations consistent; respect user corrections in the brief (e.g. "keep previous style", "use stickman for this section") on the right scenes only, without rebuilding unrelated scenes.
 Use ONLY valid IDs from BORNO MOTION AGENT — COMPLETE CATALOG above for camera, transition, textAnimation, fx, look, elements[].type, elements[].animation, and sfx[].type.
 Ensure the sum of scene durationSec approximates ${totalSec} seconds across ~${defaultScenesForSkill} scenes (and NEVER drop or truncate provided script/SRT lines).
 Keep target language text natural and accurately spelled (including Bengali যুক্তাক্ষর when writing Bengali).`;
@@ -571,7 +619,9 @@ Visual Assets Plan: ${avRes.resolvedAssets}
 Music & SFX Plan: ${avRes.resolvedMusic}
 Default Transition: ${avRes.resolvedTransition}
 Subtitles Enabled: ${avRes.resolvedSubtitles ? 'Yes' : 'No'}
-${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}` : ''}`;
+${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}` : ''}
+${scriptUnitsBlock}
+${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting.map((s) => `${s.id} (${s.nameBn})`).join(', ')} — ${multiSkill.reasonBn}` : ''}`;
 
   const { parsed, res } = await generateJsonWithRecovery<{
     skillId?: string;
@@ -696,6 +746,11 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
         ? { motionKeyframes: s.motionKeyframes }
         : {}),
       ...(s.audioCue ? { audioCue: s.audioCue } : {}),
+      // Script-to-scene fields from the model (validated + completed in the post-pass below).
+      ...(typeof s.sourceUnitId === 'string' && s.sourceUnitId ? { sourceUnitId: s.sourceUnitId } : {}),
+      ...(typeof s.sourceText === 'string' && s.sourceText ? { sourceText: s.sourceText } : {}),
+      ...(typeof s.requiredSkill === 'string' && s.requiredSkill ? { requiredSkill: s.requiredSkill } : {}),
+      ...(typeof s.visualConcept === 'string' && s.visualConcept ? { visualConcept: s.visualConcept } : {}),
     };
   });
 
@@ -717,6 +772,102 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
       }),
     }),
   );
+
+  // Script-to-scene post-pass: bind every scene to its script unit.
+  // Model-provided sourceUnitId wins when valid; otherwise match by text.
+  const unitById = new Map(scriptUnits.map((u) => [u.id, u]));
+  scenes = scenes.map((s) => {
+    let unit = s.sourceUnitId ? unitById.get(s.sourceUnitId) : undefined;
+    if (!unit) unit = matchSceneToUnit(s, scriptUnits);
+    return {
+      ...s,
+      sourceUnitId: unit?.id,
+      sourceText: unit?.text,
+      ...(unit?.kind === 'srt' ? { srtStartSec: unit.startSec, srtEndSec: unit.endSec } : {}),
+      requiredSkill: isKnownSkillId(s.requiredSkill) ? s.requiredSkill : finalSkill.id,
+      visualConcept: s.visualConcept || extractVisualConcept(s),
+    };
+  });
+
+  // Coverage + QA (pure, always run) — reported truthfully, never faked.
+  const scriptCoverage = checkScriptCoverage(
+    scriptUnits,
+    scenes.map((s) => ({
+      sceneId: s.id,
+      sourceUnitId: s.sourceUnitId,
+      narration: s.narration,
+      subtitleText: s.subtitleText,
+    })),
+  );
+  // Steps are 'done' ONLY because this generation call actually ran and
+  // produced the plan — bound to its execution id, provider, model, latency.
+  const planExecutionId = newExecutionId();
+  const stepRecords = bindStepsToExecution(parsed.steps ?? [], {
+    ok: true,
+    executionId: planExecutionId,
+    providerId: res.providerId,
+    providerName: res.providerName,
+    modelId: res.modelId,
+    latencyMs: res.latencyMs,
+  });
+  const executionSummary = summarizeExecution(stepRecords);
+  const qaReport = runFullQa({
+    scenes,
+    units: scriptUnits,
+    totalDurationSec: totalSec,
+    characterBibleNames: (parsed.characterBible || []).map((c) => c.name).filter(Boolean),
+    skillIds: directorSkillIds,
+    executionAllDone: executionSummary.allDone,
+  });
+
+  // Live QA agent review (best-effort, one extra call): the QA agent really
+  // runs and its verdict is recorded. A QA failure never hides the plan,
+  // and a failed QA call is reported as failed — never as passed.
+  try {
+    const qaReview = await runBuiltInAgentTask({
+      agent: 'qa',
+      prompt: `Review this video plan for production readiness. Scenes: ${scenes
+        .map(
+          (s, i) =>
+            `#${i + 1} ${s.id} (${s.durationSec}s) narration="${(s.narration || '').slice(0, 120)}" visualPrompt=${(s.visualPrompt || '').length} chars`,
+        )
+        .join(' | ')}. Coverage: ${scriptCoverage.mappedUnits}/${scriptCoverage.totalUnits} units mapped. Reply JSON only: {"verdict":"pass"|"fail","issues":["..."],"suggestions":["..."]}`,
+      jsonMode: true,
+      providerId: params.providerId,
+      modelId: params.modelId,
+      timeoutMs: 30000,
+    });
+    let verdict: 'pass' | 'fail' = 'fail';
+    let issues: string[] = [];
+    try {
+      const parsedQa = JSON.parse(qaReview.output) as { verdict?: string; issues?: unknown };
+      verdict = parsedQa.verdict === 'pass' ? 'pass' : 'fail';
+      issues = Array.isArray(parsedQa.issues) ? parsedQa.issues.map(String) : [];
+    } catch {
+      issues = ['QA agent reply was not valid JSON'];
+    }
+    qaReport.checks.push({
+      id: 'qa-agent-review',
+      name: 'QA agent review',
+      passed: verdict === 'pass',
+      detail:
+        verdict === 'pass'
+          ? `QA agent (${qaReview.providerName}/${qaReview.modelId}) approved the plan.`
+          : `QA agent issues: ${issues.join('; ') || 'unspecified'}`,
+    });
+  } catch (e) {
+    qaReport.checks.push({
+      id: 'qa-agent-review',
+      name: 'QA agent review',
+      passed: false,
+      detail: `QA agent চালানো যায়নি: ${e instanceof Error ? e.message : String(e)}`,
+    });
+  }
+  qaReport.failedIds = qaReport.checks.filter((c) => !c.passed).map((c) => c.id);
+  qaReport.passed = qaReport.failedIds.length === 0;
+  qaReport.summaryBn = qaReport.passed
+    ? 'সব QA যাচাই পাস করেছে।'
+    : `${qaReport.checks.length}টি যাচাইয়ের মধ্যে ${qaReport.failedIds.length}টি ব্যর্থ: ${qaReport.failedIds.join(', ')}।`;
 
   const isAutoProvider = !params.providerId || params.providerId.toLowerCase() === 'auto';
   const autoDecisions: AutoDecisionRecord[] = [
@@ -802,6 +953,7 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
       skillId: finalSkill.id,
       skillName: finalSkill.nameBn,
       skillReason: parsed.skillReason?.trim() || selection.autoReasonBn,
+      skillIds: directorSkillIds,
       resolvedVisualStyle: styleRes.style,
       resolvedMusicStyle: avRes.resolvedMusic,
       resolvedNarrationProvider: avRes.resolvedVoice,
@@ -816,14 +968,11 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
       ...(Array.isArray(parsed.posePlan) && parsed.posePlan.length > 0
         ? { posePlan: parsed.posePlan }
         : {}),
-      steps: (parsed.steps ?? []).map((st, idx) => ({
-        id: st.id || `step-${idx + 1}`,
-        agent: st.agent || 'orchestrator',
-        title: st.title,
-        description: st.description,
-        status: 'done',
-      })),
+      steps: stepRecords,
       proposedScenes: scenes,
+      scriptCoverage,
+      qaReport,
+      agentExecution: executionSummary,
     },
     providerId: res.providerId,
     providerName: res.providerName,
@@ -832,6 +981,83 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
     failoverAttempted: res.failoverAttempted,
     attempts: res.attempts,
   };
+}
+
+/**
+ * Execute ONE plan step for real via its specialist agent (individual call,
+ * bounded retry). Used by POST /api/agent/step and by any client that wants
+ * a step re-run honestly. The returned record is 'done' only when the agent
+ * actually returned output; failures carry the real error and attempt count.
+ */
+export async function runAgentStep(params: {
+  stepId: string;
+  agent: AgentRole;
+  title: string;
+  description: string;
+  taskContext: string;
+  providerId?: string;
+  modelId?: string;
+}): Promise<{
+  record: import('./agentExecution.ts').AgentStepRecord;
+  output: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  latencyMs: number;
+  failoverAttempted: boolean;
+  attempts: import('../src/types/bornomotion.ts').AgentAttemptDiagnostic[];
+}> {
+  const executionId = newExecutionId();
+  const startedAt = Date.now();
+  const prompt = `Task step: ${params.title}\n${params.description}\n\nProduction context:\n${params.taskContext.slice(0, 8000)}`;
+  try {
+    const { value: res, attempts } = await runWithRetry(
+      () =>
+        runBuiltInAgentTask({
+          agent: params.agent,
+          prompt,
+          providerId: params.providerId,
+          modelId: params.modelId,
+        }),
+      3,
+    );
+    return {
+      record: {
+        id: params.stepId,
+        agent: params.agent,
+        title: params.title,
+        description: params.description,
+        status: 'done',
+        executionId,
+        providerId: res.providerId,
+        providerName: res.providerName,
+        modelId: res.modelId,
+        latencyMs: res.latencyMs,
+        outputRef: 'agent-output',
+      },
+      output: res.output,
+      providerId: res.providerId,
+      providerName: res.providerName,
+      modelId: res.modelId,
+      latencyMs: res.latencyMs,
+      failoverAttempted: res.failoverAttempted,
+      attempts: res.attempts,
+    };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    throw Object.assign(new Error(message), {
+      stepRecord: {
+        id: params.stepId,
+        agent: params.agent,
+        title: params.title,
+        description: params.description,
+        status: 'failed' as const,
+        executionId,
+        latencyMs: Date.now() - startedAt,
+        error: message,
+      },
+    });
+  }
 }
 
 export async function runTargetedProjectEdit(params: {
