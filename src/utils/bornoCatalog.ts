@@ -23,7 +23,7 @@ export const SFX_TYPES = [
   'dun_dun_dun', 'rimshot', 'censor_beep', 'tape_stop', 'record_rewind', 'balloon_pop', 'cork_pop', 'glass_break', 'slap_whack', 'punch_hit',
   'ufo_wobble', 'laser_pew', 'level_up', 'power_up', 'game_over', 'ka_ching', 'awkward_crickets', 'orchestral_hit', 'braam', 'sub_drop',
   'bass_drop', 'pitch_dive', 'suspense_sting', 'dramatic_hit', 'zip_zoom', 'sword_swish', 'camera_flash_click', 'ui_pop', 'ui_swipe', 'toggle_switch',
-  'typing_burst', 'custom',
+  'typing_burst', 'bead', 'air', 'leaf', 'wood', 'hush', 'custom',
 ] as const;
 
 export type SfxCatalogId = (typeof SFX_TYPES)[number];
@@ -49,7 +49,7 @@ export const SFX_LABELS: Record<string, string> = {
   ka_ching: 'ক্যাশের শব্দ', awkward_crickets: 'অস্বস্তির ঝিঁঝিঁ', orchestral_hit: 'অর্কেস্ট্রা আঘাত', braam: 'ব্রাম', sub_drop: 'সাব ড্রপ',
   bass_drop: 'বেস ড্রপ', pitch_dive: 'পিচ ডাইভ', suspense_sting: 'সাসপেন্স স্টিং', dramatic_hit: 'নাটকীয় আঘাত', zip_zoom: 'জিপ জুম',
   sword_swish: 'তলোয়ার সোয়াশ', camera_flash_click: 'ক্যামেরা ফ্ল্যাশ ক্লিক', ui_pop: 'ইউআই পপ', ui_swipe: 'ইউআই সোয়াইপ', toggle_switch: 'টগল সুইচ',
-  typing_burst: 'টাইপিং ঝটকা', custom: 'কাস্টম সাউন্ড (এখনো নয়)',
+  typing_burst: 'টাইপিং ঝটকা', bead: 'পুঁতির টিক', air: 'বাতাসের হুশ', leaf: 'পাতার শিরশির', wood: 'কাঠের টোকা', hush: 'নিচু শান্ত দম', custom: 'কাস্টম সাউন্ড (এখনো নয়)',
 };
 
 export const SFX_BEDS = new Set<string>([
@@ -81,6 +81,7 @@ export const EL_TYPES = [
   'play_button', 'typing_dots', 'thumbs_up', 'trophy', 'medal', 'crown', 'rocket', 'fire_icon', 'lightning_bolt', 'magnifier',
   'coin_stack', 'map_pin', 'world_dots_map', 'chat_messages', 'notification_popup', 'phone_frame', 'browser_window', 'laptop_frame', 'polaroid_frame', 'film_strip',
   'split_screen_frame', 'stick_figure', 'face_smile', 'face_shock', 'face_think', 'face_cry', 'dots_counter',
+  'hand_open', 'hammer', 'pen', 'sparkle', 'arrow_up', 'ripple_rings',
 ] as const;
 
 export type ElementCatalogId = (typeof EL_TYPES)[number];
@@ -111,7 +112,7 @@ export const EL_LABELS: Record<string, string> = {
   coin_stack: 'মুদ্রার স্তূপ', map_pin: 'মানচিত্রের পিন', world_dots_map: 'বিশ্বের বিন্দু মানচিত্র', chat_messages: 'চ্যাট বার্তা', notification_popup: 'নোটিফিকেশন পপআপ',
   phone_frame: 'ফোনের ফ্রেম', browser_window: 'ব্রাউজার উইন্ডো', laptop_frame: 'ল্যাপটপ ফ্রেম', polaroid_frame: 'পোলারয়েড ফ্রেম', film_strip: 'ফিল্ম স্ট্রিপ',
   split_screen_frame: 'বিভক্ত পর্দার ফ্রেম', stick_figure: 'স্টিক ফিগার', face_smile: 'হাসি মুখ', face_shock: 'অবাক মুখ', face_think: 'ভাবনা মুখ',
-  face_cry: 'কান্নার মুখ', dots_counter: 'বিন্দু কাউন্টার',
+  face_cry: 'কান্নার মুখ', dots_counter: 'বিন্দু কাউন্টার', hand_open: 'খোলা হাত', hammer: 'হাতুড়ি', pen: 'কলম', sparkle: 'ঝিলিক তারা', arrow_up: 'উর্ধ্বমুখী তীর', ripple_rings: 'তরঙ্গের বলয়',
 };
 
 export const FX_TYPES = [
@@ -177,7 +178,8 @@ export const TRANSITIONS = [
   'arch_reveal', 'cube_turn', 'luma_fade', 'liquid_morph', 'shape_morph_wipe', 'zoom_through', 'match_cut_circle', 'swipe_blur', 'speed_ramp_cut', 'strobe_flash',
   'rgb_split_cut', 'film_burn_wipe', 'paper_tear', 'sticker_peel', 'fold_over', 'flip_3d', 'glass_shatter', 'doodle_wipe', 'brush_stroke_wipe', 'shape_stack',
   'elastic_push', 'element_zoom_fill', 'big_word_wipe', 'countdown_cut', 'cartoon_pop_burst', 'camera_flash', 'vhs_rewind', 'tv_static_change', 'page_peel', 'hyperlapse_zoom',
-  'pattern_dissolve', 'fade_to_black',
+  'pattern_dissolve', 'fade_to_black', 'ripple_dissolve', 'gold_flash_then_fade', 'slow_crossfade', 'slide_left_fade',
+  'ripple_dissolve', 'gold_flash_then_fade', 'slow_crossfade', 'slide_left_fade',
 ] as const;
 
 export type TransitionCatalogId = (typeof TRANSITIONS)[number];
@@ -198,7 +200,7 @@ export const TRANSITION_LABELS: Record<string, string> = {
   brush_stroke_wipe: 'ব্রাশ স্ট্রোক ওয়াইপ', shape_stack: 'আকৃতি স্তূপ', elastic_push: 'ইলাস্টিক ঠেলা', element_zoom_fill: 'এলিমেন্ট জুম ভরাট',
   big_word_wipe: 'বড় শব্দ ওয়াইপ', countdown_cut: 'কাউন্টডাউন কাট', cartoon_pop_burst: 'কার্টুন পপ বিস্ফোরণ', camera_flash: 'ক্যামেরা ফ্ল্যাশ',
   vhs_rewind: 'ভিএইচএস রিওয়াইন্ড', tv_static_change: 'টিভি স্ট্যাটিক বদল', page_peel: 'পাতা খোসা', hyperlapse_zoom: 'হাইপারল্যাপস জুম',
-  pattern_dissolve: 'প্যাটার্ন ডিজলভ', fade_to_black: 'ফেড টু ব্ল্যাক',
+  pattern_dissolve: 'প্যাটার্ন ডিজলভ', fade_to_black: 'ফেড টু ব্ল্যাক', ripple_dissolve: 'তরঙ্গ ডিজলভ', gold_flash_then_fade: 'সোনালি ঝলক ফেড', slow_crossfade: 'ধীর ক্রস-ফেড', slide_left_fade: 'বামে স্লাইড ফেড',
 };
 
 export const TEXT_ANIMS = [
@@ -209,7 +211,7 @@ export const TEXT_ANIMS = [
   'odometer_roll', 'split_flap', 'redact_reveal', 'highlighter_marker', 'caret_type', 'elastic_stretch', 'text_slices', 'marquee_loop', 'liquid_morph_text', 'extrude_3d_text',
   'spotlight_text', 'word_slam_stack', 'slide_right', 'slide_right_bounce', 'title_in_out', 'jello', 'tada', 'flipX', 'skewIn', 'fadeDown',
   'rotIn', 'slide_left', 'drop_in', 'float', 'spin_in', 'swing', 'wobble', 'rubber_band', 'zoom_out_fade', 'wipe_left',
-  'wipe_right',
+  'wipe_right', 'gradient_shimmer', 'gradient_keyword',
 ] as const;
 
 export type TextAnimCatalogId = (typeof TEXT_ANIMS)[number];
@@ -232,7 +234,7 @@ export const TEXT_ANIM_LABELS: Record<string, string> = {
   tada: 'তাদা উল্লাস', flipX: 'X-অক্ষে উল্টানো', skewIn: 'বেঁকে আসা', fadeDown: 'উপর থেকে ফেড',
   rotIn: 'ঘুরে আসা', slide_left: 'বাম থেকে স্লাইড', drop_in: 'উপর থেকে পড়ে আসা', float: 'ভাসা',
   spin_in: 'ঘুরে আসা', swing: 'দোলা', wobble: 'টলমল', rubber_band: 'রাবার ব্যান্ড',
-  zoom_out_fade: 'জুম-আউট ফেড', wipe_left: 'বাম থেকে মুছে আসা', wipe_right: 'ডান থেকে মুছে আসা',
+  zoom_out_fade: 'জুম-আউট ফেড', wipe_left: 'বাম থেকে মুছে আসা', wipe_right: 'ডান থেকে মুছে আসা', gradient_shimmer: 'গ্রেডিয়েন্ট ঝলক', gradient_keyword: 'গ্রেডিয়েন্ট কীওয়ার্ড',
 };
 
 export const EL_ANIMS = [
@@ -379,6 +381,7 @@ export function normalizeTextAnimId(raw: string | undefined | null): TextAnimCat
     'zoom-out': 'zoom_out_fade',
     zoom_out: 'zoom_out_fade',
     'title-in-out': 'title_in_out',
+    line_mask_reveal: 'mask_reveal',
   };
   if (aliasMap[lower]) return aliasMap[lower];
   const underscored = lower.replace(/-/g, '_') as TextAnimCatalogId;

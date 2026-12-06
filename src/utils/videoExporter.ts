@@ -413,6 +413,30 @@ function drawProceduralFx(
       ctx.fillRect(-7 * u, -4 * u, 14 * u, 8 * u);
       ctx.restore();
     }
+  } else if (fxName === 'stars') {
+    // Spec "আপনার হাত" starfield: twinkling stars, every 5th star gold.
+    for (let k = 0; k < 46; k++) {
+      const x = rnd() * W;
+      const y = rnd() * H;
+      const tw = 0.35 + 0.65 * Math.abs(Math.sin(t * 2 + k * 1.7));
+      const gold = k % 5 === 4;
+      ctx.fillStyle = gold
+        ? hexToRgba('#D9A82E', tw * 0.9 * intensity)
+        : `rgba(255,255,255,${tw * 0.75 * intensity})`;
+      ctx.beginPath();
+      ctx.arc(x, y, (1.5 + (k % 3)) * u, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (fxName === 'ripples') {
+    // Spec ripple rings: expanding rings from the centre, staggered.
+    for (let k = 0; k < 3; k++) {
+      const pk = ((t * 0.45 + k / 3) % 1);
+      ctx.strokeStyle = hexToRgba(accent, (1 - pk) * 0.6 * intensity);
+      ctx.lineWidth = 3 * u;
+      ctx.beginPath();
+      ctx.arc(W / 2, H / 2, (0.12 + pk * 0.45) * Math.min(W, H), 0, Math.PI * 2);
+      ctx.stroke();
+    }
   } else {
     // Stars, sparkles, bokeh, fireflies, dust, embers, aurora, particles_burst, etc.
     const count = fxName === 'bokeh' ? 18 : 36;
@@ -574,6 +598,99 @@ function drawSceneElements(
       ctx.moveTo(0, -r * 0.25);
       ctx.lineTo(r * 0.42, -r * 0.15);
       ctx.stroke();
+    } else if (ty === 'hand_open') {
+      // Spec "আপনার হাত": open palm (rounded rect) + 4 fingers + thumb.
+      roundRect(ctx, -r * 0.55, -r * 0.1, r * 1.1, r * 0.95, r * 0.28);
+      ctx.fill();
+      const fingerH = [0.72, 0.88, 0.82, 0.58];
+      for (let f = 0; f < 4; f++) {
+        roundRect(ctx, -r * 0.55 + f * r * 0.29, -r * 0.1 - fingerH[f] * r, r * 0.23, fingerH[f] * r, r * 0.11);
+        ctx.fill();
+      }
+      ctx.save();
+      ctx.translate(-r * 0.55, r * 0.3);
+      ctx.rotate(-0.6);
+      roundRect(ctx, 0, -r * 0.12, r * 0.55, r * 0.24, r * 0.12);
+      ctx.fill();
+      ctx.restore();
+    } else if (ty === 'hands_dua') {
+      // Spec: two cupped hands + a small sparkle above.
+      ctx.beginPath();
+      ctx.arc(-r * 0.34, -r * 0.15, r * 0.48, Math.PI * 0.1, Math.PI * 0.95);
+      ctx.arc(-r * 0.05, r * 0.45, r * 0.42, Math.PI * 0.7, Math.PI * 1.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(r * 0.34, -r * 0.15, r * 0.48, Math.PI * 0.05, Math.PI * 0.9);
+      ctx.arc(r * 0.05, r * 0.45, r * 0.42, Math.PI * 1.5, Math.PI * 0.3, true);
+      ctx.closePath();
+      ctx.fill();
+      drawStarPath(ctx, 0, -r * 0.78, r * 0.26, 4);
+      ctx.fill();
+    } else if (ty === 'book') {
+      // Spec: open book — two page quads + centre spine.
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.28);
+      ctx.quadraticCurveTo(-r * 0.45, -r * 0.5, -r * 0.78, -r * 0.38);
+      ctx.lineTo(-r * 0.78, r * 0.42);
+      ctx.quadraticCurveTo(-r * 0.45, r * 0.3, 0, r * 0.42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.28);
+      ctx.quadraticCurveTo(r * 0.45, -r * 0.5, r * 0.78, -r * 0.38);
+      ctx.lineTo(r * 0.78, r * 0.42);
+      ctx.quadraticCurveTo(r * 0.45, r * 0.3, 0, r * 0.42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.28);
+      ctx.lineTo(0, r * 0.42);
+      ctx.stroke();
+    } else if (ty === 'hammer') {
+      // Spec: hammer head + angled handle.
+      roundRect(ctx, -r * 0.55, -r * 0.78, r * 1.1, r * 0.44, r * 0.12);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(r * 0.18, -r * 0.34);
+      ctx.rotate(0.42);
+      roundRect(ctx, -r * 0.11, 0, r * 0.22, r * 1.05, r * 0.11);
+      ctx.fill();
+      ctx.restore();
+    } else if (ty === 'pen') {
+      // Spec: diagonal pen nib.
+      ctx.beginPath();
+      ctx.moveTo(r * 0.55, -r * 0.75);
+      ctx.lineTo(r * 0.78, -r * 0.52);
+      ctx.lineTo(-r * 0.32, r * 0.72);
+      ctx.lineTo(-r * 0.58, r * 0.78);
+      ctx.lineTo(-r * 0.52, r * 0.52);
+      ctx.closePath();
+      ctx.fill();
+    } else if (ty === 'sparkle') {
+      // Spec: 4-point sparkle star.
+      drawStarPath(ctx, 0, 0, r, 4);
+      ctx.fill();
+    } else if (ty === 'arrow_up') {
+      // Spec: upward arrow — shaft + triangular head.
+      ctx.fillRect(-r * 0.16, -r * 0.1, r * 0.32, r * 0.85);
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.9);
+      ctx.lineTo(r * 0.55, -r * 0.15);
+      ctx.lineTo(-r * 0.55, -r * 0.15);
+      ctx.closePath();
+      ctx.fill();
+    } else if (ty === 'ripple_rings') {
+      // Spec: 3 expanding rings from the centre, staggered, fading out.
+      for (let k = 0; k < 3; k++) {
+        const pk = ((e * 0.7 + k / 3) % 1);
+        ctx.save();
+        ctx.globalAlpha = clamp(al, 0, 1) * (1 - pk) * 0.7;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (0.25 + pk * 0.95), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
     } else if (el.text || el.label) {
       roundRect(ctx, -r * 1.3, -r * 0.45, r * 2.6, r * 0.9, r * 0.22);
       ctx.stroke();
@@ -688,6 +805,32 @@ function drawAnimatedSceneText(
       return;
     }
     const ly = idx * lineH;
+    if (anim === 'gradient_shimmer' || anim === 'gradient_keyword') {
+      // Spec "আপনার হাত": animated gold gradient on the text (shimmer) or on
+      // the highlighted keyword only. Word-based — never character-split.
+      const lw = ctx.measureText(line).width;
+      const sweep = Math.sin(localTime * 1.6) * 0.5 + 0.5; // 0..1 shimmer position
+      const gold = visual.secondaryGoldColor || '#E5B84B';
+      const goldSoft = '#F0D283';
+      const g = ctx.createLinearGradient(-lw / 2, 0, lw / 2, 0);
+      g.addColorStop(0, gold);
+      g.addColorStop(Math.max(0.05, Math.min(0.95, sweep)), goldSoft);
+      g.addColorStop(1, gold);
+      const words = line.split(/(\s+)/);
+      let cursorX = -lw / 2;
+      ctx.save();
+      ctx.textAlign = 'left';
+      for (const w of words) {
+        const ww = ctx.measureText(w).width;
+        const isKey = !!scene.highlightedKeyword && w.trim() === scene.highlightedKeyword.trim();
+        ctx.fillStyle =
+          anim === 'gradient_shimmer' || isKey ? g : visual.textColor || '#ECFDF5';
+        ctx.fillText(w, cursorX, ly);
+        cursorX += ww;
+      }
+      ctx.restore();
+      return;
+    }
     if (anim === 'highlight_sweep' || anim === 'highlighter_marker') {
       const lw = ctx.measureText(line).width;
       ctx.save();
@@ -1096,7 +1239,8 @@ export function renderSceneFrameToCanvas(
   }
 
   const tr = normalizeTransitionId(activeScene.transition);
-  const TR_DUR = 0.65;
+  // Spec "আপনার হাত": slow_crossfade takes longer (1.2s) than the standard 0.65s.
+  const TR_DUR = tr === 'slow_crossfade' ? 1.2 : 0.65;
 
   if (activeIdx > 0 && localTime < TR_DUR && tr !== 'cut') {
     const prevScene = scenes[activeIdx - 1];
@@ -1187,8 +1331,38 @@ export function renderSceneFrameToCanvas(
       } else {
         drawSingleScene(ctx, project, activeScene, activeIdx, localTime, width, height, (q - 0.5) * 2);
       }
+    } else if (tr === 'slide_left_fade') {
+      // Spec: slide left + crossfade together.
+      ctx.save();
+      ctx.translate(-q * width, 0);
+      drawSingleScene(ctx, project, prevScene, activeIdx - 1, prevDur, width, height, 1 - q);
+      ctx.restore();
+      ctx.save();
+      ctx.translate((1 - q) * width, 0);
+      drawSingleScene(ctx, project, activeScene, activeIdx, localTime, width, height, q);
+      ctx.restore();
+    } else if (tr === 'ripple_dissolve') {
+      // Spec: crossfade + an expanding gold ring.
+      drawSingleScene(ctx, project, prevScene, activeIdx - 1, prevDur, width, height, 1);
+      drawSingleScene(ctx, project, activeScene, activeIdx, localTime, width, height, q);
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(visual.secondaryGoldColor || '#E5B84B', (1 - q) * 0.7);
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(width / 2, height / 2, Math.max(1, q * Math.hypot(width, height) * 0.55), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (tr === 'gold_flash_then_fade') {
+      // Spec: crossfade + a gold flash peaking mid-transition.
+      drawSingleScene(ctx, project, prevScene, activeIdx - 1, prevDur, width, height, 1 - q);
+      drawSingleScene(ctx, project, activeScene, activeIdx, localTime, width, height, q);
+      ctx.save();
+      ctx.globalAlpha = Math.sin(q * Math.PI) * 0.55;
+      ctx.fillStyle = visual.secondaryGoldColor || '#E5B84B';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
     } else {
-      // fade, dissolve, zoom, spin, etc.
+      // fade, dissolve, zoom, spin, etc. (slow_crossfade also lands here, with TR_DUR 1.2s)
       drawSingleScene(ctx, project, prevScene, activeIdx - 1, prevDur, width, height, 1);
       drawSingleScene(ctx, project, activeScene, activeIdx, localTime, width, height, q);
     }
