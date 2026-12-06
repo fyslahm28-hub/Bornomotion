@@ -236,6 +236,9 @@ export interface SceneItem {
   transition: string;
   textAnimation?: string;
   captionAnimation?: string;
+  /** Fix 6: প্রিভিউ এডিট ওভারলে থেকে মূল লেখার Y অবস্থান (0–1) ও ফন্ট স্কেল। */
+  textY?: number;
+  fontScale?: number;
   fx?: string;
   effects?: string[];
   fxIntensity?: number;
@@ -406,6 +409,7 @@ export type ErrorClassification =
   | '429_rate_limit'
   | '401_403_auth'
   | '402_quota'
+  | 'permission_denied'
   | '5xx_server'
   | 'timeout'
   | 'network'
@@ -455,6 +459,8 @@ export interface AgentErrorDiagnostics {
   errorCategory: ErrorClassification;
   httpStatus?: number;
   message: string;
+  /** Fix 9: বাংলায় করণীয় নির্দেশনা — সার্ভার এরর বডিতে { error, hintBn } হিসেবেও যায়। */
+  hintBn?: string;
   failoverAttempted: boolean;
   compatibleProviderAvailable: boolean;
   compatibleProvidersCount: number;
