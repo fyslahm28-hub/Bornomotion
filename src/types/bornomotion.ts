@@ -660,6 +660,8 @@ export interface AgentTaskPlan {
     duplicatedUnitIds: string[];
     complete: boolean;
   };
+  /** Script Engine review report (server/scriptEngine.ts) — genre, scores, issues. */
+  scriptReview?: unknown;
   /** Agent-side QA report (server/qaChecks.ts) — never claims a failed check passed. */
   qaReport?: {
     passed: boolean;

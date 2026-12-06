@@ -39,6 +39,7 @@ import {
   type AgentRequiredCapability,
 } from './providerManager.ts';
 import { generateJsonWithRecovery } from './jsonRecovery.ts';
+import { detectGenre, buildScriptDirective, reviewAndRevise, lintScript } from './scriptEngine.ts';
 import { layoutElements, dedupeScreenText } from '../src/utils/sceneLayout.ts';
 import type { AgentAttemptDiagnostic, AgentRole } from '../src/types/bornomotion.ts';
 import {
@@ -537,10 +538,14 @@ export async function runMasterOrchestratorPlan(params: {
     themeRes.theme === 'Emotional' ||
     /islam|quran|hadith|dua|allah|prayer|নবী|কুরআন|দোয়া|ইসলাম|নামাজ|হাদিস/i.test(params.topic);
 
+  const scriptGenre = detectGenre(params.topic, params.srtOrNotes || '');
+  const scriptDirective = buildScriptDirective(scriptGenre, langRes.language, totalSec);
+
   const systemInstruction = `You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, Audio, and QA sub-agents.
 
 ${buildSkillPromptFence(activeSkill)}
 
+${scriptDirective}
 ${recipePromptBlock()}
 
 ${overrideInstruction}
@@ -566,7 +571,7 @@ Return strictly valid JSON matching this schema:
       "slots": { "headline": "real on-screen copy for this scene" },
       "title": "Scene title",
       "durationSec": 5,
-      "narration": "Voiceover/narration line in ${langRes.language}",
+      "narration": "Spoken dialogue/story line the viewer hears — never instructions, never a list of steps, never how-to. Example comedy voice to imitate (never copy the words): \"আরে ভাই, জিপিএস বলছে ডানে যাও — ডানে তো নদী!\"",
       "onScreenText": "Concise on-screen display text obeying ACTIVE SKILL rules",
       "arabicText": "Optional Arabic Ayah/Dua if religious topic",
       "referenceText": "Optional reference (e.g. সূরা ইবরাহীম, ১৪:৭) if religious/quote topic",
@@ -657,6 +662,31 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   const modelPickedSkill =
     selection.mode === 'auto' && parsed.skillId ? getSkillById(parsed.skillId) : undefined;
   const finalSkill = modelPickedSkill || activeSkill;
+
+  // Script Engine: genre-aware review + bounded revision of the generated
+  // script. Never runs when the user supplied their own script/SRT.
+  let scriptReview: unknown = undefined;
+  if (!params.srtOrNotes?.trim() && Array.isArray(parsed.proposedScenes) && parsed.proposedScenes.length > 0) {
+    const reviewed = await reviewAndRevise({
+      scenes: parsed.proposedScenes,
+      genre: scriptGenre,
+      language: langRes.language,
+      topic: params.topic,
+      maxRounds: 2,
+      call: async ({ system, prompt }) =>
+        (await executeAgentAIRequest({
+          agentRole: 'qa',
+          requiredCapabilities: ['text', 'jsonOutput'],
+          systemInstruction: system,
+          prompt,
+          jsonMode: true,
+          preferredProviderId: params.providerId,
+          preferredModelId: params.modelId,
+        })).text,
+    });
+    parsed.proposedScenes = reviewed.scenes;   // narration/subtitle বদলায়, visual ফিল্ড অক্ষত
+    scriptReview = { genre: scriptGenre, ...reviewed.report };
+  }
 
   const taskId = `task-${Date.now().toString(36)}`;
   const rawScenes = parsed.proposedScenes ?? [];
@@ -983,6 +1013,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
       steps: stepRecords,
       proposedScenes: scenes,
       scriptCoverage,
+      scriptReview,
       qaReport,
       agentExecution: executionSummary,
     },
@@ -1383,7 +1414,7 @@ export async function runBuiltInAgentTask(params: {
     research:
       'You are the BornoMotion Research Agent. Provide accurate, structured facts, hooks, audience insights, and concise talking points.',
     script:
-      'You are the BornoMotion Script Agent. Write engaging, natural voiceover scripts and punchy on-screen copy with accurate Bengali/English spelling.',
+      'You are the BornoMotion Script Agent. Write engaging, natural voiceover scripts and punchy on-screen copy with accurate Bengali/English spelling. Produce the script itself — never lecture the user about how to make a video, never list steps the viewer needs.',
     storyboard:
       'You are the BornoMotion Storyboard Agent. Break concepts into timed visual scenes with camera moves, transitions, and on-screen beats.',
     coding:
