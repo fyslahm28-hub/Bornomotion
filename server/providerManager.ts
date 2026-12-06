@@ -121,6 +121,12 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'gemini-4-carbon',
     'gemini-4-argon',
   ],
+  freemodel: [
+    'freemodel/auto',
+    'llama-3.3-70b-instruct',
+    'deepseek-v3',
+    'qwen-2.5-72b-instruct',
+  ],
   openrouter: [
     'google/gemini-2.5-flash',
     'deepseek/deepseek-chat-v3-0324:free',
@@ -128,6 +134,7 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'qwen/qwen-2.5-72b-instruct',
     'anthropic/claude-3.5-sonnet',
   ],
+  llmsrelay: ['gpt-4o-mini', 'llama-3.3-70b-instruct', 'deepseek-chat'],
   groq: [
     'llama-3.3-70b-versatile',
     'llama-3.1-8b-instant',
@@ -157,6 +164,8 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'claude-3-5-sonnet-latest',
     'claude-3-5-haiku-latest',
   ],
+  zai: ['glm-4.5', 'glm-4-plus', 'glm-4-flash'],
+  dahl: ['default'],
   xai: ['grok-2-latest', 'grok-3-beta', 'grok-3-mini-beta'],
   perplexity: ['sonar-pro', 'sonar', 'sonar-reasoning-pro'],
   nvidia: [
@@ -183,6 +192,10 @@ export function detectProviderFromApiKey(
       ? preferredProviderId.trim()
       : undefined;
 
+  // If the user explicitly selected a provider in the dropdown, always respect it
+  if (explicit) return explicit;
+
+  if (/^fm_(live_|test_)?[0-9A-Za-z_-]{6,}/i.test(trimmed)) return 'freemodel';
   if (/^AIza[0-9A-Za-z_-]{20,}/.test(trimmed)) return 'gemini-server';
   if (/^sk-or-v1-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'openrouter';
   if (/^gsk_[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'groq';
@@ -194,10 +207,32 @@ export function detectProviderFromApiKey(
   if (/^pplx-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'perplexity';
   if (/^r8_[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'replicate';
   if (/^hf_[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'huggingface';
-
-  if (explicit) return explicit;
   if (/^sk-[0-9A-Za-z_-]{20,}/.test(trimmed)) return 'deepseek';
   return 'openrouter';
+}
+
+export function formatHumanReadableConnectError(
+  providerName: string,
+  errClass: ErrorClassification,
+  rawMessage: string,
+): string {
+  const cleaned = redactSecretsFromText(rawMessage).trim();
+  if (errClass === '401_403_auth') {
+    return `${providerName} API Key সঠিক নয় বা অনুমোদিত নয় (Invalid API Key / HTTP 401-403) — ${cleaned}`;
+  }
+  if (errClass === '429_rate_limit') {
+    return `${providerName} রেট লিমিট অতিক্রম করেছে (Rate limit exceeded / HTTP 429) — ${cleaned}`;
+  }
+  if (errClass === '402_quota') {
+    return `${providerName} কোটা বা ব্যালেন্স শেষ হয়েছে (Quota / Billing exceeded / HTTP 402) — ${cleaned}`;
+  }
+  if (errClass === 'timeout') {
+    return `${providerName} সার্ভার রেসপন্স করতে বেশি সময় নিচ্ছে (Connection timed out) — ${cleaned}`;
+  }
+  if (errClass === '5xx_server') {
+    return `${providerName} সার্ভার সাময়িকভাবে ডাউন আছে (Provider server error 5xx) — ${cleaned}`;
+  }
+  return `${providerName} সার্ভারে সংযোগ করা যায়নি (Network / Provider unreachable) — ${cleaned}`;
 }
 
 export function isNonGenerationModelId(modelId: string): boolean {
@@ -936,12 +971,13 @@ export async function connectAndVerifyProviderKey(params: {
     const status = (discErr as { statusCode?: number }).statusCode ?? 0;
     const errClass = classifyHttpError(status, msg);
     if (errClass === '401_403_auth') {
+      const formattedErr = formatHumanReadableConnectError(provider.name, errClass, msg);
       const latest = loadStore();
       const targetProvider = latest.providers.find((p) => p.id === provider.id);
       if (targetProvider) {
         targetProvider.health = 'error';
         targetProvider.lastCheckedAt = new Date().toISOString();
-        targetProvider.lastError = msg;
+        targetProvider.lastError = formattedErr;
         targetProvider.lastErrorClass = errClass;
       }
       if (keyId) {
@@ -950,7 +986,7 @@ export async function connectAndVerifyProviderKey(params: {
         );
         if (keyRecord) {
           keyRecord.status = 'auth_error';
-          keyRecord.lastError = msg;
+          keyRecord.lastError = formattedErr;
           keyRecord.lastUsedAt = new Date().toISOString();
         }
       }
@@ -966,7 +1002,7 @@ export async function connectAndVerifyProviderKey(params: {
         discoveredModels: provider.availableModels,
         discoveryMethod: 'verified_catalog',
         capabilities: provider.capabilities,
-        error: msg,
+        error: formattedErr,
         errorClass: errClass,
       };
     }
@@ -1061,12 +1097,17 @@ export async function connectAndVerifyProviderKey(params: {
   }
 
   // Verification failed: preserve saved key securely, do NOT mark provider Ready, store actual error
+  const formattedFailMsg = formatHumanReadableConnectError(
+    provider.name,
+    lastErrorClass,
+    lastErrorMsg,
+  );
   const failStore = loadStore();
   const failProvider = failStore.providers.find((p) => p.id === provider.id);
   if (failProvider) {
     failProvider.health = 'error';
     failProvider.lastCheckedAt = new Date().toISOString();
-    failProvider.lastError = lastErrorMsg;
+    failProvider.lastError = formattedFailMsg;
     failProvider.lastErrorClass = lastErrorClass;
   }
   if (keyId) {
@@ -1080,7 +1121,7 @@ export async function connectAndVerifyProviderKey(params: {
           : lastErrorClass === '402_quota'
           ? 'quota_exceeded'
           : 'auth_error';
-      keyRecord.lastError = lastErrorMsg;
+      keyRecord.lastError = formattedFailMsg;
       keyRecord.lastUsedAt = new Date().toISOString();
     }
   }
@@ -1097,7 +1138,7 @@ export async function connectAndVerifyProviderKey(params: {
     discoveredModels,
     discoveryMethod,
     capabilities: refreshedProvider.capabilities,
-    error: lastErrorMsg,
+    error: formattedFailMsg,
     errorClass: lastErrorClass,
   };
 }

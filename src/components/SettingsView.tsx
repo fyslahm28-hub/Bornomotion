@@ -99,8 +99,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [quickConnecting, setQuickConnecting] = useState(false);
   const [quickConnectStatus, setQuickConnectStatus] = useState<{
     ok: boolean;
+    loading?: boolean;
     message: string;
   } | null>(null);
+  const quickKeyInputRef = React.useRef<HTMLInputElement | null>(null);
+  const providerKeyInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
+  const elKeyInputRef = React.useRef<HTMLInputElement | null>(null);
+  const ctKeyInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const [providerDrafts, setProviderDrafts] = useState<
     Record<string, { baseUrl?: string }>
@@ -161,9 +166,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onLanguageChanged(patch.uiLanguage);
       return;
     }
-    const res = await fetch('/api/settings', {
+    const appCheckHeaders = await getAppCheckHeaders();
+    const res = await fetch(resolveApiUrl('/api/settings'), {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify(patch),
     });
     const data = await res.json();
@@ -171,9 +177,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const updateProvider = async (id: string, patch: Partial<ProviderConfig>) => {
-    const res = await fetch(`/api/providers/${id}`, {
+    const appCheckHeaders = await getAppCheckHeaders();
+    const res = await fetch(resolveApiUrl(`/api/providers/${id}`), {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify(patch),
     });
     const data = await res.json();
@@ -181,16 +188,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     else if (data.error) setProviderMsg((m) => ({ ...m, [id]: data.error }));
   };
 
-  const handleQuickAutoConnect = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const rawKey = quickApiKey.trim();
-    if (!rawKey) return;
+  const handleQuickAutoConnect = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (quickConnecting) return;
+    const rawKey = (quickApiKey || quickKeyInputRef.current?.value || '').trim();
+    if (!rawKey) {
+      setQuickConnectStatus({
+        ok: false,
+        loading: false,
+        message: 'আগে API key দিন (Please enter an API key first).',
+      });
+      quickKeyInputRef.current?.focus();
+      return;
+    }
+
     setQuickConnecting(true);
-    setQuickConnectStatus(null);
+    setQuickConnectStatus({
+      ok: true,
+      loading: true,
+      message: 'সংযোগ যাচাই হচ্ছে... প্রোভাইডার ও মডেল পরীক্ষা করা হচ্ছে (Verifying connection & discovering models...)',
+    });
     try {
-      const res = await fetch('/api/providers/auto-connect', {
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl('/api/providers/auto-connect'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
         body: JSON.stringify({
           apiKey: rawKey,
           providerId: quickProviderId === 'auto' ? undefined : quickProviderId,
@@ -200,24 +222,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
       setQuickApiKey('');
+      if (quickKeyInputRef.current) {
+        quickKeyInputRef.current.value = '';
+      }
       if (data.result?.providerId) {
         setExpandedProviderId(data.result.providerId);
       }
       if (res.ok && data.ready) {
+        const providerName = data.result?.providerName || quickProviderId;
+        const modelName = data.result?.selectedModelId || 'auto';
+        const modelCount = data.result?.discoveredModels?.length || 1;
+        const latency = data.result?.latencyMs || 0;
         setQuickConnectStatus({
           ok: true,
-          message: `Ready: Connected to ${data.result.providerName} · Auto-selected model ${data.result.selectedModelId} (${data.result.discoveredModels?.length || 1} models available, ${data.result.latencyMs || 0}ms).`,
+          loading: false,
+          message: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল উপলব্ধ, ${latency}ms) · Status: Active / Ready`,
         });
+        if (data.result?.providerId) {
+          setProviderErrorState((prev) => ({ ...prev, [data.result.providerId]: false }));
+          setProviderMsg((m) => ({
+            ...m,
+            [data.result.providerId]: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল, ${latency}ms)`,
+          }));
+        }
       } else {
+        const errDetail = data.error || 'Authentication or connection error.';
         setQuickConnectStatus({
           ok: false,
-          message: `Key saved securely, but connection failed: ${data.error || 'Authentication error'}`,
+          loading: false,
+          message: `সংযোগ ব্যর্থ হয়েছে (Key সংরক্ষিত আছে): ${errDetail}`,
         });
+        if (data.result?.providerId) {
+          setProviderErrorState((prev) => ({ ...prev, [data.result.providerId]: true }));
+          setProviderMsg((m) => ({
+            ...m,
+            [data.result.providerId]: `সংযোগ ব্যর্থ হয়েছে (Key সংরক্ষিত আছে): ${errDetail}`,
+          }));
+        }
       }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Auto-connect request failed.';
       setQuickConnectStatus({
         ok: false,
-        message: err instanceof Error ? err.message : 'Auto-connect request failed.',
+        loading: false,
+        message: `নেটওয়ার্ক বা সার্ভার ত্রুটি (Network / Server unreachable): ${msg}`,
       });
     } finally {
       setQuickConnecting(false);
@@ -225,15 +273,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const addProviderKey = async (id: string) => {
-    const keyVal = newKeyInput[id]?.trim();
-    if (!keyVal) return;
+    if (connectingKeyId === id) return;
+    const keyVal = (newKeyInput[id] || providerKeyInputRefs.current[id]?.value || '').trim();
+    if (!keyVal) {
+      setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+      setProviderMsg((m) => ({
+        ...m,
+        [id]: 'আগে API key দিন (Please enter an API key first).',
+      }));
+      providerKeyInputRefs.current[id]?.focus();
+      return;
+    }
     setConnectingKeyId(id);
-    setProviderMsg((m) => ({ ...m, [id]: '' }));
+    setProviderErrorState((prev) => ({ ...prev, [id]: false }));
+    setProviderMsg((m) => ({
+      ...m,
+      [id]: 'সংযোগ যাচাই হচ্ছে... প্রোভাইডার ও মডেল পরীক্ষা করা হচ্ছে...',
+    }));
     try {
       const draftBaseUrl = providerDrafts[id]?.baseUrl;
-      const res = await fetch(`/api/providers/${id}/keys`, {
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl(`/api/providers/${id}/keys`), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
         body: JSON.stringify({
           apiKey: keyVal,
           baseUrl: draftBaseUrl,
@@ -243,36 +305,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
       setNewKeyInput((m) => ({ ...m, [id]: '' }));
+      if (providerKeyInputRefs.current[id]) {
+        providerKeyInputRefs.current[id]!.value = '';
+      }
 
       if (data.ready) {
+        const providerName = data.result?.providerName || id;
+        const modelName = data.result?.selectedModelId || '';
+        const modelCount = data.result?.discoveredModels?.length || 1;
+        const latency = data.result?.latencyMs || 0;
         setProviderErrorState((prev) => ({ ...prev, [id]: false }));
         setProviderMsg((m) => ({
           ...m,
-          [id]: `Ready · Verified ${data.result?.selectedModelId || ''} (${data.result?.discoveredModels?.length || 1} models discovered, ${data.result?.latencyMs || 0}ms)`,
+          [id]: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল, ${latency}ms)`,
         }));
       } else {
         setProviderErrorState((prev) => ({ ...prev, [id]: true }));
         setProviderMsg((m) => ({
           ...m,
-          [id]: `Key saved securely · Connection failed: ${data.error || 'Authentication failed.'}`,
+          [id]: `সংযোগ ব্যর্থ হয়েছে (Key সংরক্ষিত আছে): ${data.error || 'Authentication failed.'}`,
         }));
       }
+    } catch (err) {
+      setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+      setProviderMsg((m) => ({
+        ...m,
+        [id]: `নেটওয়ার্ক ত্রুটি: ${err instanceof Error ? err.message : 'Connection failed.'}`,
+      }));
     } finally {
       setConnectingKeyId(null);
     }
   };
 
   const deleteProviderKey = async (providerId: string, keyId: string) => {
-    const res = await fetch(`/api/providers/${providerId}/keys/${keyId}`, { method: 'DELETE' });
+    const appCheckHeaders = await getAppCheckHeaders();
+    const res = await fetch(resolveApiUrl(`/api/providers/${providerId}/keys/${keyId}`), {
+      method: 'DELETE',
+      headers: { ...appCheckHeaders },
+    });
     const data = await res.json();
     if (res.ok && data.providers) onProvidersUpdated(data.providers);
   };
 
   const handleTestProvider = async (id: string) => {
     setTestingId(id);
-    setProviderMsg((m) => ({ ...m, [id]: '' }));
+    setProviderErrorState((prev) => ({ ...prev, [id]: false }));
+    setProviderMsg((m) => ({ ...m, [id]: 'সংযোগ যাচাই হচ্ছে...' }));
     try {
-      const res = await fetch(`/api/providers/${id}/test`, { method: 'POST' });
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl(`/api/providers/${id}/test`), {
+        method: 'POST',
+        headers: { ...appCheckHeaders },
+      });
       const data = await res.json();
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
@@ -280,8 +364,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setProviderMsg((m) => ({
         ...m,
         [id]: res.ok
-          ? `Ready (${data.latencyMs}ms): Auto-selected ${data.modelId}`
+          ? `সংযুক্ত হয়েছে (${data.latencyMs}ms): মডেল ${data.modelId}`
           : data.error || 'Provider verification failed.',
+      }));
+    } catch (err) {
+      setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+      setProviderMsg((m) => ({
+        ...m,
+        [id]: `নেটওয়ার্ক ত্রুটি: ${err instanceof Error ? err.message : 'Verification failed.'}`,
       }));
     } finally {
       setTestingId(null);
@@ -291,7 +381,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleDiscoverModels = async (id: string) => {
     setDiscoveringId(id);
     try {
-      const res = await fetch(`/api/providers/${id}/models/discover`, { method: 'POST' });
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl(`/api/providers/${id}/models/discover`), {
+        method: 'POST',
+        headers: { ...appCheckHeaders },
+      });
       const data = await res.json();
       if (data.providers) onProvidersUpdated(data.providers);
       setProviderErrorState((prev) => ({ ...prev, [id]: !res.ok }));
@@ -308,9 +402,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleAddCustomProvider = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/providers', {
+    const appCheckHeaders = await getAppCheckHeaders();
+    const res = await fetch(resolveApiUrl('/api/providers'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify({
         name: customName,
         protocol: customProtocol,
@@ -333,16 +428,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const saveNarrationCreds = async (provider: 'elevenlabs' | 'cartesia') => {
     setNarrationMsg(null);
     setNarrationErr(null);
+    const rawKey =
+      provider === 'elevenlabs'
+        ? (elKey || elKeyInputRef.current?.value || '').trim()
+        : (ctKey || ctKeyInputRef.current?.value || '').trim();
+    if (!rawKey) {
+      setNarrationErr('আগে API key দিন (Please enter an API key first).');
+      if (provider === 'elevenlabs') elKeyInputRef.current?.focus();
+      else ctKeyInputRef.current?.focus();
+      return;
+    }
     setConnectingNarration(provider);
+    setNarrationMsg('সংযোগ যাচাই হচ্ছে...');
     try {
-      const res = await fetch('/api/narration/credentials', {
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl('/api/narration/credentials'), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          provider === 'elevenlabs'
-            ? { provider, apiKey: elKey || undefined }
-            : { provider, apiKey: ctKey || undefined },
-        ),
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
+        body: JSON.stringify({ provider, apiKey: rawKey }),
       });
       const data = await res.json();
       if (data.narrationCredentials) {
@@ -351,18 +454,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (data.voices && Array.isArray(data.voices)) {
         setNarrationVoices((v) => ({ ...v, [provider]: data.voices }));
       }
-      if (provider === 'elevenlabs') setElKey('');
-      else setCtKey('');
+      if (provider === 'elevenlabs') {
+        setElKey('');
+        if (elKeyInputRef.current) elKeyInputRef.current.value = '';
+      } else {
+        setCtKey('');
+        if (ctKeyInputRef.current) ctKeyInputRef.current.value = '';
+      }
 
       if (data.ok !== false && !data.error) {
+        setNarrationErr(null);
         setNarrationMsg(
-          `${provider === 'elevenlabs' ? 'ElevenLabs' : 'Cartesia'} Ready: API key verified & default voice/model selected automatically (${data.voices?.length || 0} voices discovered).`,
+          `সংযুক্ত হয়েছে — ${provider === 'elevenlabs' ? 'ElevenLabs' : 'Cartesia'} Ready (${data.voices?.length || 0}টি ভয়েস পাওয়া গেছে).`,
         );
       } else {
+        setNarrationMsg(null);
         setNarrationErr(
-          `Key saved securely, but verification failed: ${data.error}`,
+          `সংযোগ ব্যর্থ হয়েছে (Key সংরক্ষিত আছে): ${data.error}`,
         );
       }
+    } catch (err) {
+      setNarrationMsg(null);
+      setNarrationErr(
+        `নেটওয়ার্ক ত্রুটি: ${err instanceof Error ? err.message : 'Verification failed.'}`,
+      );
     } finally {
       setConnectingNarration(null);
     }
@@ -373,9 +488,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setNarrationErr(null);
     setConnectingNarration(provider);
     try {
-      const res = await fetch('/api/narration/test', {
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl('/api/narration/test'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
         body: JSON.stringify({ provider }),
       });
       const data = await res.json();
@@ -383,7 +499,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (res.ok) {
         setNarrationVoices((v) => ({ ...v, [provider]: data.voices || [] }));
         setNarrationMsg(
-          `${provider === 'elevenlabs' ? 'ElevenLabs' : 'Cartesia'} Ready: Verified (${data.voices?.length || 0} voices available).`,
+          `সংযুক্ত হয়েছে — ${provider === 'elevenlabs' ? 'ElevenLabs' : 'Cartesia'} Ready (${data.voices?.length || 0} voices available).`,
         );
       } else {
         setNarrationErr(data.error || `${provider} verification failed.`);
@@ -498,35 +614,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <SecretInput
                 wrapperClassName="flex-1"
+                inputRef={quickKeyInputRef}
                 value={quickApiKey}
                 onChange={(e) => setQuickApiKey(e.target.value)}
-                placeholder="Paste your API Key here (AIza..., sk-or-v1-..., gsk_..., sk-ant-..., etc.)"
+                onValueChange={(val) => setQuickApiKey(val)}
+                placeholder="Paste your API Key here (fm_live_..., AIza..., sk-or-v1-..., gsk_..., sk-...)"
                 showLabel={copy.settings.showKeyLabel}
                 hideLabel={copy.settings.hideKeyLabel}
               />
               <button
                 type="submit"
-                disabled={quickConnecting || !quickApiKey.trim()}
-                className="min-h-[42px] px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                disabled={quickConnecting}
+                onClick={(e) => {
+                  e.preventDefault();
+                  void handleQuickAutoConnect();
+                }}
+                className="min-h-[44px] px-5 rounded-xl bg-[#E5B84B] hover:bg-[#f0c659] active:bg-[#d9aa3e] disabled:opacity-70 text-[#06140F] text-xs font-bold border border-[#FDE68A]/50 shadow-md inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
               >
                 {quickConnecting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-[#06140F]" />
+                    <span>সংযোগ যাচাই হচ্ছে...</span>
+                  </>
                 ) : (
-                  <KeyRound className="w-4 h-4" />
+                  <>
+                    <KeyRound className="w-4 h-4 text-[#06140F]" />
+                    <span>Save & Auto-Connect</span>
+                  </>
                 )}
-                <span>Save & Auto-Connect</span>
               </button>
             </div>
 
             {quickConnectStatus && (
               <div
-                className={`p-3 rounded-xl border text-xs font-mono-tabular ${
-                  quickConnectStatus.ok
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-red-950/50 border-red-500/30 text-red-300'
+                role="status"
+                className={`p-3 rounded-xl border text-xs font-mono-tabular flex items-start gap-2 ${
+                  quickConnectStatus.loading
+                    ? 'bg-[#102A21] border-[#E5B84B]/40 text-[#FDE68A]'
+                    : quickConnectStatus.ok
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-red-950/60 border-red-500/40 text-red-300'
                 }`}
               >
-                {quickConnectStatus.message}
+                {quickConnectStatus.loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0 mt-0.5 text-[#E5B84B]" />
+                ) : quickConnectStatus.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                ) : null}
+                <span>{quickConnectStatus.message}</span>
               </div>
             )}
           </form>
@@ -539,7 +674,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={settings.primaryProviderId}
                 providers={providers}
                 onChange={(providerId) => updateGlobalSettings({ primaryProviderId: providerId })}
-                activeLabel="Ready"
+                activeLabel="Connected / Ready"
                 configuredLabel="Saved (Unverified)"
                 setupNeededLabel={copy.settings.setupNeededTag}
                 disabledLabel={copy.create.disabledTag}
@@ -568,7 +703,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  const res = await fetch('/api/providers/reset', { method: 'POST' });
+                  const appCheckHeaders = await getAppCheckHeaders();
+                  const res = await fetch(resolveApiUrl('/api/providers/reset'), {
+                    method: 'POST',
+                    headers: { ...appCheckHeaders },
+                  });
                   const data = await res.json();
                   if (res.ok) {
                     onProvidersUpdated(data.providers);
@@ -625,6 +764,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <SecretInput
                 value={customApiKey}
                 onChange={(e) => setCustomApiKey(e.target.value)}
+                onValueChange={(val) => setCustomApiKey(val)}
                 placeholder={copy.settings.apiKeyPlaceholder}
                 showLabel={copy.settings.showKeyLabel}
                 hideLabel={copy.settings.hideKeyLabel}
@@ -632,7 +772,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {providerMsg.custom && <p className="text-xs text-red-400">{providerMsg.custom}</p>}
               <button
                 type="submit"
-                className="min-h-[42px] px-4 rounded-xl bg-emerald-500 text-[#04120C] text-xs font-semibold cursor-pointer"
+                className="min-h-[42px] px-4 rounded-xl bg-[#E5B84B] hover:bg-[#f0c659] text-[#06140F] text-xs font-bold cursor-pointer"
               >
                 {copy.settings.saveProviderBtn}
               </button>
@@ -671,7 +811,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : p.health === 'degraded'
                       ? 'Rate Limited'
                       : p.health === 'healthy'
-                        ? 'Ready'
+                        ? 'Connected / Ready'
                         : 'Saved (Unverified)';
 
               const statusBadgeClass = !p.enabled
@@ -718,8 +858,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             {statusLabel}
                           </span>
                           {settings.primaryProviderId === p.id && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#E5B84B]/15 border border-[#E5B84B]/30 text-[10px] font-semibold text-[#E5B84B]">
-                              Primary
+                            <span className="px-2 py-0.5 rounded-md bg-[#E5B84B]/20 border border-[#E5B84B]/40 text-[10px] font-bold text-[#FDE68A]">
+                              Active · Primary
                             </span>
                           )}
                         </div>
@@ -747,7 +887,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#15362B] border border-emerald-500/25 text-xs text-emerald-300 cursor-pointer"
                       >
                         {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        Verify Connection
+                        {testingId === p.id ? 'সংযোগ যাচাই হচ্ছে...' : 'Verify Connection'}
                       </button>
                       <button
                         type="button"
@@ -912,32 +1052,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="flex flex-col sm:flex-row gap-2">
                           <SecretInput
                             wrapperClassName="flex-1"
+                            inputRef={(el) => {
+                              providerKeyInputRefs.current[p.id] = el;
+                            }}
                             value={newKeyInput[p.id] || ''}
                             onChange={(e) => setNewKeyInput((m) => ({ ...m, [p.id]: e.target.value }))}
+                            onValueChange={(val) => setNewKeyInput((m) => ({ ...m, [p.id]: val }))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void addProviderKey(p.id);
+                              }
+                            }}
                             placeholder={`Enter ${p.name} API Key`}
                             showLabel={copy.settings.showKeyLabel}
                             hideLabel={copy.settings.hideKeyLabel}
                           />
                           <button
                             type="button"
-                            disabled={connectingKeyId === p.id || !newKeyInput[p.id]?.trim()}
+                            disabled={connectingKeyId === p.id}
                             onClick={() => addProviderKey(p.id)}
-                            className="min-h-[42px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04120C] font-semibold cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-1.5"
+                            className="min-h-[42px] px-4 rounded-xl bg-[#E5B84B] hover:bg-[#f0c659] active:bg-[#d9aa3e] disabled:opacity-70 text-[#06140F] font-bold border border-[#FDE68A]/50 shadow-md cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors"
                           >
-                            {connectingKeyId === p.id && (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            {connectingKeyId === p.id ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#06140F]" />
+                                <span>সংযোগ যাচাই হচ্ছে...</span>
+                              </>
+                            ) : (
+                              <>
+                                <KeyRound className="w-3.5 h-3.5 text-[#06140F]" />
+                                <span>Save & Auto-Connect</span>
+                              </>
                             )}
-                            <span>Save & Auto-Connect</span>
                           </button>
                         </div>
                       </div>
 
                       {(providerMsg[p.id] || p.lastError) && (
                         <div
+                          role="status"
                           className={`p-2.5 rounded-xl border text-xs font-mono-tabular ${
-                            providerErrorState[p.id] || p.health === 'error'
-                              ? 'bg-red-950/50 border-red-500/30 text-red-300'
-                              : 'bg-[#06140F] border-emerald-500/20 text-emerald-300'
+                            connectingKeyId === p.id
+                              ? 'bg-[#102A21] border-[#E5B84B]/40 text-[#FDE68A]'
+                              : providerErrorState[p.id] || p.health === 'error'
+                                ? 'bg-red-950/60 border-red-500/40 text-red-300'
+                                : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
                           }`}
                         >
                           {providerMsg[p.id] || `${p.lastErrorClass || 'Error'}: ${p.lastError}`}
@@ -999,8 +1159,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
             <SecretInput
+              inputRef={elKeyInputRef}
               value={elKey}
               onChange={(e) => setElKey(e.target.value)}
+              onValueChange={(val) => setElKey(val)}
               placeholder="Paste ElevenLabs API Key (xi-api-key)"
               showLabel={copy.settings.showKeyLabel}
               hideLabel={copy.settings.hideKeyLabel}
@@ -1008,14 +1170,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={connectingNarration === 'elevenlabs' || !elKey.trim()}
+                disabled={connectingNarration === 'elevenlabs'}
                 onClick={() => saveNarrationCreds('elevenlabs')}
-                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 disabled:opacity-50 text-[#04120C] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                className="min-h-[40px] px-4 rounded-xl bg-[#E5B84B] hover:bg-[#f0c659] disabled:opacity-70 text-[#06140F] text-xs font-bold border border-[#FDE68A]/50 shadow-md cursor-pointer inline-flex items-center gap-1.5"
               >
-                {connectingNarration === 'elevenlabs' && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {connectingNarration === 'elevenlabs' ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#06140F]" />
+                    <span>সংযোগ যাচাই হচ্ছে...</span>
+                  </>
+                ) : (
+                  <span>Save & Auto-Connect</span>
                 )}
-                <span>Save & Auto-Connect</span>
               </button>
               <button
                 type="button"
@@ -1072,8 +1238,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
             <SecretInput
+              inputRef={ctKeyInputRef}
               value={ctKey}
               onChange={(e) => setCtKey(e.target.value)}
+              onValueChange={(val) => setCtKey(val)}
               placeholder="Paste Cartesia API Key"
               showLabel={copy.settings.showKeyLabel}
               hideLabel={copy.settings.hideKeyLabel}
@@ -1081,14 +1249,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={connectingNarration === 'cartesia' || !ctKey.trim()}
+                disabled={connectingNarration === 'cartesia'}
                 onClick={() => saveNarrationCreds('cartesia')}
-                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 disabled:opacity-50 text-[#04120C] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                className="min-h-[40px] px-4 rounded-xl bg-[#E5B84B] hover:bg-[#f0c659] disabled:opacity-70 text-[#06140F] text-xs font-bold border border-[#FDE68A]/50 shadow-md cursor-pointer inline-flex items-center gap-1.5"
               >
-                {connectingNarration === 'cartesia' && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {connectingNarration === 'cartesia' ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#06140F]" />
+                    <span>সংযোগ যাচাই হচ্ছে...</span>
+                  </>
+                ) : (
+                  <span>Save & Auto-Connect</span>
                 )}
-                <span>Save & Auto-Connect</span>
               </button>
               <button
                 type="button"

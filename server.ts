@@ -531,8 +531,12 @@ async function startServer() {
         label?: string;
         baseUrl?: string;
       };
-      if (!apiKey?.trim() && !providerId?.trim()) {
-        return res.status(400).json({ error: 'API Key is required.' });
+      if (!apiKey?.trim()) {
+        return res.status(400).json({
+          ok: false,
+          ready: false,
+          error: 'আগে API key দিন (Please enter an API key first).',
+        });
       }
       const result = await connectAndVerifyProviderKey({
         apiKey,
@@ -572,7 +576,13 @@ async function startServer() {
         apiKey?: string;
         baseUrl?: string;
       };
-      if (!apiKey?.trim()) return res.status(400).json({ error: 'API key cannot be empty.' });
+      if (!apiKey?.trim()) {
+        return res.status(400).json({
+          ok: false,
+          ready: false,
+          error: 'আগে API key দিন (Please enter an API key first).',
+        });
+      }
 
       const result = await connectAndVerifyProviderKey({
         providerId: provider.id,
