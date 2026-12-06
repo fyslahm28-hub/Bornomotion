@@ -65,6 +65,7 @@ import {
 } from './agentExecution.ts';
 import { runFullQa } from './qaChecks.ts';
 import { diversifyScenes, extractVisualConcept, profileFor } from './designDirector.ts';
+import { recipePromptBlock, enforceRhythm, beatSync } from './sceneRecipes.ts';
 
 function parseDurationPresetToSec(preset: DurationPreset): number | null {
   if (preset === 'Auto') return null;
@@ -540,6 +541,8 @@ export async function runMasterOrchestratorPlan(params: {
 
 ${buildSkillPromptFence(activeSkill)}
 
+${recipePromptBlock()}
+
 ${overrideInstruction}
 
 Return strictly valid JSON matching this schema:
@@ -559,6 +562,8 @@ Return strictly valid JSON matching this schema:
   "proposedScenes": [
     {
       "id": "sc-1",
+      "recipe": "one id from SCENE RECIPES",
+      "slots": { "headline": "real on-screen copy for this scene" },
       "title": "Scene title",
       "durationSec": 5,
       "narration": "Voiceover/narration line in ${langRes.language}",
@@ -746,6 +751,9 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
         ? { motionKeyframes: s.motionKeyframes }
         : {}),
       ...(s.audioCue ? { audioCue: s.audioCue } : {}),
+      // Scene recipe id + slots from the model (applied by enforceRhythm below).
+      ...(typeof s.recipe === 'string' && s.recipe ? { recipe: s.recipe } : {}),
+      ...(s.slots && typeof s.slots === 'object' ? { slots: s.slots } : {}),
       // Script-to-scene fields from the model (validated + completed in the post-pass below).
       ...(typeof s.sourceUnitId === 'string' && s.sourceUnitId ? { sourceUnitId: s.sourceUnitId } : {}),
       ...(typeof s.sourceText === 'string' && s.sourceText ? { sourceText: s.sourceText } : {}),
@@ -772,6 +780,10 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
       }),
     }),
   );
+
+  // Scene recipes: apply recipe layout/motion/sound, enforce rhythm, sync cuts+SFX to the beat.
+  scenes = enforceRhythm(scenes);
+  scenes = beatSync(scenes, 100);
 
   // Script-to-scene post-pass: bind every scene to its script unit.
   // Model-provided sourceUnitId wins when valid; otherwise match by text.
