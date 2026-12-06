@@ -53,6 +53,7 @@ import { SecretInput } from './ui/SecretInput';
 import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
+  normalizeImportedBornoSceneProject,
 } from '../utils/bornoCatalog';
 
 interface CreateViewProps {
@@ -208,6 +209,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const rawCodeTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Prompt-to-Video states (ALL default to Intelligent AUTO)
   const [topic, setTopic] = useState('');
@@ -408,6 +410,20 @@ export const CreateView: React.FC<CreateViewProps> = ({
     setUploadedFiles(collected);
   };
 
+  const safeParseJsonResponse = async (res: Response): Promise<Record<string, any> | null> => {
+    const text = await res.text();
+    const trimmed = text.trim();
+    if (!trimmed) return {};
+    if (trimmed.startsWith('<') || trimmed.toLowerCase().startsWith('<!doctype')) {
+      return null;
+    }
+    try {
+      return JSON.parse(trimmed) as Record<string, any>;
+    } catch {
+      return null;
+    }
+  };
+
   const handleRunCodeImport = async () => {
     if (!canCodeImport) {
       setCodeError(copy.common.permissionDeniedCodeImport);
@@ -417,7 +433,14 @@ export const CreateView: React.FC<CreateViewProps> = ({
     setCodeError(null);
     setFailedBundleInfo(null);
     try {
+      const effectiveRawCode = (rawCode || rawCodeTextareaRef.current?.value || '').trim();
+      if (effectiveRawCode && !rawCode) {
+        setRawCode(rawCodeTextareaRef.current?.value || effectiveRawCode);
+      }
+
       let res: Response;
+      let validatedSceneAttempt: ReturnType<typeof extractBornoSceneJsonAttempt> | null = null;
+
       if (importTab === 'github') {
         if (!githubUrl.trim()) throw new Error(copy.create.enterGithubError);
         res = await fetchWithRetry('/api/import/github', {
@@ -439,15 +462,17 @@ export const CreateView: React.FC<CreateViewProps> = ({
         });
       } else {
         const isFiles = importTab === 'files' && uploadedFiles.length > 0;
-        if (!isFiles && !rawCode.trim()) {
+        if (!isFiles && !effectiveRawCode) {
           throw new Error(copy.create.pasteOrSelectError);
         }
 
-        // Client-side validation for BornoMotion scene JSON so syntax errors or missing scenes show a clear Bengali error
-        if (!isFiles && rawCode.trim()) {
-          const attempt = extractBornoSceneJsonAttempt(rawCode);
+        if (!isFiles && effectiveRawCode) {
+          const attempt = extractBornoSceneJsonAttempt(effectiveRawCode);
           if (attempt.isSceneJsonAttempt && attempt.errorBn) {
             throw new Error(attempt.errorBn);
+          }
+          if (attempt.isSceneJsonAttempt && attempt.parsed) {
+            validatedSceneAttempt = attempt;
           }
         } else if (isFiles) {
           for (const f of uploadedFiles) {
@@ -456,23 +481,86 @@ export const CreateView: React.FC<CreateViewProps> = ({
               if (attempt.isSceneJsonAttempt && attempt.errorBn) {
                 throw new Error(`${f.path}: ${attempt.errorBn}`);
               }
+              if (attempt.isSceneJsonAttempt && attempt.parsed && !validatedSceneAttempt) {
+                validatedSceneAttempt = attempt;
+              }
             }
           }
         }
 
-        res = await fetchWithRetry('/api/code/import-and-bundle', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            rawCode: isFiles ? undefined : rawCode,
-            files: isFiles ? uploadedFiles : undefined,
-            projectName: projectName.trim() || undefined,
-            sourceType: isFiles ? 'zip' : 'paste',
-          }),
-        });
+        try {
+          res = await fetchWithRetry('/api/code/import-and-bundle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              rawCode: isFiles ? undefined : effectiveRawCode,
+              files: isFiles ? uploadedFiles : undefined,
+              projectName: projectName.trim() || undefined,
+              sourceType: isFiles ? 'zip' : 'paste',
+            }),
+          });
+        } catch (netErr) {
+          if (validatedSceneAttempt?.parsed) {
+            const localProject = normalizeImportedBornoSceneProject(validatedSceneAttempt.parsed, {
+              overrideName: projectName.trim() || undefined,
+              sourceType: isFiles ? 'zip' : 'paste',
+            }) as BornoProject;
+            const totalDur = localProject.scenes.reduce((acc, s) => acc + s.durationSec, 0);
+            const ar = localProject.visual.aspectRatio;
+            const localBundle: BundledPreviewResult = {
+              ok: true,
+              projectType: 'bornomotion-scenes',
+              entryFile: 'project.json',
+              detectedFramework: 'BornoMotion Scene JSON',
+              isStaticContent: false,
+              dependencies: {},
+              durationSec: Math.max(1, totalDur),
+              fps: localProject.visual.fps,
+              width: ar === '9:16' ? 720 : ar === '1:1' ? 1080 : ar === '4:5' ? 1080 : 1280,
+              height: ar === '9:16' ? 1280 : ar === '1:1' ? 1080 : ar === '4:5' ? 1350 : 720,
+              sandboxHtml: '',
+              diagnostics: [],
+              warnings: [],
+            };
+            onProjectCreatedAndPreview(localProject, localBundle);
+            return;
+          }
+          throw netErr;
+        }
       }
 
-      const data = await res.json();
+      const data = await safeParseJsonResponse(res);
+      if (!data) {
+        if (validatedSceneAttempt?.parsed) {
+          const localProject = normalizeImportedBornoSceneProject(validatedSceneAttempt.parsed, {
+            overrideName: projectName.trim() || undefined,
+            sourceType: importTab === 'files' ? 'zip' : 'paste',
+          }) as BornoProject;
+          const totalDur = localProject.scenes.reduce((acc, s) => acc + s.durationSec, 0);
+          const ar = localProject.visual.aspectRatio;
+          const localBundle: BundledPreviewResult = {
+            ok: true,
+            projectType: 'bornomotion-scenes',
+            entryFile: 'project.json',
+            detectedFramework: 'BornoMotion Scene JSON',
+            isStaticContent: false,
+            dependencies: {},
+            durationSec: Math.max(1, totalDur),
+            fps: localProject.visual.fps,
+            width: ar === '9:16' ? 720 : ar === '1:1' ? 1080 : ar === '4:5' ? 1080 : 1280,
+            height: ar === '9:16' ? 1280 : ar === '1:1' ? 1080 : ar === '4:5' ? 1350 : 720,
+            sandboxHtml: '',
+            diagnostics: [],
+            warnings: [],
+          };
+          onProjectCreatedAndPreview(localProject, localBundle);
+          return;
+        }
+        throw new Error(
+          `সার্ভার থেকে JSON পাওয়া যায়নি (HTTP ${res.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`,
+        );
+      }
+
       if (!res.ok) {
         throw new Error(data.error || 'Import failed.');
       }
@@ -496,7 +584,6 @@ export const CreateView: React.FC<CreateViewProps> = ({
           .join('\n');
 
         if (autoRepairEnabled && bundle.projectType !== 'bornomotion-scenes') {
-          // Attempt automatic safe non-destructive repair via Debugging Agent
           const repRes = await fetch('/api/agent/repair', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -508,8 +595,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
             }),
           });
           if (repRes.ok) {
-            const repData = await repRes.json();
-            if (repData.bundle?.ok && repData.project) {
+            const repData = await safeParseJsonResponse(repRes);
+            if (repData?.bundle?.ok && repData?.project) {
               onProjectCreatedAndPreview(repData.project, repData.bundle);
               return;
             }
@@ -522,7 +609,6 @@ export const CreateView: React.FC<CreateViewProps> = ({
           diagnostics: errText,
         });
         setCodeError(errText);
-        // Still allow opening in editor if project was saved (except empty scene JSON)
         if (project && project.projectType !== 'bornomotion-scenes') {
           onProjectCreatedAndPreview(project, bundle);
         }
@@ -782,7 +868,10 @@ export const CreateView: React.FC<CreateViewProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setRawCode(SAMPLE_HTML_SNIPPET)}
+                    onClick={() => {
+                      setRawCode(SAMPLE_HTML_SNIPPET);
+                      setCodeError(null);
+                    }}
                     className="text-xs text-emerald-400 hover:underline whitespace-nowrap cursor-pointer"
                   >
                     {copy.create.sampleHtml}
@@ -790,7 +879,10 @@ export const CreateView: React.FC<CreateViewProps> = ({
                   <span className="text-[#4B6E61]">·</span>
                   <button
                     type="button"
-                    onClick={() => setRawCode(SAMPLE_REMOTION_SNIPPET)}
+                    onClick={() => {
+                      setRawCode(SAMPLE_REMOTION_SNIPPET);
+                      setCodeError(null);
+                    }}
                     className="text-xs text-[#E5B84B] hover:underline whitespace-nowrap cursor-pointer"
                   >
                     {copy.create.sampleRemotion}
@@ -798,8 +890,26 @@ export const CreateView: React.FC<CreateViewProps> = ({
                 </div>
               </div>
               <textarea
+                ref={rawCodeTextareaRef}
                 value={rawCode}
-                onChange={(e) => setRawCode(e.target.value)}
+                onChange={(e) => {
+                  setRawCode(e.target.value);
+                  if (codeError) setCodeError(null);
+                }}
+                onInput={(e) => {
+                  const val = (e.currentTarget as HTMLTextAreaElement).value;
+                  if (val !== rawCode) setRawCode(val);
+                  if (codeError) setCodeError(null);
+                }}
+                onPaste={() => {
+                  if (codeError) setCodeError(null);
+                  window.setTimeout(() => {
+                    const val = rawCodeTextareaRef.current?.value;
+                    if (typeof val === 'string' && val.length > 0) {
+                      setRawCode(val);
+                    }
+                  }, 0);
+                }}
                 rows={11}
                 placeholder={copy.create.pastePlaceholder}
                 className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 focus:border-emerald-400 focus:outline-none p-4 text-xs font-mono-tabular text-emerald-100 placeholder:text-[#5B7E70]"

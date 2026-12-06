@@ -581,6 +581,10 @@ import * as RemotionShim from 'remotion';
 import * as UserModule from './${detected.entryFile}';
 
 const React = ReactNamespace.default || ReactNamespace;
+if (typeof window !== 'undefined') {
+  window.React = React;
+  window.ReactDOM = { createRoot };
+}
 const Candidate = UserModule.default || UserModule.MyComposition || UserModule.Composition || UserModule.App || Object.values(UserModule).find(v => typeof v === 'function');
 const VideoMeta = UserModule.VideoConfig || {};
 
@@ -651,13 +655,16 @@ if (rootEl) {
 
     try {
       const esbuild = await import('esbuild');
+      const hostResolveDir = process.cwd();
       const result = await esbuild.build({
         stdin: {
           contents: virtualEntryCode,
-          resolveDir: '/',
+          resolveDir: hostResolveDir,
           loader: 'tsx',
         },
         bundle: true,
+        minify: true,
+        define: { 'process.env.NODE_ENV': '"production"' },
         write: false,
         format: 'iife',
         target: ['es2020'],
@@ -666,9 +673,21 @@ if (rootEl) {
           {
             name: 'bornomotion-virtual-fs',
             setup(build) {
-              build.onResolve({ filter: /^react$/ }, () => ({ path: 'react', namespace: 'cdn-shim' }));
-              build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'react-jsx', namespace: 'cdn-shim' }));
-              build.onResolve({ filter: /^react-dom\/client$/ }, () => ({ path: 'react-dom-client', namespace: 'cdn-shim' }));
+              build.onResolve(
+                { filter: /^(react|react\/jsx-runtime|react\/jsx-dev-runtime|react-dom|react-dom\/client)$/ },
+                async (args) => {
+                  if (args.pluginData?.fromHostResolve) return null;
+                  const resolved = await build.resolve(args.path, {
+                    resolveDir: hostResolveDir,
+                    kind: 'import-statement',
+                    pluginData: { fromHostResolve: true },
+                  });
+                  if (resolved.errors.length === 0 && resolved.path) {
+                    return { path: resolved.path };
+                  }
+                  return { path: args.path, namespace: 'cdn-shim' };
+                },
+              );
               build.onResolve({ filter: /^remotion$/ }, () => ({ path: 'remotion', namespace: 'virtual-remotion' }));
               build.onResolve({ filter: /^lucide-react$/ }, () => ({ path: 'lucide-react', namespace: 'virtual-icons' }));
 
@@ -691,7 +710,7 @@ if (rootEl) {
                 if (args.path === 'react') {
                   return { contents: 'module.exports = window.React;', loader: 'js' };
                 }
-                if (args.path === 'react-jsx') {
+                if (args.path === 'react/jsx-runtime' || args.path === 'react-jsx') {
                   return {
                     contents: `
                       const R = window.React;
@@ -712,32 +731,34 @@ if (rootEl) {
               });
 
               build.onResolve({ filter: /.*/ }, (args) => {
-                if (args.path.startsWith('.') || args.path.startsWith('/')) {
-                  const baseDir = args.importer && args.importer !== '<stdin>'
-                    ? path.posix.dirname(args.importer)
-                    : '';
-                  const candidateBase = path.posix.normalize(
-                    path.posix.join(baseDir, args.path),
-                  ).replace(/^\/+/, '');
-                  const tryPaths = [
-                    candidateBase,
-                    `${candidateBase}.tsx`,
-                    `${candidateBase}.ts`,
-                    `${candidateBase}.jsx`,
-                    `${candidateBase}.js`,
-                    `${candidateBase}/index.tsx`,
-                    `${candidateBase}/index.jsx`,
-                    `${candidateBase}/index.ts`,
-                    `${candidateBase}/index.js`,
-                  ];
-                  for (const tp of tryPaths) {
-                    if (fileMap.has(tp)) {
-                      return { path: tp, namespace: 'virtual-file' };
+                if (args.namespace === 'virtual-file' || args.importer === '<stdin>') {
+                  if (args.path.startsWith('.') || args.path.startsWith('/')) {
+                    const baseDir = args.importer && args.importer !== '<stdin>'
+                      ? path.posix.dirname(args.importer)
+                      : '';
+                    const candidateBase = path.posix.normalize(
+                      path.posix.join(baseDir, args.path),
+                    ).replace(/^\/+/, '');
+                    const tryPaths = [
+                      candidateBase,
+                      `${candidateBase}.tsx`,
+                      `${candidateBase}.ts`,
+                      `${candidateBase}.jsx`,
+                      `${candidateBase}.js`,
+                      `${candidateBase}/index.tsx`,
+                      `${candidateBase}/index.jsx`,
+                      `${candidateBase}/index.ts`,
+                      `${candidateBase}/index.js`,
+                    ];
+                    for (const tp of tryPaths) {
+                      if (fileMap.has(tp)) {
+                        return { path: tp, namespace: 'virtual-file' };
+                      }
                     }
                   }
-                }
-                if (fileMap.has(args.path)) {
-                  return { path: args.path, namespace: 'virtual-file' };
+                  if (fileMap.has(args.path)) {
+                    return { path: args.path, namespace: 'virtual-file' };
+                  }
                 }
                 return undefined;
               });
@@ -994,8 +1015,6 @@ function buildReactSandboxHtml(opts: {
       window.parent.postMessage({ source: 'bornomotion-sandbox', type: 'error', message: String(ev.reason) }, '*');
     });
   </script>
-  <script crossorigin src="https://unpkg.com/react@19/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@19/umd/react-dom.production.min.js"></script>
   <script>
     try {
       ${opts.bundledJs}

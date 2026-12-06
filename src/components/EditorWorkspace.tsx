@@ -628,6 +628,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   const handleAiRepairSandbox = async () => {
     if (!sandboxError) return;
+    if (
+      sandboxBundle?.sandboxHtml?.includes('unpkg.com/react@19/umd/') ||
+      /Cannot read properties of undefined \(reading '(createContext|createRoot|createElement)'\)/i.test(
+        sandboxError,
+      )
+    ) {
+      if (sandboxBundle?.sandboxHtml) {
+        const fixedHtml = sandboxBundle.sandboxHtml
+          .replace(/unpkg\.com\/react@19\/umd\//g, 'unpkg.com/react@18.3.1/umd/')
+          .replace(/unpkg\.com\/react-dom@19\/umd\//g, 'unpkg.com/react-dom@18.3.1/umd/');
+        setSandboxBundle({ ...sandboxBundle, sandboxHtml: fixedHtml });
+        setSandboxError(null);
+        return;
+      }
+    }
     setBundling(true);
     try {
       const res = await fetch('/api/agent/repair', {
@@ -651,7 +666,10 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         setSandboxError(null);
       }
     } catch (err) {
-      setSandboxError(err instanceof Error ? err.message : 'Repair failed.');
+      const errMsg = err instanceof Error ? err.message : 'Repair failed.';
+      setSandboxError((prev) =>
+        prev && !prev.includes(errMsg) ? `${prev}\n\n[AI Repair]: ${errMsg}` : errMsg,
+      );
     } finally {
       setBundling(false);
     }
@@ -1107,7 +1125,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                         ref={iframeRef}
                         title="BornoMotion Isolated Video Sandbox"
                         sandbox="allow-scripts"
-                        srcDoc={sandboxBundle.sandboxHtml}
+                        srcDoc={sandboxBundle.sandboxHtml
+                          .replace(/unpkg\.com\/react@19\/umd\//g, 'unpkg.com/react@18.3.1/umd/')
+                          .replace(
+                            /unpkg\.com\/react-dom@19\/umd\//g,
+                            'unpkg.com/react-dom@18.3.1/umd/',
+                          )}
                         className="w-full h-full border-0 bg-[#06140F]"
                       />
                     ) : (
