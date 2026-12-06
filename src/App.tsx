@@ -54,6 +54,7 @@ const OwnerAuthModal = lazy(() =>
   import('./components/OwnerAuthModal').then((m) => ({ default: m.OwnerAuthModal })),
 );
 import { BrandLogo } from './components/BrandLogo';
+import { RouteBoundary } from './components/RouteBoundary';
 import type { VerifiedAdminSession } from './components/AdminLicensePanel';
 import {
   hasFeaturePermission,
@@ -97,6 +98,8 @@ function ViewLoading() {
 type MainDestination = 'home' | 'projects' | 'create' | 'tools' | 'settings';
 
 const LANG_STORAGE_KEY = 'bm_ui_language';
+const BOOT_CACHE_KEY = 'bm_boot_cache';
+const NAV_STORAGE_KEY = 'bm_nav';
 const VALID_LANGS: UILanguage[] = ['bn', 'en', 'hi', 'ur', 'ne'];
 
 function readInitialLanguage(): UILanguage {
@@ -158,7 +161,29 @@ export default function App() {
   const [showOwnerPortal, setShowOwnerPortal] = useState<boolean>(() => isHiddenOwnerUrl());
   const [verifiedAdminSession, setVerifiedAdminSession] = useState<VerifiedAdminSession | null>(null);
 
-  const [activeNav, setActiveNav] = useState<MainDestination>('home');
+  const [activeNav, setActiveNav] = useState<MainDestination>(() => {
+    // Fix 3: সাদা স্ক্রিন/রিলোডে শেষ ন্যাভিগেশন মনে রাখা (sessionStorage)।
+    try {
+      const saved = sessionStorage.getItem(NAV_STORAGE_KEY);
+      if (
+        saved === 'home' ||
+        saved === 'projects' ||
+        saved === 'create' ||
+        saved === 'tools' ||
+        saved === 'settings'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'home';
+  });
+  // Fix 1/3: বুটস্ট্র্যাপের অবস্থা — ক্যাশ থেকে দেখানো, সার্ভার জাগা, ব্যর্থতা।
+  const [bootLoaded, setBootLoaded] = useState(false);
+  const [bootWaking, setBootWaking] = useState(false);
+  const [bootFailed, setBootFailed] = useState<string | null>(null);
+  const [bootRetryTick, setBootRetryTick] = useState(0);
   const [createInitialMode, setCreateInitialMode] = useState<'code' | 'prompt'>('code');
   const [editorState, setEditorState] = useState<{
     project: BornoProject;
@@ -226,6 +251,29 @@ export default function App() {
     const splashTimer = window.setTimeout(() => {
       if (mounted) setBooting(false);
     }, 350);
+    const wakingTimer = window.setTimeout(() => {
+      if (mounted && !bootLoaded) setBootWaking(true);
+    }, 3000);
+
+    // Fix 1: ক্যাশ থেকে আগে দেখাও — সার্ভার জাগতে দেরি হলেও হোম খালি দেখাবে না।
+    try {
+      const cachedRaw = localStorage.getItem(BOOT_CACHE_KEY);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as {
+          projects?: BornoProject[];
+          templates?: ProjectTemplate[];
+          providers?: ProviderConfig[];
+          skills?: PublicSkillSummary[];
+        };
+        if (Array.isArray(cached.projects)) setProjects(cached.projects);
+        if (Array.isArray(cached.templates)) setTemplates(cached.templates);
+        if (Array.isArray(cached.providers)) setProviders(cached.providers);
+        if (Array.isArray(cached.skills)) setSkills(cached.skills);
+        setBootLoaded(true);
+      }
+    } catch {
+      // ignore corrupt cache
+    }
 
     async function fetchBootstrap(attempt: number): Promise<void> {
       const controller = new AbortController();
@@ -253,10 +301,33 @@ export default function App() {
             uiLanguage: localSaved || data.settings.uiLanguage || 'bn',
           });
         }
+        // Fix 1: সফল বুটস্ট্র্যাপ ক্যাশে রাখো — পরের বার অফলাইনেও দেখা যাবে।
+        try {
+          localStorage.setItem(
+            BOOT_CACHE_KEY,
+            JSON.stringify({
+              projects: data.projects || [],
+              templates: data.templates || [],
+              providers: data.providers || [],
+              skills: data.skills || [],
+              settings: data.settings || null,
+              savedAt: Date.now(),
+            }),
+          );
+        } catch {
+          // ignore storage errors
+        }
+        setBootLoaded(true);
+        setBootWaking(false);
+        setBootFailed(null);
       } catch {
         // One quiet retry covers a server that was still waking up.
         if (mounted && attempt < 1) {
           window.setTimeout(() => void fetchBootstrap(attempt + 1), 4000);
+        } else if (mounted) {
+          // Fix 1: চুপচাপ খালি হোম নয় — হলুদ ব্যানারে ঠিকানা + আবার চেষ্টা দেখাও।
+          setBootWaking(false);
+          setBootFailed(resolveApiUrl('/api/bootstrap'));
         }
       } finally {
         window.clearTimeout(timeout);
@@ -287,11 +358,12 @@ export default function App() {
     return () => {
       mounted = false;
       window.clearTimeout(splashTimer);
+      window.clearTimeout(wakingTimer);
       window.clearTimeout(silentTimer);
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [bootRetryTick]);
 
   // Browser/Android Hardware Back Stack & Background Autosave integration
   useEffect(() => {
@@ -382,6 +454,11 @@ export default function App() {
       return;
     }
     setPermissionNotice(null);
+    try {
+      sessionStorage.setItem(NAV_STORAGE_KEY, dest);
+    } catch {
+      // ignore
+    }
     window.history.pushState({ dest }, '');
     setActiveNav(dest);
   };
@@ -483,6 +560,11 @@ export default function App() {
           <Loader2 className="w-4 h-4 animate-spin text-[#E5B84B]" />
           <span>{copy.common.loading}</span>
         </div>
+        {bootWaking && (
+          <p className="mt-3 text-xs text-[#FDE68A] max-w-xs leading-relaxed">
+            সার্ভার চালু হচ্ছে, একটু অপেক্ষা করুন — ৬০ সেকেন্ড পর্যন্ত লাগতে পারে।
+          </p>
+        )}
       </div>
     );
   }
@@ -500,7 +582,7 @@ export default function App() {
 
   const updateOverlay = (
     <Suspense fallback={null}>
-      <UpdateModal lang={lang} updateState={updateState} />
+      <UpdateModal lang={lang} updateState={updateState} variant={editorState ? 'sheet' : 'dialog'} />
     </Suspense>
   );
 
@@ -544,6 +626,7 @@ export default function App() {
     return (
       <>
         <Suspense fallback={<ViewLoading />}>
+          <RouteBoundary onGoHome={() => setEditorState(null)}>
           <EditorWorkspace
             lang={lang}
             project={editorState.project}
@@ -558,6 +641,7 @@ export default function App() {
               setEditorState((prev) => (prev ? { ...prev, project: updated } : null));
             }}
           />
+          </RouteBoundary>
         </Suspense>
         {backgroundUpdatePill}
         {updateOverlay}
@@ -620,6 +704,34 @@ export default function App() {
 
       <OfflineIndicator lang={lang} />
 
+      {/* Fix 1: সার্ভারে সংযোগ হয়নি — ঠিকানাসহ হলুদ ব্যানার, আবার চেষ্টা + কপি। */}
+      {bootFailed && (
+        <div className="bg-[#1A2414] border-b border-[#E5B84B]/25 px-4 py-2.5 text-xs text-[#FDE68A] flex flex-wrap items-center justify-center gap-2">
+          <span className="break-all">
+            সার্ভারে সংযোগ হয়নি (ঠিকানা: {bootFailed})। সংরক্ষিত তথ্য দেখাচ্ছি।
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setBootFailed(null);
+              setBootRetryTick((t) => t + 1);
+            }}
+            className="min-h-[32px] px-3 rounded-lg bg-[#E5B84B] text-[#06140F] font-semibold cursor-pointer"
+          >
+            আবার চেষ্টা করুন
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(bootFailed).catch(() => undefined);
+            }}
+            className="min-h-[32px] px-3 rounded-lg bg-[#102A21] border border-[#E5B84B]/30 text-[#FDE68A] cursor-pointer"
+          >
+            ঠিকানা কপি করুন
+          </button>
+        </div>
+      )}
+
       {/* Offline Grace Mode Advisory */}
       {licenseState.offlineGraceMode && (
         <div className="bg-[#1A2414] border-b border-[#E5B84B]/25 px-4 py-2 text-xs text-[#FDE68A] flex items-center justify-center gap-2">
@@ -661,6 +773,7 @@ export default function App() {
             lang={lang}
             projects={projects}
             templates={templates}
+            loading={!bootLoaded}
             onQuickCodeImport={handleQuickCodeImport}
             onNavigateCreate={(mode) => {
               setCreateInitialMode(mode);
@@ -685,6 +798,7 @@ export default function App() {
         )}
 
         {activeNav === 'create' && (
+          <RouteBoundary onGoHome={() => navigateTo('home')}>
           <CreateView
             lang={lang}
             initialMode={createInitialMode}
@@ -696,9 +810,11 @@ export default function App() {
             onProjectCreatedAndPreview={handleProjectCreatedAndPreview}
             onNavigateSettings={() => navigateTo('settings')}
           />
+          </RouteBoundary>
         )}
 
         {activeNav === 'tools' && (
+          <RouteBoundary onGoHome={() => navigateTo('home')}>
           <ToolsView
             lang={lang}
             onCreateProjectFromTool={(proj) => {
@@ -706,9 +822,11 @@ export default function App() {
               openEditor(proj, 'preview');
             }}
           />
+          </RouteBoundary>
         )}
 
         {activeNav === 'settings' && (
+          <RouteBoundary onGoHome={() => navigateTo('home')}>
           <SettingsView
             lang={lang}
             settings={settings}
@@ -724,6 +842,7 @@ export default function App() {
             onNarrationUpdated={setNarrationCredentials}
             onLicenseUpdated={setLicenseState}
           />
+          </RouteBoundary>
         )}
         </Suspense>
       </main>

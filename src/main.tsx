@@ -2,7 +2,11 @@ import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import App from './App.tsx';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
+import { installHtmlJsonGuard } from './utils/androidBridge';
 import './index.css';
+
+// Fix 1: সার্ভার HTML দিলে res.json() বাংলায় আসল কারণ জানাবে — রেন্ডারের আগেই চালু।
+installHtmlJsonGuard();
 
 // Service worker policy: PWA caching is for the web build only. Inside the
 // Capacitor Android WebView a precaching service worker serves stale JS
