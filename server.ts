@@ -329,10 +329,48 @@ async function startServer() {
     }
   });
 
+  /**
+   * ক্লায়েন্ট থেকে আসা প্রজেক্ট JSON যাচাই করে সার্ভারের BornoProject বানায়।
+   * ন্যূনতম আকার না মিললে null — তখন 404 যায়।
+   */
+  const restoreProjectFromClient = (
+    raw: Partial<BornoProject> | undefined,
+    id: string,
+  ): BornoProject | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const hasScenes = Array.isArray(raw.scenes);
+    const hasFiles = Array.isArray(raw.files);
+    if (!raw.visual || (!hasScenes && !hasFiles)) return null;
+    const now = new Date().toISOString();
+    const base = {
+      ...(raw as BornoProject),
+      id,
+      scenes: hasScenes ? raw.scenes! : [],
+      files: hasFiles ? raw.files! : [],
+      checkpoints: Array.isArray(raw.checkpoints) ? raw.checkpoints : [],
+      createdAt: raw.createdAt || now,
+      updatedAt: now,
+    } as BornoProject;
+    return base.projectType === 'bornomotion-scenes' ? hydrateBornoSceneProjectIfNeeded(base) : base;
+  };
+
   app.put('/api/projects/:id', (req, res) => {
     const store = loadStore();
     const idx = store.projects.findIndex((p) => p.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Project not found.' });
+    if (idx === -1) {
+      // সার্ভার রিস্টার্ট/স্লিপে ডিস্কের ডেটা মুছে গেলেও ফোনের প্রজেক্ট হারাবে না:
+      // বডিতে পূর্ণ প্রজেক্ট থাকলে সেটাই সার্ভারে আবার বসিয়ে নেওয়া হয়।
+      const restored = restoreProjectFromClient(req.body, req.params.id);
+      if (!restored) {
+        return res.status(404).json({
+          error: 'Project not found.',
+          hintBn: 'প্রজেক্টটি সার্ভারে নেই এবং পূর্ণ প্রজেক্ট পাঠানো হয়নি। এডিটর আবার খুলে সংরক্ষণ করুন।',
+        });
+      }
+      store.projects.unshift(restored);
+      saveStore(store);
+      return res.json({ project: restored, restored: true });
+    }
     const existing = store.projects[idx];
     const incoming = req.body as Partial<BornoProject>;
     const updated: BornoProject = {
@@ -1403,15 +1441,49 @@ async function startServer() {
 
   app.post('/api/agent/edit', async (req, res) => {
     try {
-      const { projectId, instruction, providerId, modelId } = req.body as {
-        projectId: string;
-        instruction: string;
-        providerId?: string;
-        modelId?: string;
-      };
+      const { projectId, instruction: rawInstruction, providerId, modelId, project: clientProject } =
+        req.body as {
+          projectId: string;
+          instruction: string;
+          providerId?: string;
+          modelId?: string;
+          /** ফোনে খোলা পূর্ণ প্রজেক্ট — সার্ভারে না থাকলে এটা থেকে পুনরুদ্ধার হয়। */
+          project?: Partial<BornoProject>;
+        };
+      const instruction = String(rawInstruction || '').trim();
+      if (!instruction) {
+        return res.status(400).json({
+          ok: false,
+          status: 'TASK_FAILED',
+          error: 'Instruction is required.',
+          hintBn: 'কী বদলাতে চান তা লিখুন।',
+        });
+      }
+      // শুধু প্রজেক্ট আইডি (যেমন bm-mxbr0ivo-lc06) পেস্ট করলে এজেন্টকে কিছু বলা হয় না।
+      if (/^bm-[a-z0-9]+(-[a-z0-9]+)*$/i.test(instruction)) {
+        return res.status(400).json({
+          ok: false,
+          status: 'TASK_FAILED',
+          error: 'The text is a project ID, not an instruction.',
+          hintBn:
+            'প্রজেক্ট আইডি দিতে হবে না — প্রজেক্ট এমনিতেই খোলা আছে। শুধু লিখুন কী বদলাতে চান, যেমন "দ্বিতীয় দৃশ্যের লেখা ছোট করো"।',
+        });
+      }
       const store = loadStore();
-      const project = store.projects.find((p) => p.id === projectId);
-      if (!project) return res.status(404).json({ error: 'Project not found.' });
+      let project = store.projects.find((p) => p.id === projectId);
+      if (!project) {
+        const restored = restoreProjectFromClient(clientProject, projectId);
+        if (!restored) {
+          return res.status(404).json({
+            ok: false,
+            status: 'TASK_FAILED',
+            error: 'Project not found.',
+            hintBn: 'প্রজেক্টটি সার্ভারে নেই। এডিটরে ফিরে "সংরক্ষণ" চাপুন, তারপর আবার চেষ্টা করুন।',
+          });
+        }
+        store.projects.unshift(restored);
+        project = restored;
+      }
 
       // Always create a checkpoint before applying agent edits
       const chk: ProjectCheckpoint = {

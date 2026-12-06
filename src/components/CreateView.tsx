@@ -1226,7 +1226,14 @@ export const CreateView: React.FC<CreateViewProps> = ({
             </label>
             <textarea
               value={topic}
-              onChange={(e) => setTopic(e.target.value)}
+              onChange={(e) => {
+                setTopic(e.target.value);
+                // আগের "বিষয় লিখুন" এরর লেখা শুরু করলেই মুছে যাবে।
+                if (agentError || agentDiagnostics) {
+                  setAgentError(null);
+                  setAgentDiagnostics(null);
+                }
+              }}
               rows={4}
               placeholder={copy.create.topicPlaceholder}
               className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 focus:border-[#E5B84B] focus:outline-none p-3.5 text-sm text-[#ECFDF5] placeholder:text-[#5B7E70]"
