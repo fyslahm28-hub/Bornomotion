@@ -46,6 +46,7 @@ import {
   fetchPublicUrlSource,
 } from './server/importRoutes.ts';
 import {
+  runAgentStep,
   runAudioToScenesOrSrt,
   runAutoRepairCode,
   runBuiltInAgentTask,
@@ -1435,6 +1436,55 @@ async function startServer() {
         error: diagnostics.message,
         hintBn: diagnostics.hintBn,
         diagnostics,
+      });
+    }
+  });
+
+  // Execute ONE plan step for real via its specialist agent.
+  // The step record is 'done' only when the agent returned output;
+  // failures return the step record with status 'failed' + the real error.
+  app.post('/api/agent/step', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        stepId?: string;
+        agent?: import('./src/types/bornomotion.ts').AgentRole;
+        title?: string;
+        description?: string;
+        taskContext?: string;
+        providerId?: string;
+        modelId?: string;
+      };
+      if (!body.agent || !body.title) {
+        return res.status(400).json({
+          ok: false,
+          status: 'TASK_FAILED',
+          error: 'Agent step requires agent and title.',
+          hintBn: 'এজেন্ট ধাপ চালাতে agent ও title লাগবে।',
+        });
+      }
+      const result = await runAgentStep({
+        stepId: body.stepId || `step-${Date.now().toString(36)}`,
+        agent: body.agent,
+        title: body.title,
+        description: body.description || '',
+        taskContext: body.taskContext || '',
+        providerId: body.providerId,
+        modelId: body.modelId,
+      });
+      res.json({ ok: true, status: 'TASK_SUCCESS', ...result });
+    } catch (err) {
+      const diagnostics = extractAgentErrorDiagnostics(
+        err,
+        (req.body?.agent as import('./src/types/bornomotion.ts').AgentRole) || 'orchestrator',
+      );
+      const statusCode = err instanceof AgentExecutionError ? err.statusCode : 400;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 400).json({
+        ok: false,
+        status: 'TASK_FAILED',
+        error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
+        diagnostics,
+        stepRecord: (err as { stepRecord?: unknown }).stepRecord,
       });
     }
   });
