@@ -11,9 +11,12 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  disableNetwork,
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
+  setLogLevel,
   type Firestore,
 } from 'firebase/firestore';
 import { getFunctions, type Functions } from 'firebase/functions';
@@ -26,12 +29,70 @@ export { appCheck, getAppCheckHeaders } from './firebaseAppCheck';
 export const OWNER_NAME = 'FOYSAL AHAMAD';
 export const OWNER_EMAIL = 'foysalahamad102@gmail.com';
 
+// Prevent @firebase/firestore internal WebChannel backoff logger from spamming
+// console error streams when free-tier daily quota is temporarily exhausted.
+try {
+  setLogLevel('silent');
+} catch {
+  // ignore
+}
+
 // CRITICAL: Always pass firebaseConfig.firestoreDatabaseId so the app hits the provisioned Enterprise database
 export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth: Auth = getAuth(app);
 export const functions: Functions = getFunctions(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+const QUOTA_COOLDOWN_STORAGE_KEY = 'bornomotion_firestore_quota_cooldown_until_v1';
+const QUOTA_COOLDOWN_DURATION_MS = 15 * 60 * 1000; // 15 minutes cooldown before retrying Firestore
+
+export function isFirestoreQuotaExceededError(error: unknown): boolean {
+  const code = String((error as { code?: string })?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code.includes('resource-exhausted') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota exceeded')
+  );
+}
+
+export function isFirestoreQuotaCooldownActive(now = Date.now()): boolean {
+  try {
+    const raw = localStorage.getItem(QUOTA_COOLDOWN_STORAGE_KEY);
+    if (!raw) return false;
+    const until = Number(raw);
+    if (!Number.isFinite(until) || now >= until) {
+      localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function markFirestoreQuotaCooldown(targetDb: Firestore = db): void {
+  try {
+    localStorage.setItem(
+      QUOTA_COOLDOWN_STORAGE_KEY,
+      String(Date.now() + QUOTA_COOLDOWN_DURATION_MS),
+    );
+  } catch {
+    // ignore storage errors
+  }
+  // Immediately halt Firestore WebChannel background retry loop
+  void disableNetwork(targetDb).catch(() => {});
+}
+
+export function clearFirestoreQuotaCooldown(targetDb: Firestore = db): void {
+  try {
+    localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  void enableNetwork(targetDb).catch(() => {});
+}
 
 const appCheckInstance = appCheck;
 const appCheckSupported = Boolean(appCheckInstance) || isNativeAndroid();
@@ -75,6 +136,9 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
+  if (isFirestoreQuotaExceededError(error)) {
+    markFirestoreQuotaCooldown(db);
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -92,18 +156,30 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.warn('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
 export async function testConnection(): Promise<{ ok: boolean; error?: string }> {
+  if (isFirestoreQuotaCooldownActive()) {
+    return {
+      ok: false,
+      error: 'Firestore daily free-tier quota exceeded. Quota resets at midnight Pacific Time.',
+    };
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return { ok: true };
   } catch (error) {
+    if (isFirestoreQuotaExceededError(error)) {
+      markFirestoreQuotaCooldown(db);
+      return {
+        ok: false,
+        error: 'Firestore daily free-tier quota exceeded. Quota resets at midnight Pacific Time.',
+      };
+    }
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
       return { ok: false, error: msg };
     }
     // Missing or insufficient permissions on unauthenticated ping simply confirms online connectivity to Firestore

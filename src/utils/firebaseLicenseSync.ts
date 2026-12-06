@@ -17,6 +17,7 @@ import {
   db,
   firebaseRuntimeInfo,
   handleFirestoreError,
+  isFirestoreQuotaCooldownActive,
   OWNER_EMAIL,
   OWNER_NAME,
   OperationType,
@@ -41,11 +42,24 @@ async function sha256Hex(input: string): Promise<string> {
     .join('');
 }
 
-export async function bootstrapFirebaseOwnerRecords(user: User): Promise<void> {
+export async function bootstrapFirebaseOwnerRecords(user: User, force = false): Promise<void> {
   if (!user.emailVerified || user.email?.toLowerCase() !== OWNER_EMAIL) {
     return;
   }
+  if (isFirestoreQuotaCooldownActive()) {
+    return;
+  }
   const uid = sanitizeId(user.uid);
+  const bootstrapFlagKey = `bornomotion_owner_bootstrapped_v1_${uid}`;
+  if (!force) {
+    try {
+      if (localStorage.getItem(bootstrapFlagKey) === '1') {
+        return;
+      }
+    } catch {
+      // ignore
+    }
+  }
   const adminKeyHash = await sha256Hex(`ADMIN-${user.uid}-${OWNER_EMAIL}`);
 
   try {
@@ -118,6 +132,11 @@ export async function bootstrapFirebaseOwnerRecords(user: User): Promise<void> {
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
+    try {
+      localStorage.setItem(bootstrapFlagKey, '1');
+    } catch {
+      // ignore
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'license_plans|app_settings');
   }
@@ -399,16 +418,19 @@ export async function fetchFirestoreAdminSnapshot(): Promise<FirestoreSyncSnapsh
   if (!user || !user.emailVerified || user.email?.toLowerCase() !== OWNER_EMAIL) {
     return null;
   }
+  if (isFirestoreQuotaCooldownActive()) {
+    return null;
+  }
   try {
     const [adminsSnap, licSnap, usersSnap, devSnap, logsSnap, plansSnap, settingsSnap] =
       await Promise.all([
-        getDocs(collection(db, 'admins')),
-        getDocs(collection(db, 'licenses')),
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'devices')),
+        getDocs(query(collection(db, 'admins'), limit(100))),
+        getDocs(query(collection(db, 'licenses'), limit(100))),
+        getDocs(query(collection(db, 'users'), limit(100))),
+        getDocs(query(collection(db, 'devices'), limit(100))),
         getDocs(query(collection(db, 'license_logs'), orderBy('createdAt', 'desc'), limit(50))),
-        getDocs(collection(db, 'license_plans')),
-        getDocs(collection(db, 'app_settings')),
+        getDocs(query(collection(db, 'license_plans'), limit(20))),
+        getDocs(query(collection(db, 'app_settings'), limit(10))),
       ]);
     return {
       adminsCount: adminsSnap.size,

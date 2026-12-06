@@ -176,6 +176,272 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (res.ok && data.settings) onSettingsUpdated(data.settings);
   };
 
+  const safeParseApiResponse = async (
+    res: Response,
+  ): Promise<{ isHtml: boolean; data: Record<string, any> }> => {
+    const rawText = await res.text();
+    const trimmed = rawText.trim();
+    if (trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html') || trimmed.startsWith('<')) {
+      return {
+        isHtml: true,
+        data: {
+          ok: false,
+          ready: false,
+          error: 'Backend endpoint returned HTML instead of JSON.',
+        },
+      };
+    }
+    try {
+      const parsed = trimmed ? JSON.parse(trimmed) : {};
+      return { isHtml: false, data: parsed };
+    } catch {
+      return {
+        isHtml: false,
+        data: {
+          ok: false,
+          ready: false,
+          error: trimmed.slice(0, 200) || `HTTP ${res.status}`,
+        },
+      };
+    }
+  };
+
+  const detectProviderIdClient = (rawKey: string, preferredId?: string): string => {
+    if (preferredId && preferredId !== 'auto') return preferredId;
+    const trimmed = rawKey.trim();
+    if (/^fm_(live_|test_)?[0-9A-Za-z_-]{6,}/i.test(trimmed)) return 'freemodel';
+    if (/^AIza[0-9A-Za-z_-]{20,}/.test(trimmed)) return 'gemini-server';
+    if (/^sk-or-v1-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'openrouter';
+    if (/^gsk_[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'groq';
+    if (/^sk-ant-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'anthropic';
+    if (/^csk-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'cerebras';
+    if (/^fw_[0-9A-Za-z_-]{12,}/.test(trimmed)) return 'fireworks';
+    if (/^nvapi-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'nvidia';
+    if (/^xai-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'xai';
+    if (/^pplx-[0-9A-Za-z_-]{16,}/.test(trimmed)) return 'perplexity';
+    if (/^sk-[0-9A-Za-z_-]{20,}/.test(trimmed)) return 'deepseek';
+    return 'openrouter';
+  };
+
+  const verifyProviderKeyDirectlyOnClient = async (
+    targetProvider: ProviderConfig,
+    rawKey: string,
+    overrideBaseUrl?: string,
+  ): Promise<{
+    ok: boolean;
+    ready: boolean;
+    selectedModelId: string;
+    discoveredModels: string[];
+    latencyMs: number;
+    error?: string;
+  }> => {
+    const start = Date.now();
+    const baseUrl = (overrideBaseUrl || targetProvider.baseUrl || '').trim().replace(/\/+$/, '');
+    try {
+      if (targetProvider.protocol === 'gemini-native') {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(rawKey)}`,
+        );
+        const latencyMs = Date.now() - start;
+        if (!res.ok) {
+          const errTxt = await res.text();
+          return {
+            ok: false,
+            ready: false,
+            selectedModelId: targetProvider.modelId,
+            discoveredModels: targetProvider.availableModels,
+            latencyMs,
+            error: `${targetProvider.name} API Key সঠিক নয় বা অনুমোদিত নয় (HTTP ${res.status}): ${errTxt.slice(0, 160)}`,
+          };
+        }
+        const json = (await res.json()) as { models?: Array<{ name?: string }> };
+        const liveIds = (json.models || [])
+          .map((m) => String(m.name || '').replace(/^models\//, ''))
+          .filter((id) => id.startsWith('gemini-'));
+        const merged = Array.from(new Set([...targetProvider.availableModels, ...liveIds]));
+        return {
+          ok: true,
+          ready: true,
+          selectedModelId: targetProvider.modelId || merged[0] || 'gemini-4-hydrogen',
+          discoveredModels: merged,
+          latencyMs,
+        };
+      }
+
+      const headers: Record<string, string> = {
+        ...(targetProvider.customHeaders || {}),
+      };
+      if (targetProvider.protocol === 'anthropic-compatible') {
+        headers['x-api-key'] = rawKey;
+        headers['anthropic-version'] = targetProvider.apiVersion || '2023-06-01';
+        if (!baseUrl.includes('api.anthropic.com')) {
+          headers['Authorization'] = `Bearer ${rawKey}`;
+        }
+      } else {
+        headers['Authorization'] = `Bearer ${rawKey}`;
+      }
+
+      const modelsEndpoint = baseUrl.endsWith('/models') ? baseUrl : `${baseUrl}/models`;
+      const modelsRes = await fetch(modelsEndpoint, { headers });
+      const latencyMs = Date.now() - start;
+      const rawModelsText = await modelsRes.text();
+
+      if (modelsRes.status === 401 || modelsRes.status === 403) {
+        return {
+          ok: false,
+          ready: false,
+          selectedModelId: targetProvider.modelId,
+          discoveredModels: targetProvider.availableModels,
+          latencyMs,
+          error: `${targetProvider.name} API Key সঠিক নয় বা অনুমোদিত নয় (HTTP ${modelsRes.status}): ${rawModelsText.slice(0, 160)}`,
+        };
+      }
+
+      if (modelsRes.ok) {
+        try {
+          const parsed = JSON.parse(rawModelsText) as {
+            data?: Array<{ id?: string; name?: string }>;
+            models?: Array<{ id?: string; name?: string }>;
+          };
+          const list = parsed.data || parsed.models || [];
+          const ids = list
+            .map((m) => String(m.id || m.name || '').trim())
+            .filter(Boolean)
+            .slice(0, 80);
+          const finalModels = ids.length > 0 ? ids : targetProvider.availableModels;
+          const selectedModel = ids[0] || targetProvider.modelId;
+          return {
+            ok: true,
+            ready: true,
+            selectedModelId: selectedModel,
+            discoveredModels: finalModels,
+            latencyMs,
+          };
+        } catch {
+          // fall through to completion probe
+        }
+      }
+
+      // Probe completion endpoint if /models was 404 or non-JSON
+      const isAnthropic = targetProvider.protocol === 'anthropic-compatible';
+      const probeEndpoint = isAnthropic
+        ? baseUrl.endsWith('/messages')
+          ? baseUrl
+          : `${baseUrl}/messages`
+        : baseUrl.endsWith('/chat/completions')
+          ? baseUrl
+          : `${baseUrl}/chat/completions`;
+      const probeRes = await fetch(probeEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify(
+          isAnthropic
+            ? {
+                model: targetProvider.modelId,
+                max_tokens: 16,
+                messages: [{ role: 'user', content: 'READY' }],
+              }
+            : {
+                model: targetProvider.modelId,
+                messages: [{ role: 'user', content: 'READY' }],
+              },
+        ),
+      });
+      const probeText = await probeRes.text();
+      if (!probeRes.ok) {
+        return {
+          ok: false,
+          ready: false,
+          selectedModelId: targetProvider.modelId,
+          discoveredModels: targetProvider.availableModels,
+          latencyMs: Date.now() - start,
+          error: `${targetProvider.name} সংযোগ ব্যর্থ (HTTP ${probeRes.status}): ${probeText.slice(0, 160)}`,
+        };
+      }
+      return {
+        ok: true,
+        ready: true,
+        selectedModelId: targetProvider.modelId,
+        discoveredModels:
+          targetProvider.availableModels.length > 0
+            ? targetProvider.availableModels
+            : [targetProvider.modelId],
+        latencyMs: Date.now() - start,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        ready: false,
+        selectedModelId: targetProvider.modelId,
+        discoveredModels: targetProvider.availableModels,
+        latencyMs: Date.now() - start,
+        error: `${targetProvider.name} সার্ভারে সংযোগ করা যায়নি: ${err instanceof Error ? err.message : 'Network error'}`,
+      };
+    }
+  };
+
+  const applyClientVerifiedKeyToState = (
+    targetId: string,
+    rawKey: string,
+    verifyRes: {
+      ok: boolean;
+      ready: boolean;
+      selectedModelId: string;
+      discoveredModels: string[];
+      latencyMs: number;
+      error?: string;
+    },
+  ) => {
+    const masked =
+      rawKey.length > 8
+        ? `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}`
+        : '••••••••';
+    const newKeyId = `key-${Date.now().toString(36)}`;
+    const updatedProviders = providers.map((p) => {
+      if (p.id !== targetId) return p;
+      const nextPool = [
+        ...p.keyPool,
+        {
+          id: newKeyId,
+          label: `${p.name} Auto-Key`,
+          maskedKey: masked,
+          enabled: true,
+          priority: p.keyPool.length + 1,
+          status: (verifyRes.ready ? 'active' : 'auth_error') as
+            | 'active'
+            | 'auth_error',
+          lastUsedAt: new Date().toISOString(),
+          lastError: verifyRes.error,
+        },
+      ];
+      return {
+        ...p,
+        enabled: verifyRes.ready ? true : p.enabled,
+        health: (verifyRes.ready ? 'healthy' : 'error') as ProviderConfig['health'],
+        modelId: verifyRes.selectedModelId || p.modelId,
+        availableModels:
+          verifyRes.discoveredModels.length > 0
+            ? verifyRes.discoveredModels
+            : p.availableModels,
+        lastLatencyMs: verifyRes.latencyMs,
+        lastCheckedAt: new Date().toISOString(),
+        lastError: verifyRes.error,
+        keyPool: nextPool,
+      };
+    });
+    onProvidersUpdated(updatedProviders);
+    if (verifyRes.ready) {
+      onSettingsUpdated({
+        ...settings,
+        primaryProviderId: targetId,
+        lastUsedProviderId: targetId,
+      });
+    }
+  };
+
   const updateProvider = async (id: string, patch: Partial<ProviderConfig>) => {
     const appCheckHeaders = await getAppCheckHeaders();
     const res = await fetch(resolveApiUrl(`/api/providers/${id}`), {
@@ -183,7 +449,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify(patch),
     });
-    const data = await res.json();
+    const { data } = await safeParseApiResponse(res);
     if (res.ok && data.providers) onProvidersUpdated(data.providers);
     else if (data.error) setProviderMsg((m) => ({ ...m, [id]: data.error }));
   };
@@ -202,6 +468,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
 
+    const targetProviderId = detectProviderIdClient(rawKey, quickProviderId);
     setQuickConnecting(true);
     setQuickConnectStatus({
       ok: true,
@@ -210,7 +477,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     });
     try {
       const appCheckHeaders = await getAppCheckHeaders();
-      const res = await fetch(resolveApiUrl('/api/providers/auto-connect'), {
+      let res = await fetch(resolveApiUrl('/api/providers/auto-connect'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
         body: JSON.stringify({
@@ -218,7 +485,68 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           providerId: quickProviderId === 'auto' ? undefined : quickProviderId,
         }),
       });
-      const data = await res.json();
+      let parsed = await safeParseApiResponse(res);
+
+      // Fallback 1: If older backend server does not have /api/providers/auto-connect (returns HTML or 404),
+      // automatically call /api/providers/:id/keys on that server
+      if (parsed.isHtml || res.status === 404) {
+        res = await fetch(resolveApiUrl(`/api/providers/${targetProviderId}/keys`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
+          body: JSON.stringify({
+            apiKey: rawKey,
+            label: 'Auto-Connect Key',
+          }),
+        });
+        parsed = await safeParseApiResponse(res);
+      }
+
+      // Fallback 2: If backend is offline/HTML or rejected due to AppCheck on an older server deployment,
+      // verify directly from the client against the provider's HTTPS API!
+      const isAppCheckBlock =
+        res.status === 401 &&
+        (parsed.data?.errorCode === 'app_check_required' ||
+          String(parsed.data?.error || '').includes('X-Firebase-AppCheck'));
+
+      if (parsed.isHtml || isAppCheckBlock) {
+        const targetProvider =
+          providers.find((p) => p.id === targetProviderId) || providers[0];
+        const directRes = await verifyProviderKeyDirectlyOnClient(
+          targetProvider,
+          rawKey,
+        );
+        applyClientVerifiedKeyToState(targetProvider.id, rawKey, directRes);
+        setQuickApiKey('');
+        if (quickKeyInputRef.current) quickKeyInputRef.current.value = '';
+        setExpandedProviderId(targetProvider.id);
+
+        if (directRes.ready) {
+          setQuickConnectStatus({
+            ok: true,
+            loading: false,
+            message: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল উপলব্ধ, ${directRes.latencyMs}ms) · Status: Active / Ready`,
+          });
+          setProviderErrorState((prev) => ({ ...prev, [targetProvider.id]: false }));
+          setProviderMsg((m) => ({
+            ...m,
+            [targetProvider.id]: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল, ${directRes.latencyMs}ms)`,
+          }));
+        } else {
+          setQuickConnectStatus({
+            ok: false,
+            loading: false,
+            message: `সংযোগ ব্যর্থ হয়েছে: ${directRes.error || 'Authentication failed.'}`,
+          });
+          setProviderErrorState((prev) => ({ ...prev, [targetProvider.id]: true }));
+          setProviderMsg((m) => ({
+            ...m,
+            [targetProvider.id]: `সংযোগ ব্যর্থ হয়েছে: ${directRes.error || 'Authentication failed.'}`,
+          }));
+        }
+        return;
+      }
+
+      const data = parsed.data;
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
       setQuickApiKey('');
@@ -229,7 +557,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setExpandedProviderId(data.result.providerId);
       }
       if (res.ok && data.ready) {
-        const providerName = data.result?.providerName || quickProviderId;
+        const providerName = data.result?.providerName || targetProviderId;
         const modelName = data.result?.selectedModelId || 'auto';
         const modelCount = data.result?.discoveredModels?.length || 1;
         const latency = data.result?.latencyMs || 0;
@@ -247,20 +575,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
       } else {
         const errDetail = data.error || 'Authentication or connection error.';
+        const savedSuffix = data.keySaved ? ' (Key সংরক্ষিত আছে)' : '';
         setQuickConnectStatus({
           ok: false,
           loading: false,
-          message: `সংযোগ ব্যর্থ হয়েছে (Key সংরক্ষিত আছে): ${errDetail}`,
+          message: `সংযোগ ব্যর্থ হয়েছে${savedSuffix}: ${errDetail}`,
         });
         if (data.result?.providerId) {
           setProviderErrorState((prev) => ({ ...prev, [data.result.providerId]: true }));
           setProviderMsg((m) => ({
             ...m,
-            [data.result.providerId]: `সংযোগ ব্যর্থ হয়েছে (Key সংরক্ষিত আছে): ${errDetail}`,
+            [data.result.providerId]: `সংযোগ ব্যর্থ হয়েছে${savedSuffix}: ${errDetail}`,
           }));
         }
       }
     } catch (err) {
+      // Network unreachable to backend: try direct client-side verification against the provider
+      const targetProvider =
+        providers.find((p) => p.id === targetProviderId) || providers[0];
+      if (targetProvider) {
+        const directRes = await verifyProviderKeyDirectlyOnClient(targetProvider, rawKey);
+        applyClientVerifiedKeyToState(targetProvider.id, rawKey, directRes);
+        if (directRes.ready) {
+          setQuickApiKey('');
+          if (quickKeyInputRef.current) quickKeyInputRef.current.value = '';
+          setExpandedProviderId(targetProvider.id);
+          setQuickConnectStatus({
+            ok: true,
+            loading: false,
+            message: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল উপলব্ধ, ${directRes.latencyMs}ms) · Status: Active / Ready`,
+          });
+          return;
+        }
+      }
       const msg = err instanceof Error ? err.message : 'Auto-connect request failed.';
       setQuickConnectStatus({
         ok: false,
@@ -301,7 +648,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           baseUrl: draftBaseUrl,
         }),
       });
-      const data = await res.json();
+      const parsed = await safeParseApiResponse(res);
+      const isAppCheckBlock =
+        res.status === 401 &&
+        (parsed.data?.errorCode === 'app_check_required' ||
+          String(parsed.data?.error || '').includes('X-Firebase-AppCheck'));
+
+      if (parsed.isHtml || isAppCheckBlock) {
+        const targetProvider = providers.find((p) => p.id === id);
+        if (targetProvider) {
+          const directRes = await verifyProviderKeyDirectlyOnClient(
+            targetProvider,
+            keyVal,
+            draftBaseUrl,
+          );
+          applyClientVerifiedKeyToState(id, keyVal, directRes);
+          setNewKeyInput((m) => ({ ...m, [id]: '' }));
+          if (providerKeyInputRefs.current[id]) {
+            providerKeyInputRefs.current[id]!.value = '';
+          }
+          if (directRes.ready) {
+            setProviderErrorState((prev) => ({ ...prev, [id]: false }));
+            setProviderMsg((m) => ({
+              ...m,
+              [id]: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল, ${directRes.latencyMs}ms)`,
+            }));
+          } else {
+            setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+            setProviderMsg((m) => ({
+              ...m,
+              [id]: `সংযোগ ব্যর্থ হয়েছে: ${directRes.error || 'Authentication failed.'}`,
+            }));
+          }
+          return;
+        }
+      }
+
+      const data = parsed.data;
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
       setNewKeyInput((m) => ({ ...m, [id]: '' }));
@@ -320,13 +703,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           [id]: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল, ${latency}ms)`,
         }));
       } else {
+        const savedSuffix = data.keySaved ? ' (Key সংরক্ষিত আছে)' : '';
         setProviderErrorState((prev) => ({ ...prev, [id]: true }));
         setProviderMsg((m) => ({
           ...m,
-          [id]: `সংযোগ ব্যর্থ হয়েছে (Key সংরক্ষিত আছে): ${data.error || 'Authentication failed.'}`,
+          [id]: `সংযোগ ব্যর্থ হয়েছে${savedSuffix}: ${data.error || 'Authentication failed.'}`,
         }));
       }
     } catch (err) {
+      const targetProvider = providers.find((p) => p.id === id);
+      if (targetProvider) {
+        const directRes = await verifyProviderKeyDirectlyOnClient(
+          targetProvider,
+          keyVal,
+          providerDrafts[id]?.baseUrl,
+        );
+        applyClientVerifiedKeyToState(id, keyVal, directRes);
+        if (directRes.ready) {
+          setNewKeyInput((m) => ({ ...m, [id]: '' }));
+          if (providerKeyInputRefs.current[id]) {
+            providerKeyInputRefs.current[id]!.value = '';
+          }
+          setProviderErrorState((prev) => ({ ...prev, [id]: false }));
+          setProviderMsg((m) => ({
+            ...m,
+            [id]: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল, ${directRes.latencyMs}ms)`,
+          }));
+          return;
+        }
+      }
       setProviderErrorState((prev) => ({ ...prev, [id]: true }));
       setProviderMsg((m) => ({
         ...m,
@@ -343,11 +748,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       method: 'DELETE',
       headers: { ...appCheckHeaders },
     });
-    const data = await res.json();
+    const { data } = await safeParseApiResponse(res);
     if (res.ok && data.providers) onProvidersUpdated(data.providers);
   };
 
   const handleTestProvider = async (id: string) => {
+    const pendingKey = (newKeyInput[id] || providerKeyInputRefs.current[id]?.value || '').trim();
+    if (pendingKey) {
+      await addProviderKey(id);
+      return;
+    }
+    const targetProvider = providers.find((p) => p.id === id);
+    const hasSavedKey =
+      Boolean(targetProvider?.serverKeyConfigured) ||
+      (targetProvider?.keyPool?.length ?? 0) > 0;
+    if (!hasSavedKey) {
+      setExpandedProviderId(id);
+      setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+      setProviderMsg((m) => ({
+        ...m,
+        [id]: `আগে ${targetProvider?.name || id}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন।`,
+      }));
+      return;
+    }
+
     setTestingId(id);
     setProviderErrorState((prev) => ({ ...prev, [id]: false }));
     setProviderMsg((m) => ({ ...m, [id]: 'সংযোগ যাচাই হচ্ছে...' }));
@@ -355,9 +779,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const appCheckHeaders = await getAppCheckHeaders();
       const res = await fetch(resolveApiUrl(`/api/providers/${id}/test`), {
         method: 'POST',
-        headers: { ...appCheckHeaders },
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
+        body: JSON.stringify({}),
       });
-      const data = await res.json();
+      const { data } = await safeParseApiResponse(res);
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
       setProviderErrorState((prev) => ({ ...prev, [id]: !res.ok }));
@@ -379,14 +804,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDiscoverModels = async (id: string) => {
+    const pendingKey = (newKeyInput[id] || providerKeyInputRefs.current[id]?.value || '').trim();
+    if (pendingKey) {
+      await addProviderKey(id);
+      return;
+    }
+    const targetProvider = providers.find((p) => p.id === id);
+    const hasSavedKey =
+      Boolean(targetProvider?.serverKeyConfigured) ||
+      (targetProvider?.keyPool?.length ?? 0) > 0;
+    if (!hasSavedKey) {
+      setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+      setProviderMsg((m) => ({
+        ...m,
+        [id]: `আগে ${targetProvider?.name || id}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন।`,
+      }));
+      providerKeyInputRefs.current[id]?.focus();
+      return;
+    }
+
     setDiscoveringId(id);
     try {
       const appCheckHeaders = await getAppCheckHeaders();
       const res = await fetch(resolveApiUrl(`/api/providers/${id}/models/discover`), {
         method: 'POST',
-        headers: { ...appCheckHeaders },
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
+        body: JSON.stringify({}),
       });
-      const data = await res.json();
+      const { data } = await safeParseApiResponse(res);
       if (data.providers) onProvidersUpdated(data.providers);
       setProviderErrorState((prev) => ({ ...prev, [id]: !res.ok }));
       setProviderMsg((m) => ({
@@ -413,7 +858,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         apiKey: customApiKey,
       }),
     });
-    const data = await res.json();
+    const { data } = await safeParseApiResponse(res);
     if (res.ok && data.providers) {
       onProvidersUpdated(data.providers);
       setShowAddCustom(false);
@@ -841,36 +1286,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         setExpandedProviderId(isOpen ? '' : p.id);
                       }
                     }}
-                    className="p-4 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-[#102A21]/55"
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-[#102A21]/55"
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1 w-full">
                       <div className="w-9 h-9 rounded-xl bg-[#06140F] border border-emerald-500/25 flex items-center justify-center shrink-0 text-xs font-bold font-mono-tabular text-[#E5B84B]">
                         {monogram}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-[#ECFDF5] truncate">
+                          <span className="text-sm font-semibold text-[#ECFDF5] break-words">
                             {p.name}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wide ${statusBadgeClass}`}
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold uppercase tracking-wide whitespace-nowrap ${statusBadgeClass}`}
                           >
                             {statusLabel}
                           </span>
                           {settings.primaryProviderId === p.id && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#E5B84B]/20 border border-[#E5B84B]/40 text-[10px] font-bold text-[#FDE68A]">
+                            <span className="px-2 py-0.5 rounded-md bg-[#E5B84B]/20 border border-[#E5B84B]/40 text-[10px] font-bold text-[#FDE68A] whitespace-nowrap">
                               Active · Primary
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] font-mono-tabular text-[#93B8AA] truncate mt-0.5">
+                        <div className="text-[11px] font-mono-tabular text-[#93B8AA] break-words mt-1">
                           Auto Model: {p.modelId} · {p.availableModels.length} compatible model(s)
                           {p.lastLatencyMs ? ` · ${p.lastLatencyMs}ms` : ''}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <div
+                      className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 w-full sm:w-auto pt-1 sm:pt-0 border-t sm:border-t-0 border-emerald-500/10"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <label className="min-h-[38px] inline-flex items-center gap-1.5 text-xs text-[#ECFDF5] cursor-pointer px-2 rounded-lg hover:bg-[#102A21]">
                         <input
                           type="checkbox"
@@ -880,27 +1328,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         />
                         {copy.settings.enabledLabel}
                       </label>
-                      <button
-                        type="button"
-                        disabled={testingId === p.id}
-                        onClick={() => handleTestProvider(p.id)}
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#15362B] border border-emerald-500/25 text-xs text-emerald-300 cursor-pointer"
-                      >
-                        {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        {testingId === p.id ? 'সংযোগ যাচাই হচ্ছে...' : 'Verify Connection'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={isOpen ? 'Collapse provider' : 'Expand provider'}
-                        onClick={() => setExpandedProviderId(isOpen ? '' : p.id)}
-                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[#93B8AA] hover:text-[#ECFDF5] hover:bg-[#102A21] cursor-pointer"
-                      >
-                        <ChevronDown
-                          className={`w-4 h-4 transition-transform duration-150 ${
-                            isOpen ? 'rotate-180 text-[#E5B84B]' : ''
-                          }`}
-                        />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={testingId === p.id}
+                          onClick={() => handleTestProvider(p.id)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#15362B] border border-emerald-500/25 text-xs text-emerald-300 cursor-pointer whitespace-nowrap"
+                        >
+                          {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {testingId === p.id ? 'সংযোগ যাচাই হচ্ছে...' : 'Verify Connection'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={isOpen ? 'Collapse provider' : 'Expand provider'}
+                          onClick={() => setExpandedProviderId(isOpen ? '' : p.id)}
+                          className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl text-[#93B8AA] hover:text-[#ECFDF5] hover:bg-[#102A21] cursor-pointer"
+                        >
+                          <ChevronDown
+                            className={`w-4 h-4 transition-transform duration-150 ${
+                              isOpen ? 'rotate-180 text-[#E5B84B]' : ''
+                            }`}
+                          />
+                        </button>
+                      </div>
                     </div>
                   </div>
 

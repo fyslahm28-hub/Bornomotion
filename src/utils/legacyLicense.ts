@@ -207,20 +207,83 @@ export function legacyAdminCreateData(label: string, hint: string, createdByUid:
   };
 }
 
+export const LEGACY_REVALIDATE_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours cache between background Firestore reads
+const FIRESTORE_OP_TIMEOUT_MS = 4500;
+const QUOTA_COOLDOWN_KEY = 'bornomotion_firestore_quota_cooldown_until_v1';
+const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
+
+function isQuotaExceeded(error: unknown): boolean {
+  const code = String((error as { code?: string })?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code.includes('resource-exhausted') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('firestore_op_timeout')
+  );
+}
+
+function isQuotaCooldownActive(now = Date.now()): boolean {
+  try {
+    const raw = localStorage.getItem(QUOTA_COOLDOWN_KEY);
+    if (!raw) return false;
+    const until = Number(raw);
+    if (!Number.isFinite(until) || now >= until) {
+      localStorage.removeItem(QUOTA_COOLDOWN_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function activateQuotaCooldown(): void {
+  try {
+    localStorage.setItem(QUOTA_COOLDOWN_KEY, String(Date.now() + QUOTA_COOLDOWN_MS));
+  } catch {
+    // ignore
+  }
+}
+
+function withFirestoreTimeout<T>(promise: Promise<T>, ms = FIRESTORE_OP_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('FIRESTORE_OP_TIMEOUT: Quota exceeded or network stalled'));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export async function legacyFirebase() {
   const [{ getApp, getApps, initializeApp }, authMod, firestoreMod] = await Promise.all([
     import('firebase/app'),
     import('firebase/auth'),
     import('firebase/firestore'),
   ]);
+  try {
+    firestoreMod.setLogLevel('silent');
+  } catch {
+    // ignore
+  }
   const existing = getApps().find((app) => app.name === 'legacy-license');
   const app = existing ?? initializeApp(firebaseConfig, 'legacy-license');
   void getApp;
+  const db = firestoreMod.getFirestore(app, firebaseConfig.firestoreDatabaseId);
   return {
     authMod,
     firestoreMod,
     auth: authMod.getAuth(app),
-    db: firestoreMod.getFirestore(app, firebaseConfig.firestoreDatabaseId),
+    db,
   };
 }
 
@@ -234,6 +297,13 @@ async function legacyDeviceUid(): Promise<string> {
 
 function mapFirebaseError(error: unknown): LegacyLicenseError {
   if (error instanceof LegacyLicenseError) return error;
+  if (isQuotaExceeded(error)) {
+    activateQuotaCooldown();
+    return new LegacyLicenseError(
+      'network',
+      'Firestore দৈনিক ফ্রি কোটা পূর্ণ হয়েছে (রাত ১২টা Pacific Time-এ রিসেট হবে)। অফলাইন গ্রেস মোডে অ্যাপ সচল থাকবে।',
+    );
+  }
   const code = String((error as { code?: string })?.code || '');
   if (code.includes('operation-not-allowed')) {
     return new LegacyLicenseError(
@@ -258,45 +328,54 @@ export async function activateLegacyLicense(rawKey: string): Promise<ClientLicen
   if (!isLegacyLicenseKey(normalized)) {
     throw new LegacyLicenseError('invalid_format', 'key ঠিক নয়। ABNG-XXXX-XXXX-XXXX ধরনের key দিন।');
   }
+  const { db, firestoreMod } = await legacyFirebase();
   try {
+    await firestoreMod.enableNetwork(db).catch(() => undefined);
     const keyHash = await sha256Hex(normalized);
     const uid = await legacyDeviceUid();
-    const { db, firestoreMod } = await legacyFirebase();
     const ref = firestoreMod.doc(db, LEGACY_LICENSE_COLLECTION, keyHash);
     const accessRef = firestoreMod.doc(db, LEGACY_ADMIN_ACCESS_COLLECTION, uid);
     const scopeHolder: { keyScope: LicenseKeyScope } = { keyScope: 'user' };
-    await firestoreMod.runTransaction(db, async (transaction) => {
-      const snap = await transaction.get(ref);
-      if (!snap.exists()) throw new LegacyLicenseError('invalid', 'key ভুল।');
-      const record = snap.data() as LegacyLicenseRecord;
-      if (record.status !== 'active') {
-        throw new LegacyLicenseError('cancelled', 'এই key বাতিল করা হয়েছে।');
-      }
-      if (record.uid && record.uid !== uid) {
-        throw new LegacyLicenseError(
-          'other_device',
-          'এই key অন্য ডিভাইসে চালু আছে। অ্যাডমিনকে রিসেট করতে বলুন।',
-        );
-      }
-      scopeHolder.keyScope = record.keyScope === 'admin_grant' ? 'admin_grant' : 'user';
-      transaction.update(ref, {
-        uid,
-        deviceName: legacyDeviceLabel(),
-        boundAt: record.uid === uid ? record.boundAt ?? firestoreMod.serverTimestamp() : firestoreMod.serverTimestamp(),
-        lastSeenAt: firestoreMod.serverTimestamp(),
-        updatedAt: firestoreMod.serverTimestamp(),
-      });
-    });
+    await withFirestoreTimeout(
+      firestoreMod.runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(ref);
+        if (!snap.exists()) throw new LegacyLicenseError('invalid', 'key ভুল।');
+        const record = snap.data() as LegacyLicenseRecord;
+        if (record.status !== 'active') {
+          throw new LegacyLicenseError('cancelled', 'এই key বাতিল করা হয়েছে।');
+        }
+        if (record.uid && record.uid !== uid) {
+          throw new LegacyLicenseError(
+            'other_device',
+            'এই key অন্য ডিভাইসে চালু আছে। অ্যাডমিনকে রিসেট করতে বলুন।',
+          );
+        }
+        scopeHolder.keyScope = record.keyScope === 'admin_grant' ? 'admin_grant' : 'user';
+        transaction.update(ref, {
+          uid,
+          deviceName: legacyDeviceLabel(),
+          boundAt: record.uid === uid ? record.boundAt ?? firestoreMod.serverTimestamp() : firestoreMod.serverTimestamp(),
+          lastSeenAt: firestoreMod.serverTimestamp(),
+          updatedAt: firestoreMod.serverTimestamp(),
+        });
+      }),
+      6000,
+    );
     if (scopeHolder.keyScope === 'admin_grant') {
-      await firestoreMod.setDoc(accessRef, {
-        keyHash,
-        updatedAt: firestoreMod.serverTimestamp(),
-      });
-    } else {
-      await firestoreMod.deleteDoc(accessRef).catch(() => undefined);
+      await withFirestoreTimeout(
+        firestoreMod.setDoc(accessRef, {
+          keyHash,
+          updatedAt: firestoreMod.serverTimestamp(),
+        }),
+        4000,
+      ).catch(() => undefined);
     }
     return legacySuccessState(keyHash, normalized.slice(-4), new Date(), false, scopeHolder.keyScope);
   } catch (error) {
+    if (isQuotaExceeded(error)) {
+      activateQuotaCooldown();
+      await firestoreMod.disableNetwork(db).catch(() => undefined);
+    }
     throw mapFirebaseError(error);
   }
 }
@@ -311,11 +390,41 @@ export async function revalidateLegacyLicense(
       : '');
   if (!keyHash) return { activated: false, licenseKey: '' };
   const previous = { ...stored, legacyKeyHash: keyHash };
+
+  // Quota-aware caching: if the license was already validated within the last
+  // 12 hours (or if Firestore is in a quota-exceeded cooldown window) and the
+  // offline grace lease is valid, skip hitting Firestore on every page load.
+  const lastValidatedMs = previous.lastValidatedAt ? new Date(previous.lastValidatedAt).getTime() : 0;
+  const recentlyValidated =
+    previous.activated &&
+    !Number.isNaN(lastValidatedMs) &&
+    Date.now() - lastValidatedMs < LEGACY_REVALIDATE_CACHE_TTL_MS;
+
+  if (recentlyValidated && isLegacyOfflineGraceValid(previous)) {
+    return {
+      ...previous,
+      activated: true,
+      errorCode: undefined,
+      errorMessage: undefined,
+    };
+  }
+
+  if (isQuotaCooldownActive() && isLegacyOfflineGraceValid(previous)) {
+    return {
+      ...previous,
+      activated: true,
+      offlineGraceMode: true,
+      errorCode: undefined,
+      errorMessage: undefined,
+    };
+  }
+
+  const { db, firestoreMod } = await legacyFirebase();
   try {
     const uid = await legacyDeviceUid();
-    const { db, firestoreMod } = await legacyFirebase();
     const ref = firestoreMod.doc(db, LEGACY_LICENSE_COLLECTION, keyHash);
-    const snap = await firestoreMod.getDoc(ref);
+    // Read-only revalidation: 1 getDoc, 0 write operations to preserve Firestore write quota!
+    const snap = await withFirestoreTimeout(firestoreMod.getDoc(ref), FIRESTORE_OP_TIMEOUT_MS);
     if (!snap.exists()) {
       return legacyRejectedState(previous, 'invalid', 'এই key আর নেই। নতুন key দিন বা অ্যাডমিনের সাথে যোগাযোগ করুন।');
     }
@@ -323,24 +432,12 @@ export async function revalidateLegacyLicense(
     const result = evaluateLegacyLicenseRecord(record, uid);
     if (!result.ok) return legacyRejectedState(previous, result.code, result.message);
     const keyScope: LicenseKeyScope = record.keyScope === 'admin_grant' ? 'admin_grant' : 'user';
-    const accessRef = firestoreMod.doc(db, LEGACY_ADMIN_ACCESS_COLLECTION, uid);
-    if (keyScope === 'admin_grant') {
-      await firestoreMod.setDoc(accessRef, {
-        keyHash,
-        updatedAt: firestoreMod.serverTimestamp(),
-      }).catch(() => undefined);
-    } else {
-      await firestoreMod.deleteDoc(accessRef).catch(() => undefined);
-    }
-    await firestoreMod
-      .updateDoc(ref, {
-        deviceName: legacyDeviceLabel(),
-        lastSeenAt: firestoreMod.serverTimestamp(),
-        updatedAt: firestoreMod.serverTimestamp(),
-      })
-      .catch(() => undefined);
     return legacySuccessState(keyHash, record.hint || stored.licenseKeyMasked || '????', new Date(), false, keyScope);
   } catch (error) {
+    if (isQuotaExceeded(error)) {
+      activateQuotaCooldown();
+      await firestoreMod.disableNetwork(db).catch(() => undefined);
+    }
     const mapped = mapFirebaseError(error);
     if (mapped.code === 'network' && isLegacyOfflineGraceValid(previous)) {
       return {

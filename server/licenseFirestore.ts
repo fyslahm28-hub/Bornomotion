@@ -185,10 +185,32 @@ export async function hydrateLicensesFromFirestore(store: StoredData): Promise<b
 
 let mirrorInFlight: Promise<void> | null = null;
 let mirrorQueued = false;
+let lastMirroredFingerprint = '';
+let serverQuotaCooldownUntil = 0;
+
+function computeLicenseFingerprint(store: StoredData): string {
+  try {
+    return JSON.stringify({
+      licenses: (store.licenses ?? []).map((r) => stripPlaintextKey(r as unknown as Record<string, unknown>)),
+      adminCredentialHash: store.adminCredentialHash ?? null,
+      ownerBootstrap: store.ownerBootstrap ?? null,
+    });
+  } catch {
+    return '';
+  }
+}
 
 export function mirrorLicensesToFirestore(store: StoredData): void {
   const db = getLicenseFirestore();
   if (!db) return;
+  if (Date.now() < serverQuotaCooldownUntil) return;
+
+  const fingerprint = computeLicenseFingerprint(store);
+  if (fingerprint && fingerprint === lastMirroredFingerprint) {
+    // Non-license store update (e.g. API key save, provider status, project save) — skip Firestore mirror
+    return;
+  }
+
   if (mirrorInFlight) {
     mirrorQueued = true;
     return;
@@ -216,14 +238,16 @@ export function mirrorLicensesToFirestore(store: StoredData): void {
         mirroredAt: new Date().toISOString(),
       });
       await batch.commit();
+      lastMirroredFingerprint = fingerprint;
     } catch (err) {
-      console.error(
-        '[BornoMotion LicenseStore] Firestore mirror failed:',
-        err instanceof Error ? err.message : err,
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/resource-exhausted|quota exceeded/i.test(msg)) {
+        serverQuotaCooldownUntil = Date.now() + 15 * 60 * 1000;
+      }
+      console.error('[BornoMotion LicenseStore] Firestore mirror failed:', msg);
     } finally {
       mirrorInFlight = null;
-      if (mirrorQueued) {
+      if (mirrorQueued && Date.now() >= serverQuotaCooldownUntil) {
         mirrorQueued = false;
         mirrorLicensesToFirestore(store);
       }
@@ -238,11 +262,15 @@ export function startLicenseFirestoreSync(
 ): void {
   const db = getLicenseFirestore();
   if (!db) return;
+  // Hydrate once on server startup (avoid 60s polling to preserve Firestore daily read quota)
   const tick = async () => {
+    if (Date.now() < serverQuotaCooldownUntil) return;
     const store = getStore();
     const changed = await hydrateLicensesFromFirestore(store);
-    if (changed) persistLocal(store);
+    if (changed) {
+      lastMirroredFingerprint = computeLicenseFingerprint(store);
+      persistLocal(store);
+    }
   };
   void tick();
-  setInterval(() => void tick(), 60_000).unref?.();
 }

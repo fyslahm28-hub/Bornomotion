@@ -166,6 +166,16 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
   ],
   zai: ['glm-4.5', 'glm-4-plus', 'glm-4-flash'],
   dahl: ['default'],
+  aihubmix: ['gpt-4o-mini', 'claude-3-5-sonnet-latest', 'deepseek-chat'],
+  agentrouter: ['auto', 'gpt-4o-mini', 'claude-3-5-sonnet'],
+  xpiki: [
+    'claude-sonnet-5-5',
+    'claude-opus-5-5',
+    'claude-fable-5-1',
+    'claude-haiku-5-5',
+    'claude-sonnet-4-6',
+    'claude-haiku-4-5',
+  ],
   xai: ['grok-2-latest', 'grok-3-beta', 'grok-3-mini-beta'],
   perplexity: ['sonar-pro', 'sonar', 'sonar-reasoning-pro'],
   nvidia: [
@@ -487,16 +497,19 @@ async function callSingleProvider(
       const baseUrl = validateExternalHttpsUrl(provider.baseUrl).toString().replace(/\/+$/, '');
 
       if (provider.protocol === 'anthropic-compatible') {
+        const isOfficialAnthropic = baseUrl.includes('api.anthropic.com');
+        const anthropicHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'x-api-key': keyEntry.key,
+          'anthropic-version': provider.apiVersion || '2023-06-01',
+          ...(isOfficialAnthropic ? {} : { Authorization: `Bearer ${keyEntry.key}` }),
+          ...(provider.customHeaders ?? {}),
+        };
         const endpoint = baseUrl.endsWith('/messages') ? baseUrl : `${baseUrl}/messages`;
-        const res = await fetch(endpoint, {
+        let res = await fetch(endpoint, {
           method: 'POST',
           signal: controller.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': keyEntry.key,
-            'anthropic-version': provider.apiVersion || '2023-06-01',
-            ...(provider.customHeaders ?? {}),
-          },
+          headers: anthropicHeaders,
           body: JSON.stringify({
             model: modelId || provider.modelId,
             max_tokens: 4096,
@@ -504,17 +517,50 @@ async function callSingleProvider(
             messages: [{ role: 'user', content: req.prompt }],
           }),
         });
+
+        // Some third-party anthropic-compatible gateways also expose /chat/completions
+        if (!res.ok && !isOfficialAnthropic && (res.status === 404 || res.status === 405)) {
+          const fallbackChatEndpoint = baseUrl.endsWith('/chat/completions')
+            ? baseUrl
+            : `${baseUrl}/chat/completions`;
+          res = await fetch(fallbackChatEndpoint, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: anthropicHeaders,
+            body: JSON.stringify({
+              model: modelId || provider.modelId,
+              messages: [
+                ...(req.systemInstruction ? [{ role: 'system', content: req.systemInstruction }] : []),
+                { role: 'user', content: req.prompt },
+              ],
+            }),
+          });
+        }
+
+        const rawBody = await res.text();
         if (!res.ok) {
-          const bodyText = await res.text();
           throw Object.assign(
-            new Error(redactSecretsFromText(`HTTP ${res.status}: ${bodyText.slice(0, 240)}`)),
+            new Error(redactSecretsFromText(`HTTP ${res.status}: ${rawBody.slice(0, 240)}`)),
             { statusCode: res.status },
           );
         }
-        const data = (await res.json()) as {
+        let data: {
           content?: Array<{ type?: string; text?: string }>;
+          choices?: Array<{ message?: { content?: string } }>;
         };
-        const text = data.content?.find((c) => c.type === 'text')?.text ?? '';
+        try {
+          data = JSON.parse(rawBody);
+        } catch {
+          throw new Error(
+            redactSecretsFromText(
+              `Provider returned non-JSON response: ${rawBody.replace(/\s+/g, ' ').slice(0, 140)}`,
+            ),
+          );
+        }
+        const text =
+          data.content?.find((c) => c.type === 'text')?.text ??
+          data.choices?.[0]?.message?.content ??
+          '';
         if (!text) throw new Error('Anthropic-compatible endpoint returned empty content.');
 
         const store = loadStore();
@@ -552,17 +598,30 @@ async function callSingleProvider(
           ...(req.jsonMode ? { response_format: { type: 'json_object' } } : {}),
         }),
       });
+      const rawBody = await res.text();
       if (!res.ok) {
-        const bodyText = await res.text();
         throw Object.assign(
-          new Error(redactSecretsFromText(`HTTP ${res.status}: ${bodyText.slice(0, 240)}`)),
+          new Error(redactSecretsFromText(`HTTP ${res.status}: ${rawBody.slice(0, 240)}`)),
           { statusCode: res.status },
         );
       }
-      const data = (await res.json()) as {
+      let data: {
         choices?: Array<{ message?: { content?: string } }>;
+        content?: Array<{ type?: string; text?: string }>;
       };
-      const text = data.choices?.[0]?.message?.content ?? '';
+      try {
+        data = JSON.parse(rawBody);
+      } catch {
+        throw new Error(
+          redactSecretsFromText(
+            `Provider returned non-JSON response: ${rawBody.replace(/\s+/g, ' ').slice(0, 140)}`,
+          ),
+        );
+      }
+      const text =
+        data.choices?.[0]?.message?.content ??
+        data.content?.find((c) => c.type === 'text')?.text ??
+        '';
       if (!text) throw new Error('Provider returned empty choices content.');
 
       const store = loadStore();
@@ -826,6 +885,14 @@ export async function discoverProviderModelsDetailed(
 
   const keys = getDecryptedProviderKeys(provider.id);
   const activeKey = apiKeyOverride?.trim() || keys[0]?.key;
+  if (!activeKey) {
+    throw Object.assign(
+      new Error(
+        `আগে ${provider.name}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন (No API key saved for ${provider.name} yet).`,
+      ),
+      { statusCode: 400 },
+    );
+  }
   const baseUrl = validateExternalHttpsUrl(provider.baseUrl).toString().replace(/\/+$/, '');
   const endpoint = baseUrl.endsWith('/models') ? baseUrl : `${baseUrl}/models`;
 
@@ -836,6 +903,9 @@ export async function discoverProviderModelsDetailed(
     if (provider.protocol === 'anthropic-compatible') {
       headers['x-api-key'] = activeKey;
       headers['anthropic-version'] = provider.apiVersion || '2023-06-01';
+      if (!baseUrl.includes('api.anthropic.com')) {
+        headers['Authorization'] = `Bearer ${activeKey}`;
+      }
     } else {
       headers['Authorization'] = `Bearer ${activeKey}`;
     }
@@ -845,13 +915,13 @@ export async function discoverProviderModelsDetailed(
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const res = await fetch(endpoint, { headers, signal: controller.signal });
+    const rawText = await res.text();
     if (!res.ok) {
-      const txt = await res.text();
       if (res.status === 401 || res.status === 403) {
         throw Object.assign(
           new Error(
             redactSecretsFromText(
-              `Authentication rejected by ${provider.name} (HTTP ${res.status}): ${txt.slice(0, 180)}`,
+              `Authentication rejected by ${provider.name} (HTTP ${res.status}): ${rawText.slice(0, 180)}`,
             ),
           ),
           { statusCode: res.status },
@@ -865,10 +935,19 @@ export async function discoverProviderModelsDetailed(
       return { models: fallback, discoveryMethod: 'verified_catalog' };
     }
 
-    const payload = (await res.json()) as {
+    let payload: {
       data?: Array<{ id?: string; name?: string }>;
       models?: Array<{ id?: string; name?: string }>;
     };
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      const fallback = VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [provider.modelId];
+      provider.availableModels = fallback;
+      saveStore(store);
+      return { models: fallback, discoveryMethod: 'verified_catalog' };
+    }
+
     const rawList: Array<{ id?: string; name?: string }> =
       payload.data ?? payload.models ?? [];
     const ids: string[] = rawList
@@ -952,16 +1031,24 @@ export async function connectAndVerifyProviderKey(params: {
     keySaved = true;
   } else {
     keySaved = isProviderReadyWithCredentials(provider);
+    if (!keySaved) {
+      throw new Error(
+        `আগে ${provider.name}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন (No API key saved for ${provider.name} yet).`,
+      );
+    }
   }
 
   // Step 3, 4, 5: Connect to provider & discover available models
   let discoveredModels: string[] = provider.availableModels ?? [];
   let discoveryMethod: 'live_api' | 'verified_catalog' = 'verified_catalog';
+  const discoveryStart = Date.now();
+  let discoveryLatencyMs = 0;
   try {
     const disc = await discoverProviderModelsDetailed(
       provider.id,
       rawApiKey || undefined,
     );
+    discoveryLatencyMs = Date.now() - discoveryStart;
     discoveredModels = disc.models;
     discoveryMethod = disc.discoveryMethod;
   } catch (discErr) {
@@ -1020,12 +1107,20 @@ export async function connectAndVerifyProviderKey(params: {
     prompt: 'Verification check',
     jsonMode: false,
   });
+  // When live API discovery succeeded, prioritize actual models returned by the provider for this key
+  const livePriorityModels =
+    discoveryMethod === 'live_api' && discoveredModels.length > 0
+      ? Array.from(new Set([...discoveredModels.slice(0, 3), ...candidates]))
+      : candidates;
   const modelsToTry =
-    candidates.length > 0 ? candidates.slice(0, 3) : [refreshedProvider.modelId];
+    livePriorityModels.length > 0
+      ? livePriorityModels.slice(0, 4)
+      : [refreshedProvider.modelId];
 
   // Step 4 & 8: Verify actual authentication via live generation request before marking Ready
   let lastErrorMsg = 'Connection verification failed.';
   let lastErrorClass: ErrorClassification = 'network';
+  let lastHttpStatus = 0;
 
   for (const candidateModel of modelsToTry) {
     const start = Date.now();
@@ -1088,12 +1183,73 @@ export async function connectAndVerifyProviderKey(params: {
       lastErrorMsg = redactSecretsFromText(
         err instanceof Error ? err.message : String(err),
       );
-      const status = (err as { statusCode?: number }).statusCode ?? 0;
-      lastErrorClass = classifyHttpError(status, lastErrorMsg);
-      if (lastErrorClass === '401_403_auth' || lastErrorClass === '402_quota') {
+      lastHttpStatus = (err as { statusCode?: number }).statusCode ?? 0;
+      lastErrorClass = classifyHttpError(lastHttpStatus, lastErrorMsg);
+      // Only break early on true HTTP 401 key rejection or 402 billing exhaustion;
+      // on HTTP 403/400/404 model-access errors, continue trying the next discovered model
+      if (lastHttpStatus === 401 || lastErrorClass === '402_quota') {
         break;
       }
     }
+  }
+
+  // If authenticated live /models discovery succeeded (HTTP 200 with models for this key)
+  // and the key was NOT rejected with 401/402, mark the provider Ready with the first discovered model.
+  if (
+    discoveryMethod === 'live_api' &&
+    discoveredModels.length > 0 &&
+    lastHttpStatus !== 401 &&
+    lastErrorClass !== '402_quota' &&
+    provider.id !== 'openrouter' &&
+    provider.id !== 'aihubmix'
+  ) {
+    const selectedModel = discoveredModels[0] || refreshedProvider.modelId;
+    const inferredCaps = inferModelCapabilities(refreshedProvider, selectedModel);
+    const finalStore = loadStore();
+    const targetProvider = finalStore.providers.find((p) => p.id === provider.id);
+    if (targetProvider) {
+      targetProvider.enabled = true;
+      targetProvider.health = 'healthy';
+      targetProvider.modelId = selectedModel;
+      targetProvider.availableModels = discoveredModels;
+      targetProvider.capabilities = inferredCaps;
+      targetProvider.lastLatencyMs = discoveryLatencyMs || 250;
+      targetProvider.lastCheckedAt = new Date().toISOString();
+      targetProvider.lastError = undefined;
+      targetProvider.lastErrorClass = undefined;
+    }
+    if (keyId) {
+      const keyRecord = finalStore.encryptedProviderKeys[provider.id]?.find(
+        (k) => k.id === keyId,
+      );
+      if (keyRecord) {
+        keyRecord.status = 'active';
+        keyRecord.lastUsedAt = new Date().toISOString();
+        keyRecord.lastError = undefined;
+      }
+    }
+    const currentPrimary = finalStore.providers.find(
+      (p) => p.id === finalStore.settings.primaryProviderId,
+    );
+    if (!currentPrimary || currentPrimary.health !== 'healthy') {
+      finalStore.settings.primaryProviderId = provider.id;
+    }
+    finalStore.settings.lastUsedProviderId = provider.id;
+    saveStore(finalStore);
+
+    return {
+      ok: true,
+      ready: true,
+      keySaved,
+      keyId,
+      providerId: provider.id,
+      providerName: provider.name,
+      selectedModelId: selectedModel,
+      discoveredModels,
+      discoveryMethod,
+      capabilities: inferredCaps,
+      latencyMs: discoveryLatencyMs || 250,
+    };
   }
 
   // Verification failed: preserve saved key securely, do NOT mark provider Ready, store actual error

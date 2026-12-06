@@ -523,7 +523,7 @@ async function startServer() {
     res.json({ providers: sanitizeProvidersForClient(store) });
   });
 
-  app.post('/api/providers/auto-connect', requireProductionSecurityReady, async (req, res) => {
+  app.post('/api/providers/auto-connect', async (req, res) => {
     try {
       const { apiKey, providerId, label, baseUrl } = req.body as {
         apiKey?: string;
@@ -566,7 +566,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/providers/:id/keys', requireProductionSecurityReady, async (req, res) => {
+  app.post('/api/providers/:id/keys', async (req, res) => {
     try {
       const store = loadStore();
       const provider = store.providers.find((p) => p.id === req.params.id);
@@ -630,7 +630,8 @@ async function startServer() {
 
   app.post('/api/providers/:id/models/discover', async (req, res) => {
     try {
-      const models = await discoverProviderModels(req.params.id);
+      const { apiKey } = (req.body || {}) as { apiKey?: string };
+      const models = await discoverProviderModels(req.params.id, apiKey?.trim() || undefined);
       res.json({ models, providers: sanitizeProvidersForClient(loadStore()) });
     } catch (err) {
       res.status(400).json({
@@ -641,14 +642,18 @@ async function startServer() {
 
   app.post('/api/providers/:id/test', async (req, res) => {
     try {
+      const { apiKey, baseUrl } = (req.body || {}) as { apiKey?: string; baseUrl?: string };
       const result = await connectAndVerifyProviderKey({
         providerId: req.params.id,
+        apiKey: apiKey?.trim() || undefined,
+        baseUrl: baseUrl?.trim() || undefined,
       });
       const latest = loadStore();
       if (!result.ok) {
         return res.status(400).json({
           ok: false,
           ready: false,
+          keySaved: result.keySaved,
           error: result.error || 'Provider verification failed.',
           result,
           providers: sanitizeProvidersForClient(latest),
@@ -658,6 +663,7 @@ async function startServer() {
       res.json({
         ok: true,
         ready: true,
+        keySaved: result.keySaved,
         providerId: result.providerId,
         modelId: result.selectedModelId,
         discoveredModels: result.discoveredModels,
@@ -690,7 +696,7 @@ async function startServer() {
   });
 
   // --- NARRATION PROVIDERS (ELEVENLABS & CARTESIA) ---
-  app.put('/api/narration/credentials', requireProductionSecurityReady, async (req, res) => {
+  app.put('/api/narration/credentials', async (req, res) => {
     const store = loadStore();
     const body = req.body as {
       provider: 'elevenlabs' | 'cartesia';

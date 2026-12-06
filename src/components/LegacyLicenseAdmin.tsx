@@ -4,6 +4,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -13,7 +14,17 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { Copy, KeyRound, Loader2, Lock, ShieldCheck } from 'lucide-react';
-import { auth, db, OWNER_EMAIL, signInWithEmailPassword, signInWithFirebaseGoogle, signOutFirebase } from '../firebase';
+import {
+  auth,
+  db,
+  isFirestoreQuotaCooldownActive,
+  isFirestoreQuotaExceededError,
+  markFirestoreQuotaCooldown,
+  OWNER_EMAIL,
+  signInWithEmailPassword,
+  signInWithFirebaseGoogle,
+  signOutFirebase,
+} from '../firebase';
 import {
   formatLegacyLicenseKey,
   generateLegacyLicenseKey,
@@ -74,14 +85,25 @@ export const LegacyLicenseAdmin: React.FC<{ keyScope?: 'user' | 'admin_grant' }>
       setRecords([]);
       return;
     }
-    const q = query(collection(adminDb, LEGACY_LICENSE_COLLECTION), orderBy('createdAt', 'desc'));
+    if (isFirestoreQuotaCooldownActive()) {
+      setError('Firestore দৈনিক ফ্রি কোটা পূর্ণ হয়েছে (রাত ১২টা Pacific Time-এ রিসেট হবে)।');
+      return;
+    }
+    const q = query(collection(adminDb, LEGACY_LICENSE_COLLECTION), orderBy('createdAt', 'desc'), limit(100));
     return onSnapshot(
       q,
       (snap) =>
         setRecords(
           snap.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<LegacyLicenseRecord, 'id'>) })),
         ),
-      () => setError('তালিকা আনা যায়নি। Firestore rules ও owner sign-in যাচাই করুন।'),
+      (err) => {
+        if (isFirestoreQuotaExceededError(err)) {
+          markFirestoreQuotaCooldown(adminDb);
+          setError('Firestore দৈনিক ফ্রি কোটা পূর্ণ হয়েছে (রাত ১২টা Pacific Time-এ রিসেট হবে)।');
+        } else {
+          setError('তালিকা আনা যায়নি। Firestore rules ও owner sign-in যাচাই করুন।');
+        }
+      },
     );
   }, [canAdmin, hasAdminKey, adminUid, adminDb]);
 
