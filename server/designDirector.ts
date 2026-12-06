@@ -52,7 +52,7 @@ const P: Record<string, SkillProfile> = {
   },
 };
 
-const PALETTES: Record<string, Array<[string, string]>> = {
+export const PALETTES: Record<string, Array<[string, string]>> = {
   calm: [
     ['#0B2A22', '#E5B84B'],
     ['#101C33', '#7DD3FC'],
@@ -68,8 +68,36 @@ const PALETTES: Record<string, Array<[string, string]>> = {
     ['#2A0F1A', '#FB7185'],
     ['#1C1917', '#FBBF24'],
     ['#052E2B', '#2DD4BF'],
+    ['#033328', '#D9A82E'], // "পান্না ও সোনালি" (spec "আপনার হাত")
   ],
 };
+
+/**
+ * Named theme from the "আপনার হাত" spec — emerald + gold ("পান্না ও সোনালি").
+ * Single-hero rule: gold (accent) is used in at most ONE main place per frame;
+ * everything else stays green/white. Spring presets match the spec's motion
+ * personality (soft, smooth, slight bounce — no shake, no sharp cuts).
+ */
+export const EMERALD_GOLD_THEME = {
+  name: 'পান্না ও সোনালি',
+  bgDeep: '#021F18',
+  bg: '#033328',
+  hero: '#0F6B4B',
+  heroHi: '#14825B',
+  accent: '#D9A82E',
+  accentSoft: '#F0D283',
+  lineSoft: '#6FD3A8',
+  text: '#F6FAF8',
+  textDim: '#B7D3C4',
+  ink: '#05251C',
+  singleHeroRule: 'সোনালি (accent) প্রতি ফ্রেমে সর্বোচ্চ একটি মূল জায়গায় ব্যবহার, বাকি জায়গায় সবুজ ও সাদা',
+} as const;
+
+export const SPRING_PRESETS = {
+  snappy: { damping: 14, stiffness: 160, mass: 0.6 },
+  smooth: { damping: 20, stiffness: 90, mass: 1 },
+  bouncy: { damping: 11, stiffness: 170, mass: 0.7 },
+} as const;
 
 export function profileFor(skillId: string | undefined, isCalm: boolean): SkillProfile {
   return isCalm ? P.calm : P[skillId || ''] || P['motion-graphics'];
