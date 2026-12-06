@@ -18,6 +18,33 @@ import {
 export const BUNDLED_VERSION_NAME = '19.0.0';
 export const BUNDLED_VERSION_CODE = 19;
 const PENDING_UPDATE_TARGET_KEY = 'bm_pending_update_target';
+const UPDATE_SNOOZE_KEY = 'bm_update_snooze_v1';
+
+/**
+ * Fix 4: ইনস্টল ব্যর্থ হলে "পরে" চাপলে ওই versionCode আজকের দিনের জন্য
+ * snooze হয় — ওইদিন আর পূর্ণ পপআপ দেখাবে না।
+ */
+export function isUpdateSnoozedToday(versionCode: number): boolean {
+  try {
+    const raw = localStorage.getItem(UPDATE_SNOOZE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { versionCode?: number; date?: string };
+    return parsed.versionCode === versionCode && parsed.date === new Date().toDateString();
+  } catch {
+    return false;
+  }
+}
+
+export function snoozeUpdateForToday(versionCode: number): void {
+  try {
+    localStorage.setItem(
+      UPDATE_SNOOZE_KEY,
+      JSON.stringify({ versionCode, date: new Date().toDateString() }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface UpdateEnvironmentInfo {
   packageName: string;
@@ -281,6 +308,8 @@ export async function checkAppUpdates(options?: {
 
     const shouldOpen =
       data.updateAvailable &&
+      data.manifest &&
+      !isUpdateSnoozedToday(data.manifest.versionCode) &&
       (data.mandatoryEffective || options?.openModalIfAvailable || (!silent && Boolean(data.manifest)) || (silent && !state.minimized));
 
     setState((prev) => ({
