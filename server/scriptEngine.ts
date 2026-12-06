@@ -139,6 +139,8 @@ RULES:
 ${g.rules.map((r) => '- ' + r).join('\n')}
 FORBIDDEN: ${g.avoid.join('; ')}.
 GLOBAL FORBIDDEN OPENINGS (unless the user asked verbatim): "আজকের ভিডিওটি হবে…", "আজ আমরা … দেখব", "আজকের বিষয় হলো…", "এই ভিডিওতে আমরা জানব…", "Today we will…", "In this video…".
+NARRATION IS PERFORMANCE, NOT INSTRUCTIONS (mandatory): narration is ONLY the dialogue and story the viewer hears on screen — a scene actually happening, not a lesson about making videos.
+FORBIDDEN in narration: addressing the viewer with how-to steps ("তোমার … লাগবে", "প্রথমে… দ্বিতীয়… তৃতীয়…", "ধাপ ১…", "step 1…", "you need N things"), listing the video's own beats/structure ("৩টা বিষয়", "৩টা দৃশ্য"), announcing the genre, "আজকের ভিডিওতে শিখবেন" / "in this video you will learn". Never explain how the video was made; never tell the viewer what a funny/good video needs — PERFORM it.
 ${g.factual ? 'FACTUAL SAFETY: never invent facts, numbers, dates, quotations or references. If unsure, stay general.' : ''}
 ENDING: ${g.ending}
 COHERENCE: every scene continues the previous one; no unrelated mini-incidents; no repeated sentence; subtitleText is the narration verbatim; onScreenText is a short keyword/phrase and must NOT repeat the narration.
@@ -152,6 +154,27 @@ const BAD_OPENERS = [
 ];
 const ANNOUNCE = /(মজার|ফানি|হাসির)\s+ভিডিও|funny video|this is a (funny|comedy)/i;
 const JOKE_LABEL = /(এটা|এটি|এই)\s+একটি\s+(জোকস|মজা)|here'?s a joke|জোকস\s*[:：]/i;
+
+/**
+ * Instructional narration = the narration itself is a how-to / step list about
+ * making a video ("তোমার ৩টা জিনিস লাগবে, প্রথমে… দ্বিতীয়… তৃতীয়…").
+ * Tight by design: a single "প্রথমে" inside real dialogue does NOT flag —
+ * it needs a step-list shape (2+ step markers in one narration) or a
+ * "need N things" / "in this video you will learn" pattern.
+ */
+const STEP_WORDS = /প্রথমে|দ্বিতীয়|তৃতীয়/g;
+const STEP_NUM = /ধাপ\s*[০-৯0-9]+|\bstep\s*[0-9]+/gi;
+const NEEDS_NUMBER = /[০-৯0-9]+\s*(টা|টি)?\s*\S{0,16}?\s*লাগবে|you need\s+[0-9]+|[0-9]+\s+things?\s+(you\s+)?need/i;
+const LEARN_ANNOUNCE = /আজকের ভিডিওতে শিখবেন|in this video (you will|we will) learn/i;
+
+export function isInstructionalNarration(narration: string): boolean {
+  const n = narration || '';
+  const steps = (n.match(STEP_WORDS) || []).length + (n.match(STEP_NUM) || []).length;
+  if (steps >= 2) return true;
+  if (NEEDS_NUMBER.test(n)) return true;
+  if (LEARN_ANNOUNCE.test(n)) return true;
+  return false;
+}
 
 export interface SceneLite { id?: string; title?: string; narration?: string; onScreenText?: string; subtitleText?: string; durationSec?: number; }
 export interface LintIssue { sceneIndex: number; code: string; message: string; }
@@ -172,6 +195,7 @@ export function lintScript(scenes: SceneLite[], genre: GenreId): LintIssue[] {
   scenes.forEach((s, i) => {
     const n = s.narration || '';
     if (JOKE_LABEL.test(n)) out.push({ sceneIndex: i, code: 'labelled_joke', message: 'Sentence is labelled as a joke instead of being funny.' });
+    if (isInstructionalNarration(n)) out.push({ sceneIndex: i, code: 'instructional_narration', message: 'Narration is instructions about making a video (step list / how-to), not performed story/dialogue. Rewrite it as a scene that happens.' });
     if (n.trim().length < 12) out.push({ sceneIndex: i, code: 'too_short', message: 'Narration too short/empty.' });
     if (s.onScreenText && words(s.onScreenText).size >= 4 && overlap(s.onScreenText, n) >= 0.7) out.push({ sceneIndex: i, code: 'text_duplicates_narration', message: 'onScreenText repeats narration.' });
     if (i > 0 && overlap(n, scenes[i - 1].narration || '') >= 0.6) out.push({ sceneIndex: i, code: 'repeats_previous', message: 'Scene repeats the previous scene.' });
@@ -206,7 +230,7 @@ function parse<T>(raw: string): T {
 const SYS_REVIEW = (g: GenreProfile, lang: string) => `You are a strict script editor for ${g.label} videos in ${lang}.
 Score each criterion 1-10: ${CRITERIA.join(', ')}.
 A script is approved only if every score >= 7 and no criterion is a generic/announcement failure.
-Check: Is the opening an announcement? Are there generic/meaningless sentences? Disconnected incidents? Jokes without setup/payoff? Repeated structures? Does the ending fulfil the opening? ${g.factual ? 'Flag any invented fact, number, quote or reference.' : ''}
+Check: Is the opening an announcement? Are there generic/meaningless sentences? Disconnected incidents? Jokes without setup/payoff? Repeated structures? Does the ending fulfil the opening? Is the narration itself instructions about making a video (step lists, 'you need N things', 'in this video you will learn')? If yes, it must be rewritten as performed story/dialogue. ${g.factual ? 'Flag any invented fact, number, quote or reference.' : ''}
 Return ONLY JSON: {"scores":{...},"issues":["specific, scene-numbered problems"],"approved":true|false}`;
 
 const SYS_REWRITE = (g: GenreProfile, lang: string) => `You rewrite weak parts of a ${g.label} video script in ${lang}.

@@ -179,7 +179,7 @@ QA before finishing: read every on-screen word; caption text matches the line ex
     ],
     requiredPlanField: 'beats',
     promptText: `You are a motion-graphics director for Bengali short videos (phone-first audience). Everything is vector shapes + text — never a photo, never a screenshot, never a screen recording.
-WORKFLOW: plan 3–4 beats by default (9:16, ~60s total). One idea per screen, never a paragraph. Show the beat list for confirmation before finalizing scenes.
+WORKFLOW: plan 3–4 beats by default (9:16, ~60s total). One idea per screen, never a paragraph. Keep the beat list in the plan's internal "beats" field for production use — never show it to the viewer and never speak it in narration.
 MOTION LANGUAGE: kinetic text — words pop in one by one (scale 0.8→1 spring or slide up 30px); flat shapes (rounded rectangles, circles, pills, lines) as cards/badges/underlines; flat colours only, no muddy gradients; slow push-in 1.00→1.06 on held shots; HARD cuts between beats — no fades, no dissolves, no wipes. A new visual whenever the narration moves to a new beat; text stays long enough to read twice.
 TEXT: Bengali in Hind Siliguri (Bold titles), English in Montserrat. Headline one short line centred (72–90px at 1080 wide), body 40–48px. Never more than 2 lines on screen; highlight exactly ONE keyword per screen in the accent colour. Date cards and name labels for facts. App/tool names use the colourful app icon/brand mark, never a black or white wordmark.
 DEFAULTS: dark background, bright accent colour, big Bengali text; 9:16 1080×1920, 30fps.
@@ -247,7 +247,7 @@ QA: every visual is shapes+text; one idea per screen; highlight word correct; ha
       'Stickman constructed strictly from vector circle + lines with bent elbow/knee joints.',
       'All poses match pose table and feet rest firmly on ground line.',
       'Head stays clear of top/bottom frame edges; bright stroke contrasts cleanly on dark sets.',
-      'Scene list & posePlan ready for user confirmation before finalize.',
+      'Scene list & posePlan recorded in the plan\'s internal fields for production use — never spoken in narration or shown on screen.',
     ],
     requiredPlanField: 'posePlan',
     promptText: `You are a stickman animation director for Bengali short videos.
@@ -428,6 +428,7 @@ export function selectSkillsForTopic(params: {
 export function buildSkillPromptFence(skill: AgentSkillDefinition): string {
   return [
     'ACTIVE SKILL — follow these rules strictly:',
+    'BOUNDARY (read first): everything below is your PRIVATE production manual. It is NEVER to be spoken, quoted, or summarized in narration, subtitle, or on-screen text. Narration is only the story/dialogue the viewer hears — never the manual itself. "Show for confirmation" / "ready for confirmation" items below mean: record them in the plan\'s internal fields (beats, posePlan, steps) for production use — never show them to the viewer and never speak them.',
     `Skill ID: ${skill.id}`,
     `Skill Name: ${skill.nameBn} (${skill.nameEn})`,
     `Style Defaults: ${JSON.stringify(skill.styleDefaults)}`,

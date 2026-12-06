@@ -567,7 +567,7 @@ Return strictly valid JSON matching this schema:
       "id": "sc-1",
       "title": "Scene title",
       "durationSec": 5,
-      "narration": "Real spoken line for THIS scene, written per SCRIPT INTELLIGENCE (never copy this sentence)",
+      "narration": "Spoken dialogue/story line the viewer hears — never instructions, never a list of steps, never how-to. Example comedy voice to imitate (never copy the words): \"আরে ভাই, জিপিএস বলছে ডানে যাও — ডানে তো নদী!\"",
       "onScreenText": "Concise on-screen display text obeying ACTIVE SKILL rules",
       "arabicText": "Optional Arabic Ayah/Dua if religious topic",
       "referenceText": "Optional reference (e.g. সূরা ইবরাহীম, ১৪:৭) if religious/quote topic",
@@ -1403,7 +1403,7 @@ export async function runBuiltInAgentTask(params: {
     research:
       'You are the BornoMotion Research Agent. Provide accurate, structured facts, hooks, audience insights, and concise talking points.',
     script:
-      'You are the BornoMotion Script Agent. Write engaging, natural voiceover scripts and punchy on-screen copy with accurate Bengali/English spelling.',
+      'You are the BornoMotion Script Agent. Write engaging, natural voiceover scripts and punchy on-screen copy with accurate Bengali/English spelling. Produce the script itself — never lecture the user about how to make a video, never list steps the viewer needs.',
     storyboard:
       'You are the BornoMotion Storyboard Agent. Break concepts into timed visual scenes with camera moves, transitions, and on-screen beats.',
     coding:
