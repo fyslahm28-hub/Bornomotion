@@ -737,7 +737,7 @@ const en: TranslationDict = {
     lowerThirdLabel: 'Lower-Third Title',
     captionOverlayLabel: 'Caption Overlay Text',
     openOverlayPreview: 'Open Overlay Composition Preview',
-    micDenied: 'Microphone permission denied.',
+    micDenied: 'মাইক্রোফোনের অনুমতি নেই।',
     provideAudioError: 'Provide audio or transcript text.',
   },
   editor: {
