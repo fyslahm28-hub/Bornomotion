@@ -22,6 +22,7 @@ import {
 } from './server/storage.ts';
 import { decryptSecret, encryptSecret, redactSecretsFromText } from './server/cryptoVault.ts';
 import { startLicenseFirestoreSync } from './server/licenseFirestore.ts';
+import { startProviderFirestoreSync } from './server/providerFirestore.ts';
 import {
   AgentExecutionError,
   connectAndVerifyProviderKey,
@@ -115,6 +116,9 @@ async function startServer() {
   // generator and validator share one durable license database across
   // restarts, then keep it refreshed in the background.
   startLicenseFirestoreSync(loadStore, saveStore);
+  // Hydrate providers + encrypted keys from Firestore (when configured) so
+  // user-added providers survive restarts on ephemeral filesystems.
+  startProviderFirestoreSync(loadStore, saveStore);
 
   // Startup security check & zero-downtime key rotation
   const startupSec = getServerSecurityConfigStatus();
