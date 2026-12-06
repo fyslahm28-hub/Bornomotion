@@ -1,5 +1,6 @@
 import { getLicenseFirestore } from './licenseFirestore.ts';
 import type { StoredData } from './storage.ts';
+import type { ProviderConfig } from '../src/types/bornomotion.ts';
 
 // Firestore mirror for provider configs + encrypted API keys so providers
 // survive backend restarts/redeploys on hosts with ephemeral filesystems
@@ -18,6 +19,47 @@ let mirrorInFlight: Promise<void> | null = null;
 let mirrorQueued = false;
 let lastMirroredFingerprint = '';
 let serverQuotaCooldownUntil = 0;
+// Set once the first hydration attempt has finished (success or failure).
+// Until then the local store is just defaults, and mirroring it would wipe
+// the good remote state before hydration ever reads it.
+let hydrationAttempted = false;
+
+/** Server-managed provider state fields carried by the Firestore mirror. */
+const MERGED_PROVIDER_FIELDS = [
+  'enabled',
+  'health',
+  'modelId',
+  'availableModels',
+  'lastError',
+  'lastErrorClass',
+  'lastCheckedAt',
+  'lastLatencyMs',
+  'capabilities',
+  'baseUrl',
+] as const;
+
+/**
+ * Merge a remotely mirrored provider over the local entry. The Firestore
+ * mirror holds the full server state, so after a restart (disk wiped, local
+ * store rebuilt from defaults: every provider enabled:false, health
+ * unknown) the remote enabled/health/modelId must win — otherwise every
+ * restart silently disables providers whose keys survived, which is exactly
+ * the "provider disappears" bug. Fields the mirror does not carry are left
+ * alone; identity fields (id, name, protocol, priority) always stay local.
+ */
+export function mergeRemoteProviderState(
+  local: ProviderConfig,
+  remote: Partial<ProviderConfig>,
+): ProviderConfig {
+  const merged: ProviderConfig = { ...local };
+  for (const field of MERGED_PROVIDER_FIELDS) {
+    const value = remote[field];
+    if (value !== undefined) {
+      (merged as unknown as Record<string, unknown>)[field] = value;
+    }
+  }
+  return merged;
+}
 
 export function computeProviderFingerprint(store: StoredData): string {
   try {
@@ -34,6 +76,10 @@ export function mirrorProvidersToFirestore(store: StoredData): void {
   const db = getLicenseFirestore();
   if (!db) return;
   if (Date.now() < serverQuotaCooldownUntil) return;
+  // Never mirror before the first hydration has read the remote state: on
+  // a fresh boot the local store is just defaults (no keys, every provider
+  // disabled), and mirroring that would wipe the good remote state.
+  if (!hydrationAttempted) return;
 
   const fingerprint = computeProviderFingerprint(store);
   if (fingerprint && fingerprint === lastMirroredFingerprint) {
@@ -92,15 +138,30 @@ export async function hydrateProvidersFromFirestore(
     };
     let changed = false;
 
-    // Add remote providers missing locally. Never delete or overwrite
-    // local providers here — a user delete propagates only through the
-    // mirror (full-state write), never through hydration.
-    const localIds = new Set((store.providers ?? []).map((p) => p.id));
+    // Merge remote provider state over local entries, and add remote
+    // providers missing locally. The Firestore mirror is the full server
+    // state: after a restart the local store is rebuilt from defaults
+    // (every provider enabled:false, health unknown), so without this
+    // merge the remote enabled/health/modelId is silently lost on every
+    // boot even though the keys survive. A user delete still propagates
+    // only through the mirror (full-state write), never through
+    // hydration — local providers absent from the mirror are kept.
+    const localById = new Map((store.providers ?? []).map((p) => [p.id, p]));
     for (const remoteProvider of remote.providers ?? []) {
       if (!remoteProvider || typeof remoteProvider.id !== 'string') continue;
-      if (!localIds.has(remoteProvider.id)) {
+      const local = localById.get(remoteProvider.id);
+      if (!local) {
         store.providers = [...(store.providers ?? []), remoteProvider];
-        localIds.add(remoteProvider.id);
+        localById.set(remoteProvider.id, remoteProvider);
+        changed = true;
+        continue;
+      }
+      const merged = mergeRemoteProviderState(local, remoteProvider);
+      if (JSON.stringify(merged) !== JSON.stringify(local)) {
+        store.providers = (store.providers ?? []).map((p) =>
+          p.id === local.id ? merged : p,
+        );
+        localById.set(local.id, merged);
         changed = true;
       }
     }
@@ -136,6 +197,8 @@ export async function hydrateProvidersFromFirestore(
       err instanceof Error ? err.message : err,
     );
     return false;
+  } finally {
+    hydrationAttempted = true;
   }
 }
 

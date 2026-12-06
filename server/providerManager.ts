@@ -14,6 +14,7 @@ import {
   loadStore,
   saveStore,
 } from './storage.ts';
+import type { StoredKeySecret } from './storage.ts';
 import { redactSecretsFromText } from './cryptoVault.ts';
 
 export type AgentRequiredCapability =
@@ -349,11 +350,18 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'gemini-4-carbon',
     'gemini-4-argon',
   ],
+  // FreeModel free plan (verified against freemodel.in, 2026-12-06):
+  // GPT-6.2 Astra, GPT-6 Luna, Claude Haiku 5.5, GLM-5.3 Flash and
+  // DeepSeek V4.1 Flash 1017 — 1M tokens/month. The old entries
+  // ('llama-3.3-70b-instruct', 'deepseek-v3', 'qwen-2.5-72b-instruct',
+  // 'freemodel/auto') do not exist on freemodel.in and made every
+  // verification fail with HTTP 404 "model does not exist".
   freemodel: [
-    'freemodel/auto',
-    'llama-3.3-70b-instruct',
-    'deepseek-v3',
-    'qwen-2.5-72b-instruct',
+    'claude-haiku-5.5',
+    'gpt-6-luna',
+    'gpt-6.2-astra',
+    'glm-5.3-flash',
+    'deepseek-v4.1-flash-1017',
   ],
   openrouter: [
     'openrouter/free',
@@ -1759,6 +1767,23 @@ export interface AutoConnectKeyResult {
   errorClass?: ErrorClassification;
 }
 
+/**
+ * Key status after a failed verification. Only auth/quota failures say
+ * something about the KEY itself. A 404 (unknown model), 5xx or network
+ * failure must NOT stamp the key 'auth_error' — the key may be fine and
+ * the model/endpoint is the problem. Keep the previous status instead.
+ */
+export function keyStatusAfterVerifyFailure(
+  errClass: ErrorClassification,
+  previous: StoredKeySecret['status'],
+): StoredKeySecret['status'] {
+  if (errClass === '429_rate_limit') return 'rate_limited';
+  if (errClass === '402_quota') return 'quota_exceeded';
+  if (errClass === '401_403_auth' || errClass === 'permission_denied')
+    return 'auth_error';
+  return previous;
+}
+
 export async function connectAndVerifyProviderKey(params: {
   providerId?: string;
   apiKey?: string;
@@ -2027,12 +2052,12 @@ export async function connectAndVerifyProviderKey(params: {
       (k) => k.id === keyId,
     );
     if (keyRecord) {
-      keyRecord.status =
-        lastErrorClass === '429_rate_limit'
-          ? 'rate_limited'
-          : lastErrorClass === '402_quota'
-            ? 'quota_exceeded'
-            : 'auth_error';
+      // Only auth/quota failures describe the key itself; a 404/5xx/network
+      // failure must not mislabel a good key as an auth error.
+      keyRecord.status = keyStatusAfterVerifyFailure(
+        lastErrorClass,
+        keyRecord.status,
+      );
       keyRecord.lastError = formattedFailMsg;
       keyRecord.lastUsedAt = new Date().toISOString();
     }

@@ -32,7 +32,7 @@ import { mirrorLicensesToFirestore } from './licenseFirestore.ts';
 import { mirrorProvidersToFirestore } from './providerFirestore.ts';
 import { mirrorAppReleasesToFirestore } from './appReleaseFirestore.ts';
 
-interface StoredKeySecret {
+export interface StoredKeySecret {
   id: string;
   label: string;
   encryptedKey: string;
@@ -276,8 +276,16 @@ export function computeProviderRuntimeStatus(
   }
 
   const modelAvailable = Boolean(p.modelId?.trim() || (p.availableModels?.length ?? 0) > 0);
+  // Rate limiting is transient: a rate_limited key was verified working (it
+  // got a 429 while being used), so it still proves a valid key exists.
+  // The provider health (healthy vs degraded/error) still gates
+  // connectionVerified; without this, a provider whose keys all hit 429
+  // once could never become agent-ready again.
   const hasActiveVerifiedKey =
-    geminiEnvConfigured || decryptedEnabledKeys.some((k) => k.entry.status === 'active');
+    geminiEnvConfigured ||
+    decryptedEnabledKeys.some(
+      (k) => k.entry.status === 'active' || k.entry.status === 'rate_limited',
+    );
   const connectionVerified = p.health === 'healthy' && hasActiveVerifiedKey;
   const providerActive = Boolean(p.enabled && connectionVerified);
   const agentReady = Boolean(providerActive && modelAvailable);
