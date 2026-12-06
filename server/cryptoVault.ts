@@ -3,6 +3,23 @@ import crypto from 'crypto';
 // Ephemeral per-process 256-bit fallback used ONLY in non-production preview
 // before MASTER_ENCRYPTION_KEY is configured in the backend secret manager.
 const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32);
+let persistedPreviewVaultKey: Buffer | null = null;
+
+/**
+ * Registers a persisted 256-bit key loaded from the local non-production store
+ * so saved provider credentials remain decryptable across dev/preview restarts
+ * when MASTER_ENCRYPTION_KEY is not configured. Ignored in NODE_ENV=production.
+ */
+export function setNonProductionPreviewVaultKey(hexKey?: string | null): void {
+  if (process.env.NODE_ENV === 'production') return;
+  if (hexKey && /^[0-9a-fA-F]{64}$/.test(hexKey.trim())) {
+    persistedPreviewVaultKey = Buffer.from(hexKey.trim(), 'hex');
+  }
+}
+
+export function getNonProductionFallbackKey(): Buffer {
+  return persistedPreviewVaultKey ?? EPHEMERAL_FALLBACK_KEY;
+}
 
 export const ENCRYPTION_SCHEME = 'AES-256-GCM (96-bit IV, 128-bit Auth Tag, scrypt/256-bit key)';
 export const MIN_PASSPHRASE_LENGTH = 32;
@@ -68,16 +85,17 @@ export function validateMasterEncryptionKey(): EncryptionValidationResult {
     .filter(Boolean);
 
   if (!raw) {
+    const devKey = getNonProductionFallbackKey();
     return {
       configured: false,
       valid: !isProduction,
       isProduction,
       keyFormat: isProduction ? 'missing' : 'ephemeral-dev',
-      activeFingerprint: isProduction ? 'unconfigured' : getKeyFingerprint(EPHEMERAL_FALLBACK_KEY),
+      activeFingerprint: isProduction ? 'unconfigured' : getKeyFingerprint(devKey),
       previousKeysCount: prevRawList.length,
       error: isProduction
         ? 'Server configuration error: MASTER_ENCRYPTION_KEY is missing in backend environment.'
-        : 'Development mode: MASTER_ENCRYPTION_KEY not set in secrets; using ephemeral session key.',
+        : 'Development mode: MASTER_ENCRYPTION_KEY not set in secrets; using local preview vault key.',
     };
   }
 
@@ -111,7 +129,7 @@ function getActiveVaultKey(): Buffer {
   }
   const raw = process.env.MASTER_ENCRYPTION_KEY?.trim();
   if (!raw) {
-    return EPHEMERAL_FALLBACK_KEY;
+    return getNonProductionFallbackKey();
   }
   return parseAndDerive256BitKey(raw).key;
 }
@@ -127,10 +145,19 @@ function getDecryptionKeyRing(): Array<{ key: Buffer; fingerprint: string }> {
       // Invalid active key
     }
   } else if (process.env.NODE_ENV !== 'production') {
-    ring.push({
-      key: EPHEMERAL_FALLBACK_KEY,
-      fingerprint: getKeyFingerprint(EPHEMERAL_FALLBACK_KEY),
-    });
+    if (persistedPreviewVaultKey) {
+      ring.push({
+        key: persistedPreviewVaultKey,
+        fingerprint: getKeyFingerprint(persistedPreviewVaultKey),
+      });
+    }
+    const ephFp = getKeyFingerprint(EPHEMERAL_FALLBACK_KEY);
+    if (!ring.some((r) => r.fingerprint === ephFp)) {
+      ring.push({
+        key: EPHEMERAL_FALLBACK_KEY,
+        fingerprint: ephFp,
+      });
+    }
   }
 
   const prevList = (process.env.MASTER_ENCRYPTION_KEY_PREVIOUS ?? '')
@@ -239,7 +266,10 @@ export function maskSecret(secret: string): string {
 export function redactSecretsFromText(text: string): string {
   return text
     .replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[REDACTED_KEY]')
-    .replace(/sk-[0-9A-Za-z\-_]{16,}/g, '[REDACTED_KEY]')
+    .replace(/sk-(?:or-v1-|ant-)?[0-9A-Za-z\-_]{16,}/g, '[REDACTED_KEY]')
+    .replace(/fm_(?:live_|test_)?[0-9A-Za-z\-_]{6,}/gi, '[REDACTED_KEY]')
+    .replace(/(?:gsk_|csk-|fw_|nvapi-|xai-|pplx-|r8_|hf_)[0-9A-Za-z\-_]{12,}/gi, '[REDACTED_KEY]')
     .replace(/ghp_[0-9A-Za-z]{20,}/g, '[REDACTED_TOKEN]')
-    .replace(/Bearer\s+[0-9A-Za-z\-._~+/]+=*/gi, 'Bearer [REDACTED]');
+    .replace(/Bearer\s+[0-9A-Za-z\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/x-api-key\s*[:=]\s*[0-9A-Za-z\-._~+/]+=*/gi, 'x-api-key: [REDACTED]');
 }

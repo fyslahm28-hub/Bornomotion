@@ -23,10 +23,13 @@ import {
 import { decryptSecret, encryptSecret, redactSecretsFromText } from './server/cryptoVault.ts';
 import { startLicenseFirestoreSync } from './server/licenseFirestore.ts';
 import {
+  AgentExecutionError,
   connectAndVerifyProviderKey,
   discoverProviderModels,
-  generateWithUnifiedProvider,
+  extractAgentErrorDiagnostics,
+  getCentralAgentReadiness,
   validateExternalHttpsUrl,
+  type AgentRequiredCapability,
 } from './server/providerManager.ts';
 import {
   bundleProjectForSandbox,
@@ -44,6 +47,7 @@ import {
 import {
   runAudioToScenesOrSrt,
   runAutoRepairCode,
+  runBuiltInAgentTask,
   runMasterOrchestratorPlan,
   runTargetedProjectEdit,
 } from './server/orchestrator.ts';
@@ -1317,14 +1321,75 @@ async function startServer() {
     }
   });
 
-  // --- AUTONOMOUS AGENT ORCHESTRATOR ---
+  // --- AUTONOMOUS AGENT ORCHESTRATOR & CENTRAL AGENT RUNTIME ---
+  app.get('/api/agent/readiness', (_req, res) => {
+    try {
+      res.json(getCentralAgentReadiness());
+    } catch (err) {
+      res.status(500).json({
+        centralServiceOnline: false,
+        error: redactSecretsFromText(err instanceof Error ? err.message : 'Failed to inspect agent readiness.'),
+      });
+    }
+  });
+
+  app.post('/api/agent/execute', async (req, res) => {
+    const body = (req.body || {}) as {
+      agent?: import('./src/types/bornomotion.ts').AgentRole;
+      prompt?: string;
+      task?: string;
+      context?: string;
+      jsonMode?: boolean;
+      providerId?: string;
+      modelId?: string;
+      requiredCapabilities?: AgentRequiredCapability[];
+      timeoutMs?: number;
+    };
+    const role = body.agent || 'orchestrator';
+    const promptText = (body.prompt || body.task || '').trim();
+    if (!promptText) {
+      return res.status(400).json({
+        ok: false,
+        status: 'TASK_FAILED',
+        error: 'Agent task prompt is required.',
+      });
+    }
+    try {
+      const result = await runBuiltInAgentTask({
+        agent: role,
+        prompt: promptText,
+        context: body.context,
+        jsonMode: body.jsonMode,
+        providerId: body.providerId,
+        modelId: body.modelId,
+        requiredCapabilities: body.requiredCapabilities,
+        timeoutMs: body.timeoutMs,
+      });
+      res.json(result);
+    } catch (err) {
+      const diagnostics = extractAgentErrorDiagnostics(err, role);
+      const statusCode = err instanceof AgentExecutionError ? err.statusCode : 400;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 400).json({
+        ok: false,
+        status: 'TASK_FAILED',
+        error: diagnostics.message,
+        diagnostics,
+      });
+    }
+  });
+
   app.post('/api/agent/plan', async (req, res) => {
     try {
       const result = await runMasterOrchestratorPlan(req.body);
       res.json(result);
     } catch (err) {
-      res.status(400).json({
-        error: redactSecretsFromText(err instanceof Error ? err.message : 'Agent planning failed.'),
+      const diagnostics = extractAgentErrorDiagnostics(err, 'orchestrator');
+      const statusCode = err instanceof AgentExecutionError ? err.statusCode : 400;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 400).json({
+        ok: false,
+        status: 'TASK_FAILED',
+        error: diagnostics.message,
+        diagnostics,
       });
     }
   });
@@ -1396,27 +1461,40 @@ async function startServer() {
       saveStore(store);
 
       res.json({
+        ok: true,
+        status: 'TASK_SUCCESS',
         project,
         explanation: editRes.explanation,
         diffSummary: editRes.diffSummary,
         providerId: editRes.providerId,
+        providerName: editRes.providerName,
         modelId: editRes.modelId,
+        latencyMs: editRes.latencyMs,
+        failoverAttempted: editRes.failoverAttempted,
+        agentRole: editRes.agentRole,
       });
     } catch (err) {
-      res.status(400).json({
-        error: redactSecretsFromText(err instanceof Error ? err.message : 'Agent edit failed.'),
+      const diagnostics = extractAgentErrorDiagnostics(err, 'design');
+      const statusCode = err instanceof AgentExecutionError ? err.statusCode : 400;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 400).json({
+        ok: false,
+        status: 'TASK_FAILED',
+        error: diagnostics.message,
+        diagnostics,
       });
     }
   });
 
   app.post('/api/agent/repair', async (req, res) => {
     try {
-      const { projectId, files, entryFile, errorLogs, skillId } = req.body as {
+      const { projectId, files, entryFile, errorLogs, skillId, providerId, modelId } = req.body as {
         projectId?: string;
         files: ProjectFile[];
         entryFile: string;
         errorLogs: string;
         skillId?: string;
+        providerId?: string;
+        modelId?: string;
       };
       const existingProj = projectId
         ? loadStore().projects.find((p) => p.id === projectId)
@@ -1425,6 +1503,8 @@ async function startServer() {
         files: files.filter((f) => !f.isBinaryDataUrl).map((f) => ({ path: f.path, content: f.content })),
         entryFile,
         errorLogs,
+        providerId,
+        modelId,
         skillId: skillId || existingProj?.skillId,
       });
 
@@ -1465,17 +1545,27 @@ async function startServer() {
       }
 
       res.json({
+        ok: true,
+        status: 'TASK_SUCCESS',
         diagnosis: repair.diagnosis,
         diffSummary: repair.diffSummary,
         files: nextFiles,
         bundle,
         project: updatedProject,
         providerId: repair.providerId,
+        providerName: repair.providerName,
         modelId: repair.modelId,
+        latencyMs: repair.latencyMs,
+        failoverAttempted: repair.failoverAttempted,
       });
     } catch (err) {
-      res.status(400).json({
-        error: redactSecretsFromText(err instanceof Error ? err.message : 'Auto-repair failed.'),
+      const diagnostics = extractAgentErrorDiagnostics(err, 'debugging');
+      const statusCode = err instanceof AgentExecutionError ? err.statusCode : 400;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 400).json({
+        ok: false,
+        status: 'TASK_FAILED',
+        error: diagnostics.message,
+        diagnostics,
       });
     }
   });
@@ -1483,10 +1573,15 @@ async function startServer() {
   app.post('/api/agent/audio-analyze', async (req, res) => {
     try {
       const result = await runAudioToScenesOrSrt(req.body);
-      res.json(result);
+      res.json({ ok: true, status: 'TASK_SUCCESS', ...result });
     } catch (err) {
-      res.status(400).json({
-        error: redactSecretsFromText(err instanceof Error ? err.message : 'Audio analysis failed.'),
+      const diagnostics = extractAgentErrorDiagnostics(err, 'audio');
+      const statusCode = err instanceof AgentExecutionError ? err.statusCode : 400;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 400).json({
+        ok: false,
+        status: 'TASK_FAILED',
+        error: diagnostics.message,
+        diagnostics,
       });
     }
   });

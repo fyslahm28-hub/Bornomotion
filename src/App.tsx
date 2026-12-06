@@ -68,6 +68,7 @@ import {
   initAndroidRuntime,
   installNativeApiFetchInterceptor,
   logClientDiagnostic,
+  resolveApiUrl,
 } from './utils/androidBridge';
 const UpdateModal = lazy(() =>
   import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })),
@@ -230,7 +231,7 @@ export default function App() {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 60000);
       try {
-        const bootRes = await fetch('/api/bootstrap', { signal: controller.signal });
+        const bootRes = await fetch(resolveApiUrl('/api/bootstrap'), { signal: controller.signal });
         if (!bootRes.ok) throw new Error(`HTTP ${bootRes.status}`);
         const data = await bootRes.json();
         if (!mounted) return;
@@ -361,7 +362,7 @@ export default function App() {
       // ignore
     }
     try {
-      const res = await fetch('/api/settings', {
+      const res = await fetch(resolveApiUrl('/api/settings'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ uiLanguage: nextLang }),
@@ -398,7 +399,7 @@ export default function App() {
     if (!hasFeaturePermission(licenseState, 'codeImportAutoPreview')) {
       throw new Error(copy.common.permissionDeniedCodeImport);
     }
-    const res = await fetch('/api/code/import-and-bundle', {
+    const res = await fetch(resolveApiUrl('/api/code/import-and-bundle'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rawCode, sourceType: 'paste' }),
@@ -410,7 +411,7 @@ export default function App() {
   };
 
   const handleUseTemplate = async (tpl: ProjectTemplate) => {
-    const res = await fetch('/api/projects', {
+    const res = await fetch(resolveApiUrl('/api/projects'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -441,7 +442,7 @@ export default function App() {
   const handleRenameProject = async (id: string, newName: string) => {
     const target = projects.find((p) => p.id === id);
     if (!target) return;
-    const res = await fetch(`/api/projects/${id}`, {
+    const res = await fetch(resolveApiUrl(`/api/projects/${id}`), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -456,7 +457,7 @@ export default function App() {
   };
 
   const handleDuplicateProject = async (id: string, asTemplate = false) => {
-    const res = await fetch(`/api/projects/${id}/duplicate`, {
+    const res = await fetch(resolveApiUrl(`/api/projects/${id}/duplicate`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ asTemplate }),
@@ -468,7 +469,7 @@ export default function App() {
   };
 
   const handleDeleteProject = async (id: string) => {
-    const res = await fetch(`/api/projects/${id}`, { method: 'DELETE' });
+    const res = await fetch(resolveApiUrl(`/api/projects/${id}`), { method: 'DELETE' });
     if (res.ok) {
       setProjects((prev) => prev.filter((p) => p.id !== id));
     }

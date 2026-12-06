@@ -409,7 +409,88 @@ export type ErrorClassification =
   | '5xx_server'
   | 'timeout'
   | 'network'
-  | 'invalid_request';
+  | 'invalid_request'
+  | 'model_unavailable'
+  | 'no_compatible_provider'
+  | 'no_active_provider';
+
+export type ProviderLifecycleStage =
+  | 'NO_KEY'
+  | 'KEY_SAVED'
+  | 'CONNECTION_FAILED'
+  | 'CONNECTION_VERIFIED'
+  | 'PROVIDER_ACTIVE'
+  | 'MODEL_AVAILABLE'
+  | 'AGENT_READY'
+  | 'DISABLED';
+
+export interface ProviderRuntimeStatus {
+  keySaved: boolean;
+  keyDecryptable: boolean;
+  connectionVerified: boolean;
+  providerActive: boolean;
+  modelAvailable: boolean;
+  agentReady: boolean;
+  stage: ProviderLifecycleStage;
+  reason?: string;
+}
+
+export interface AgentAttemptDiagnostic {
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  httpStatus?: number;
+  errorClass?: ErrorClassification;
+  message?: string;
+  retriedWithoutJsonFormat?: boolean;
+}
+
+export interface AgentErrorDiagnostics {
+  agent: AgentRole;
+  agentName: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  errorCategory: ErrorClassification;
+  httpStatus?: number;
+  message: string;
+  failoverAttempted: boolean;
+  compatibleProviderAvailable: boolean;
+  compatibleProvidersCount: number;
+  attempts: AgentAttemptDiagnostic[];
+}
+
+export interface BuiltInAgentReadiness {
+  role: AgentRole;
+  name: string;
+  nameBn: string;
+  ready: boolean;
+  status: 'AGENT_READY' | 'NOT_READY';
+  requiredCapabilities: string[];
+  selectedProviderId: string | null;
+  selectedProviderName: string | null;
+  selectedModelId: string | null;
+  compatibleProvidersCount: number;
+  reason?: string;
+}
+
+export interface AgentReadinessSnapshot {
+  checkedAt: string;
+  centralServiceOnline: boolean;
+  activeProvidersCount: number;
+  readyProvidersCount: number;
+  anyAgentReady: boolean;
+  primaryProviderId: string;
+  failoverEnabled: boolean;
+  providers: Array<{
+    id: string;
+    name: string;
+    enabled: boolean;
+    modelId: string;
+    runtimeStatus: ProviderRuntimeStatus;
+  }>;
+  agents: BuiltInAgentReadiness[];
+}
 
 export interface ProviderConfig {
   id: string;
@@ -433,6 +514,7 @@ export interface ProviderConfig {
   lastError?: string;
   lastErrorClass?: ErrorClassification;
   quotaNote?: string;
+  runtimeStatus?: ProviderRuntimeStatus;
 }
 
 export interface NarrationCredentialsState {
@@ -506,6 +588,7 @@ export interface AgentStepLog {
   detail?: string;
   filesChanged?: string[];
   diffPreview?: string;
+  diagnostics?: AgentErrorDiagnostics;
 }
 
 export interface AgentTaskPlan {

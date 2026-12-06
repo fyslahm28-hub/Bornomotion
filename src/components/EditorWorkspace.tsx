@@ -29,6 +29,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type {
+  AgentErrorDiagnostics,
   AgentStepLog,
   AspectRatio,
   BengaliFontFamily,
@@ -100,6 +101,7 @@ import {
 } from '../utils/androidBridge';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { ProviderSelector } from './ui/ProviderSelector';
+import { AgentErrorBanner } from './ui/AgentErrorBanner';
 
 export type EditorTabId =
   | 'preview'
@@ -457,7 +459,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     setSandboxError(null);
     try {
       const dims = getAspectDimensions(project.visual.aspectRatio, '720p');
-      const res = await fetch('/api/code/bundle', {
+      const res = await fetch(resolveApiUrl('/api/code/bundle'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -486,7 +488,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const persistProject = async (nextProj: BornoProject, notice = copy.editor.savedNotice) => {
     setSaving(true);
     try {
-      const res = await fetch(`/api/projects/${nextProj.id}`, {
+      const res = await fetch(resolveApiUrl(`/api/projects/${nextProj.id}`), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextProj),
@@ -505,7 +507,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   const handleCreateCheckpoint = async () => {
     const label = `Snapshot ${new Date().toLocaleTimeString()}`;
-    const res = await fetch(`/api/projects/${project.id}/checkpoint`, {
+    const res = await fetch(resolveApiUrl(`/api/projects/${project.id}/checkpoint`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -524,7 +526,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   };
 
   const handleRestoreCheckpoint = async (checkpointId: string) => {
-    const res = await fetch(`/api/projects/${project.id}/restore/${checkpointId}`, {
+    const res = await fetch(resolveApiUrl(`/api/projects/${project.id}/restore/${checkpointId}`), {
       method: 'POST',
     });
     const data = await res.json();
@@ -574,7 +576,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       ...prev,
     ]);
     try {
-      const res = await fetch('/api/agent/edit', {
+      const res = await fetch(resolveApiUrl('/api/agent/edit'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -583,8 +585,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           providerId: agentProviderId,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Agent edit failed.');
+      const rawText = await res.text();
+      const trimmed = rawText.trim();
+      const data =
+        trimmed && !trimmed.startsWith('<')
+          ? (JSON.parse(trimmed) as Record<string, any>)
+          : {
+              error: `Backend server returned HTML instead of JSON (HTTP ${res.status}). Check Settings → Global → Server URL.`,
+            };
+      if (!res.ok) {
+        const err = new Error(data.error || 'Agent edit failed.') as Error & {
+          diagnostics?: AgentErrorDiagnostics;
+        };
+        if (data.diagnostics) err.diagnostics = data.diagnostics as AgentErrorDiagnostics;
+        throw err;
+      }
 
       const updated = data.project as BornoProject;
       setProject(updated);
@@ -609,15 +624,17 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         ...prev,
       ]);
     } catch (err) {
+      const errWithDiag = err as Error & { diagnostics?: AgentErrorDiagnostics };
       setAgentLogs((prev) => [
         {
           id: `${logId}-err`,
           timestamp: new Date().toISOString(),
-          agent: 'debugging',
-          providerId: agentProviderId,
-          modelId: '',
+          agent: errWithDiag.diagnostics?.agent || 'debugging',
+          providerId: errWithDiag.diagnostics?.providerId || agentProviderId,
+          modelId: errWithDiag.diagnostics?.modelId || '',
           status: 'failed',
           message: err instanceof Error ? err.message : 'Agent error',
+          diagnostics: errWithDiag.diagnostics,
         },
         ...prev,
       ]);
@@ -645,7 +662,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
     setBundling(true);
     try {
-      const res = await fetch('/api/agent/repair', {
+      const res = await fetch(resolveApiUrl('/api/agent/repair'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -838,7 +855,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     setTtsBusy(true);
     setAudioMsg(null);
     try {
-      const res = await fetch('/api/narration/tts', {
+      const res = await fetch(resolveApiUrl('/api/narration/tts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1406,11 +1423,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   >
                     <div className="flex items-center justify-between font-mono-tabular text-[#E5B84B]">
                       <span>
-                        {log.agent} · {log.providerId} ({log.modelId})
+                        {log.agent} · {log.providerId} ({log.modelId || 'auto'})
                       </span>
                       <span>{log.status}</span>
                     </div>
-                    <p className="text-[#ECFDF5]">{log.message}</p>
+                    {log.status === 'failed' && log.diagnostics ? (
+                      <AgentErrorBanner message={log.message} diagnostics={log.diagnostics} />
+                    ) : (
+                      <p className="text-[#ECFDF5]">{log.message}</p>
+                    )}
                     {log.diffPreview && (
                       <p className="text-emerald-300 font-mono-tabular">{log.diffPreview}</p>
                     )}

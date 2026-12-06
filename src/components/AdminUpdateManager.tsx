@@ -16,6 +16,7 @@ import { t } from '../i18n/translations';
 import { formatBytes, getUpdateSnapshot } from '../utils/updateClient';
 import { syncAppReleaseToFirestore } from '../utils/firebaseLicenseSync';
 import { getAppCheckHeaders } from '../firebaseAppCheck';
+import { resolveApiUrl } from '../utils/androidBridge';
 import { SelectDropdown } from './ui/SelectDropdown';
 
 interface AdminUpdateManagerProps {
@@ -55,7 +56,7 @@ export const AdminUpdateManager: React.FC<AdminUpdateManagerProps> = ({
     setLoading(true);
     try {
       const appCheckHeaders = await getAppCheckHeaders();
-      const res = await fetch('/api/admin/updates', {
+      const res = await fetch(resolveApiUrl('/api/admin/updates'), {
         headers: { Authorization: `Bearer ${adminToken}`, ...appCheckHeaders },
       });
       const data = await res.json();
@@ -81,7 +82,7 @@ export const AdminUpdateManager: React.FC<AdminUpdateManagerProps> = ({
 
     try {
       const appCheckHeaders = await getAppCheckHeaders();
-      const createRes = await fetch('/api/admin/updates', {
+      const createRes = await fetch(resolveApiUrl('/api/admin/updates'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -111,7 +112,7 @@ export const AdminUpdateManager: React.FC<AdminUpdateManagerProps> = ({
 
       if (apkFile) {
         const buf = await apkFile.arrayBuffer();
-        const upRes = await fetch(`/api/admin/updates/${rel.id}/upload-apk-binary`, {
+        const upRes = await fetch(resolveApiUrl(`/api/admin/updates/${rel.id}/upload-apk-binary`), {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${adminToken}`,
@@ -149,7 +150,7 @@ export const AdminUpdateManager: React.FC<AdminUpdateManagerProps> = ({
     try {
       const appCheckHeaders = await getAppCheckHeaders();
       const buf = await file.arrayBuffer();
-      const res = await fetch(`/api/admin/updates/${releaseId}/upload-apk-binary`, {
+      const res = await fetch(resolveApiUrl(`/api/admin/updates/${releaseId}/upload-apk-binary`), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${adminToken}`,
@@ -181,8 +182,8 @@ export const AdminUpdateManager: React.FC<AdminUpdateManagerProps> = ({
       const appCheckHeaders = await getAppCheckHeaders();
       const url =
         action === 'delete'
-          ? `/api/admin/updates/${releaseId}`
-          : `/api/admin/updates/${releaseId}/${action}`;
+          ? resolveApiUrl(`/api/admin/updates/${releaseId}`)
+          : resolveApiUrl(`/api/admin/updates/${releaseId}/${action}`);
       const res = await fetch(url, {
         method: action === 'delete' ? 'DELETE' : 'POST',
         headers: { Authorization: `Bearer ${adminToken}`, ...appCheckHeaders },

@@ -1,16 +1,150 @@
 import { GoogleGenAI } from '@google/genai';
 import type {
+  AgentAttemptDiagnostic,
+  AgentErrorDiagnostics,
+  AgentReadinessSnapshot,
+  AgentRole,
+  BuiltInAgentReadiness,
   ErrorClassification,
   ProviderConfig,
 } from '../src/types/bornomotion.ts';
 import {
+  computeProviderRuntimeStatus,
   getDecryptedProviderKeys,
   loadStore,
   saveStore,
 } from './storage.ts';
 import { redactSecretsFromText } from './cryptoVault.ts';
 
+export type AgentRequiredCapability =
+  | 'text'
+  | 'jsonOutput'
+  | 'reasoning'
+  | 'coding'
+  | 'vision'
+  | 'audioInput'
+  | 'imageGeneration'
+  | 'videoGeneration';
+
+export interface BuiltInAgentDefinition {
+  role: AgentRole;
+  name: string;
+  nameBn: string;
+  description: string;
+  requiredCapabilities: AgentRequiredCapability[];
+  preferReasoning: boolean;
+  preferJson: boolean;
+}
+
+export const BUILT_IN_AGENTS: Record<AgentRole, BuiltInAgentDefinition> = {
+  orchestrator: {
+    role: 'orchestrator',
+    name: 'Master Orchestrator Agent',
+    nameBn: 'মাস্টার অর্কেস্ট্রেটর এজেন্ট',
+    description: 'Plans full video productions and coordinates all specialist sub-agents.',
+    requiredCapabilities: ['text', 'jsonOutput'],
+    preferReasoning: true,
+    preferJson: true,
+  },
+  research: {
+    role: 'research',
+    name: 'Research Agent',
+    nameBn: 'রিসার্চ এজেন্ট',
+    description: 'Gathers facts, references, angles, and audience hooks for a topic.',
+    requiredCapabilities: ['text'],
+    preferReasoning: true,
+    preferJson: false,
+  },
+  script: {
+    role: 'script',
+    name: 'Script Agent',
+    nameBn: 'স্ক্রিপ্ট এজেন্ট',
+    description: 'Writes natural Bengali/English voiceover scripts and narration beats.',
+    requiredCapabilities: ['text'],
+    preferReasoning: false,
+    preferJson: true,
+  },
+  storyboard: {
+    role: 'storyboard',
+    name: 'Storyboard Agent',
+    nameBn: 'স্টোরিবোর্ড এজেন্ট',
+    description: 'Structures timed scenes, camera moves, transitions, and on-screen copy.',
+    requiredCapabilities: ['text', 'jsonOutput'],
+    preferReasoning: false,
+    preferJson: true,
+  },
+  coding: {
+    role: 'coding',
+    name: 'Coding Agent',
+    nameBn: 'কোডিং এজেন্ট',
+    description: 'Generates and edits Remotion, React TSX, HTML5 Canvas, and SVG motion code.',
+    requiredCapabilities: ['text', 'coding'],
+    preferReasoning: true,
+    preferJson: true,
+  },
+  design: {
+    role: 'design',
+    name: 'Design Agent',
+    nameBn: 'ডিজাইন এজেন্ট',
+    description: 'Refines visual hierarchy, typography, palettes, and scene composition.',
+    requiredCapabilities: ['text'],
+    preferReasoning: false,
+    preferJson: true,
+  },
+  animation: {
+    role: 'animation',
+    name: 'Animation Agent',
+    nameBn: 'অ্যানিমেশন এজেন্ট',
+    description: 'Designs motion keyframes, kinetic typography, camera paths, and transitions.',
+    requiredCapabilities: ['text'],
+    preferReasoning: false,
+    preferJson: true,
+  },
+  audio: {
+    role: 'audio',
+    name: 'Audio Agent',
+    nameBn: 'অডিও এজেন্ট',
+    description: 'Creates SRT subtitles, audio cues, SFX plans, and voiceover transcripts.',
+    requiredCapabilities: ['text'],
+    preferReasoning: false,
+    preferJson: true,
+  },
+  debugging: {
+    role: 'debugging',
+    name: 'Debugging Agent',
+    nameBn: 'ডিবাগিং এজেন্ট',
+    description: 'Diagnoses build, bundle, and runtime sandbox errors and produces minimal patches.',
+    requiredCapabilities: ['text', 'coding'],
+    preferReasoning: true,
+    preferJson: true,
+  },
+  qa: {
+    role: 'qa',
+    name: 'Quality Assurance Agent',
+    nameBn: 'কোয়ালিটি অ্যাসিউরেন্স এজেন্ট',
+    description: 'Audits scripts, timing, spelling, layout safety, and render readiness.',
+    requiredCapabilities: ['text'],
+    preferReasoning: true,
+    preferJson: true,
+  },
+};
+
+export const BUILT_IN_AGENT_LIST: BuiltInAgentDefinition[] = [
+  BUILT_IN_AGENTS.orchestrator,
+  BUILT_IN_AGENTS.research,
+  BUILT_IN_AGENTS.script,
+  BUILT_IN_AGENTS.storyboard,
+  BUILT_IN_AGENTS.coding,
+  BUILT_IN_AGENTS.design,
+  BUILT_IN_AGENTS.animation,
+  BUILT_IN_AGENTS.audio,
+  BUILT_IN_AGENTS.debugging,
+  BUILT_IN_AGENTS.qa,
+];
+
 export interface UnifiedLLMRequest {
+  agentRole?: AgentRole;
+  requiredCapabilities?: AgentRequiredCapability[];
   systemInstruction?: string;
   prompt: string;
   jsonMode?: boolean;
@@ -22,16 +156,54 @@ export interface UnifiedLLMRequest {
 
 export interface UnifiedLLMResponse {
   text: string;
+  agentRole: AgentRole;
+  agentName: string;
   providerId: string;
   providerName: string;
   modelId: string;
   latencyMs: number;
-  attempts: {
-    providerId: string;
-    modelId: string;
-    errorClass?: ErrorClassification;
-    message?: string;
-  }[];
+  failoverAttempted: boolean;
+  attempts: AgentAttemptDiagnostic[];
+}
+
+export class AgentExecutionError extends Error {
+  public readonly diagnostics: AgentErrorDiagnostics;
+  public readonly statusCode: number;
+
+  constructor(diagnostics: AgentErrorDiagnostics, statusCode = 400) {
+    super(diagnostics.message);
+    this.name = 'AgentExecutionError';
+    this.diagnostics = diagnostics;
+    this.statusCode = statusCode;
+  }
+}
+
+export function extractAgentErrorDiagnostics(
+  err: unknown,
+  fallbackAgent: AgentRole = 'orchestrator',
+): AgentErrorDiagnostics {
+  if (err instanceof AgentExecutionError) {
+    return err.diagnostics;
+  }
+  const agentDef = BUILT_IN_AGENTS[fallbackAgent] ?? BUILT_IN_AGENTS.orchestrator;
+  const rawMessage = redactSecretsFromText(err instanceof Error ? err.message : String(err));
+  const httpStatus = (err as { statusCode?: number; status?: number })?.statusCode ??
+    (err as { status?: number })?.status;
+  const errClass = classifyHttpError(httpStatus ?? 0, rawMessage);
+  return {
+    agent: agentDef.role,
+    agentName: agentDef.name,
+    providerId: 'none',
+    providerName: 'Unresolved',
+    modelId: 'none',
+    errorCategory: errClass,
+    ...(httpStatus ? { httpStatus } : {}),
+    message: rawMessage || 'Agent execution failed.',
+    failoverAttempted: false,
+    compatibleProviderAvailable: false,
+    compatibleProvidersCount: 0,
+    attempts: [],
+  };
 }
 
 function isBlockedHost(hostname: string): boolean {
@@ -75,17 +247,53 @@ export function validateExternalHttpsUrl(rawUrl: string): URL {
 }
 
 export function classifyHttpError(status: number, message: string): ErrorClassification {
-  if (status === 429) return '429_rate_limit';
-  if (status === 401 || status === 403) return '401_403_auth';
-  if (status === 402) return '402_quota';
-  if (status >= 500) return '5xx_server';
   const lower = message.toLowerCase();
-  if (lower.includes('timeout') || lower.includes('abort')) return 'timeout';
-  if (lower.includes('rate') || lower.includes('resource_exhausted')) return '429_rate_limit';
-  if (lower.includes('permission') || lower.includes('api_key_invalid') || lower.includes('unauth')) {
+  if (status === 429) return '429_rate_limit';
+  if (status === 401 || status === 403) {
+    if (
+      status === 403 &&
+      (lower.includes('model') || lower.includes('not available') || lower.includes('tier'))
+    ) {
+      return 'model_unavailable';
+    }
     return '401_403_auth';
   }
-  if (lower.includes('quota') || lower.includes('billing')) return '402_quota';
+  if (status === 402) return '402_quota';
+  if (status === 404) {
+    if (lower.includes('model') || lower.includes('not found') || lower.includes('no endpoints')) {
+      return 'model_unavailable';
+    }
+    return 'invalid_request';
+  }
+  if (status === 400 || status === 422) {
+    if (lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
+      return '401_403_auth';
+    }
+    if (lower.includes('model') && (lower.includes('not found') || lower.includes('invalid model') || lower.includes('does not exist'))) {
+      return 'model_unavailable';
+    }
+    return 'invalid_request';
+  }
+  if (status >= 500) return '5xx_server';
+  if (lower.includes('timeout') || lower.includes('abort')) return 'timeout';
+  if (lower.includes('rate') || lower.includes('resource_exhausted') || lower.includes('too many requests')) {
+    return '429_rate_limit';
+  }
+  if (
+    lower.includes('permission') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('unauth') ||
+    lower.includes('missing_api_key')
+  ) {
+    return '401_403_auth';
+  }
+  if (lower.includes('quota') || lower.includes('billing') || lower.includes('insufficient credits')) {
+    return '402_quota';
+  }
+  if (lower.includes('model not found') || lower.includes('no endpoints found')) {
+    return 'model_unavailable';
+  }
   return 'network';
 }
 
@@ -128,9 +336,11 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'qwen-2.5-72b-instruct',
   ],
   openrouter: [
-    'google/gemini-2.5-flash',
+    'openrouter/free',
     'deepseek/deepseek-chat-v3-0324:free',
     'meta-llama/llama-3.3-70b-instruct:free',
+    'google/gemma-3-27b-it:free',
+    'google/gemini-2.5-flash',
     'qwen/qwen-2.5-72b-instruct',
     'anthropic/claude-3.5-sonnet',
   ],
@@ -160,6 +370,7 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
   cohere: ['command-a-03-2025', 'command-r-plus-08-2024', 'command-r-08-2024'],
   deepseek: ['deepseek-chat', 'deepseek-reasoner'],
   anthropic: [
+    'claude-sonnet-4-20250514',
     'claude-3-7-sonnet-latest',
     'claude-3-5-sonnet-latest',
     'claude-3-5-haiku-latest',
@@ -202,7 +413,6 @@ export function detectProviderFromApiKey(
       ? preferredProviderId.trim()
       : undefined;
 
-  // If the user explicitly selected a provider in the dropdown, always respect it
   if (explicit) return explicit;
 
   if (/^fm_(live_|test_)?[0-9A-Za-z_-]{6,}/i.test(trimmed)) return 'freemodel';
@@ -236,6 +446,12 @@ export function formatHumanReadableConnectError(
   if (errClass === '402_quota') {
     return `${providerName} কোটা বা ব্যালেন্স শেষ হয়েছে (Quota / Billing exceeded / HTTP 402) — ${cleaned}`;
   }
+  if (errClass === 'model_unavailable') {
+    return `${providerName} মডেলটি এই অ্যাকাউন্টের জন্য উপলব্ধ নয় (Model unavailable) — ${cleaned}`;
+  }
+  if (errClass === 'invalid_request') {
+    return `${providerName} রিকোয়েস্ট ফরম্যাট গ্রহণ করেনি (Invalid request / HTTP 400) — ${cleaned}`;
+  }
   if (errClass === 'timeout') {
     return `${providerName} সার্ভার রেসপন্স করতে বেশি সময় নিচ্ছে (Connection timed out) — ${cleaned}`;
   }
@@ -256,11 +472,34 @@ export function isNonGenerationModelId(modelId: string): boolean {
     lower.includes('moderation') ||
     lower.includes('llama-guard') ||
     lower.includes('prompt-guard') ||
-    lower.includes('tts-') ||
-    lower.includes('playai-tts') ||
+    lower.includes('tts') ||
+    lower.includes('transcribe') ||
     lower.includes('stable-diffusion') ||
     lower.includes('flux-') ||
-    lower.includes('dall-e')
+    lower.includes('sdxl') ||
+    lower.includes('dall-e') ||
+    lower.includes('imagen') ||
+    lower.includes('lyria') ||
+    lower.includes('veo') ||
+    lower.includes('sora') ||
+    lower.includes('midjourney') ||
+    lower.includes('-image') ||
+    lower.includes('nano-banana') ||
+    lower.includes('-live') ||
+    lower.includes('genie-') ||
+    lower.includes('decision-') ||
+    lower.includes('aqa')
+  );
+}
+
+export function isDeprecatedGeminiModelId(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.startsWith('gemini-1.0') ||
+    lower.startsWith('gemini-1.5') ||
+    lower === 'gemini-pro' ||
+    lower === 'gemini-pro-vision' ||
+    lower.startsWith('gemini-2.0')
   );
 }
 
@@ -270,7 +509,8 @@ export function inferModelCapabilities(
 ): ProviderConfig['capabilities'] {
   const lower = (modelId || provider.modelId || '').toLowerCase();
   const isGemini =
-    provider.protocol === 'gemini-native' || lower.includes('gemini');
+    provider.protocol === 'gemini-native' ||
+    (lower.includes('gemini') && !lower.includes('/'));
 
   if (isNonGenerationModelId(lower)) {
     return {
@@ -290,7 +530,12 @@ export function inferModelCapabilities(
     lower.includes('vision') ||
     lower.includes('vl') ||
     lower.includes('claude-3') ||
+    lower.includes('claude-sonnet') ||
+    lower.includes('claude-opus') ||
     lower.includes('gpt-4o') ||
+    lower.includes('gemini-2.5') ||
+    lower.includes('gemini-3') ||
+    lower.includes('gemini-4') ||
     lower.includes('pixtral') ||
     lower.includes('llava') ||
     lower.includes('grok-2-vision');
@@ -313,6 +558,7 @@ export function inferModelCapabilities(
     lower.includes('opus') ||
     lower.includes('deepseek') ||
     lower.includes('mistral-large') ||
+    lower.includes('codestral') ||
     lower.includes('command-a') ||
     lower.includes('command-r-plus') ||
     lower.includes('grok-3');
@@ -324,11 +570,13 @@ export function inferModelCapabilities(
     isGemini ||
     lower.includes('llama-3') ||
     lower.includes('qwen') ||
-    lower.includes('claude-3') ||
+    lower.includes('claude-') ||
     lower.includes('mistral') ||
     lower.includes('command') ||
     lower.includes('deepseek') ||
-    lower.includes('gpt-4');
+    lower.includes('gpt-4') ||
+    lower.includes('glm-4') ||
+    lower.includes('auto');
 
   return {
     text: true,
@@ -342,47 +590,100 @@ export function inferModelCapabilities(
   };
 }
 
+function modelMatchesRequiredCapabilities(
+  provider: ProviderConfig,
+  modelId: string,
+  required: AgentRequiredCapability[],
+  hasAudioInput: boolean,
+): boolean {
+  const caps = inferModelCapabilities(provider, modelId);
+  const lower = modelId.toLowerCase();
+
+  if (required.includes('imageGeneration')) {
+    // Never select a text-only model for dedicated image generation
+    return lower.includes('image') || lower.includes('nano-banana') || lower.includes('imagen');
+  }
+  if (required.includes('videoGeneration')) {
+    // Never select a text-only model for dedicated video generation
+    return lower.includes('omni') || lower.includes('veo') || lower.includes('sora');
+  }
+  if (!caps.text) return false;
+  if ((hasAudioInput || required.includes('audioInput')) && !caps.imageAudioVideo) {
+    return false;
+  }
+  if (required.includes('vision') && !caps.vision) {
+    return false;
+  }
+  return true;
+}
+
 export function selectCandidateModelsForTask(
   provider: ProviderConfig,
   req?: UnifiedLLMRequest,
 ): string[] {
+  const agentDef = req?.agentRole ? BUILT_IN_AGENTS[req.agentRole] : undefined;
+  const requiredCaps: AgentRequiredCapability[] = [
+    ...(req?.requiredCapabilities ?? agentDef?.requiredCapabilities ?? ['text']),
+  ];
+  const hasAudioInput = Boolean(req?.audioBase64);
+
   const pool = new Set<string>();
+  const liveDiscovered = (provider.availableModels ?? []).filter((m) => m?.trim());
+
   if (req?.preferredModelId?.trim()) {
     pool.add(req.preferredModelId.trim());
   }
   if (provider.modelId?.trim()) {
     pool.add(provider.modelId.trim());
   }
-  for (const m of provider.availableModels ?? []) {
-    if (m?.trim()) pool.add(m.trim());
+  for (const m of liveDiscovered) {
+    pool.add(m.trim());
   }
+  // Only mix verified catalog models if live discovery hasn't returned an exhaustive list,
+  // or to provide known-good fallback routes for standard providers
   for (const m of VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? []) {
     if (m?.trim()) pool.add(m.trim());
   }
 
   const candidates = Array.from(pool).filter((m) => {
-    const caps = inferModelCapabilities(provider, m);
-    if (!caps.text) return false;
-    // Never select a text-only model when audio/video/multimodal input is required
-    if (req?.audioBase64 && !caps.imageAudioVideo) return false;
-    return true;
+    if (provider.protocol === 'gemini-native' && isDeprecatedGeminiModelId(m)) {
+      return false;
+    }
+    return modelMatchesRequiredCapabilities(provider, m, requiredCaps, hasAudioInput);
   });
 
   const catalogOrder = VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [];
+  const preferCoding = requiredCaps.includes('coding') || agentDef?.role === 'coding' || agentDef?.role === 'debugging';
+  const preferReasoning = Boolean(agentDef?.preferReasoning || requiredCaps.includes('reasoning'));
 
   candidates.sort((a, b) => {
     const scoreModel = (m: string): number => {
       let s = 0;
       const caps = inferModelCapabilities(provider, m);
-      if (req?.preferredModelId && m === req.preferredModelId) s += 500;
-      if (m === provider.modelId) s += 150;
-      const catIdx = catalogOrder.indexOf(m);
-      if (catIdx !== -1) s += Math.max(20, 120 - catIdx * 20);
-      if (req?.jsonMode && caps.jsonOutput) s += 60;
-      if (req?.audioBase64 && caps.imageAudioVideo) s += 200;
-      if (caps.reasoning) s += 40;
-      if (caps.toolCalling) s += 20;
       const lower = m.toLowerCase();
+
+      if (req?.preferredModelId && m === req.preferredModelId) s += 600;
+      if (m === provider.modelId && provider.health === 'healthy') s += 260;
+      else if (m === provider.modelId) s += 120;
+
+      if (liveDiscovered.includes(m)) s += 140;
+      const catIdx = catalogOrder.indexOf(m);
+      if (catIdx !== -1) s += Math.max(25, 130 - catIdx * 18);
+
+      // For OpenRouter, prefer :free or openrouter/free routes if user hasn't verified a paid model yet
+      if (provider.id === 'openrouter') {
+        if (lower === 'openrouter/free' || lower.endsWith(':free')) {
+          s += provider.health === 'healthy' && !provider.modelId.endsWith(':free') ? 10 : 180;
+        }
+      }
+
+      if (req?.jsonMode && caps.jsonOutput) s += 55;
+      if (hasAudioInput && caps.imageAudioVideo) s += 220;
+      if (preferReasoning && caps.reasoning) s += 50;
+      if (preferCoding && (lower.includes('coder') || lower.includes('codestral') || lower.includes('sonnet') || lower.includes('deepseek') || lower.includes('neon') || lower.includes('70b'))) {
+        s += 45;
+      }
+      if (caps.toolCalling) s += 15;
       if (lower.includes('preview') || lower.includes('experimental')) s -= 15;
       if (lower.includes('guard') || lower.includes('moderation')) s -= 500;
       return s;
@@ -390,28 +691,88 @@ export function selectCandidateModelsForTask(
     return scoreModel(b) - scoreModel(a);
   });
 
-  return candidates.slice(0, 5);
+  return candidates.slice(0, 6);
+}
+
+function extractOpenAITextContent(data: {
+  choices?: Array<{
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }>;
+      reasoning_content?: string;
+    };
+    text?: string;
+  }>;
+  content?: Array<{ type?: string; text?: string }>;
+}): string {
+  const msg = data.choices?.[0]?.message;
+  if (typeof msg?.content === 'string' && msg.content.trim()) {
+    return msg.content;
+  }
+  if (Array.isArray(msg?.content)) {
+    const joined = msg.content
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('')
+      .trim();
+    if (joined) return joined;
+  }
+  if (typeof msg?.reasoning_content === 'string' && msg.reasoning_content.trim()) {
+    return msg.reasoning_content;
+  }
+  if (typeof data.choices?.[0]?.text === 'string' && data.choices[0].text.trim()) {
+    return data.choices[0].text;
+  }
+  const anthropicText = data.content
+    ?.filter((c) => c.type === 'text' && typeof c.text === 'string')
+    .map((c) => c.text)
+    .join('')
+    .trim();
+  if (anthropicText) return anthropicText;
+  return '';
+}
+
+function shouldRetryWithoutResponseFormat(status: number, rawBody: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const lower = rawBody.toLowerCase();
+  return (
+    lower.includes('response_format') ||
+    lower.includes('json_object') ||
+    lower.includes('json mode') ||
+    lower.includes('structured') ||
+    lower.includes('unsupported') ||
+    lower.includes('not supported') ||
+    lower.includes('provider returned error') ||
+    lower.includes('invalid parameter') ||
+    lower.includes('extra_forbidden')
+  );
+}
+
+interface SingleProviderCallResult {
+  text: string;
+  retriedWithoutJsonFormat: boolean;
 }
 
 async function callSingleProvider(
   provider: ProviderConfig,
   modelId: string,
   req: UnifiedLLMRequest,
-): Promise<string> {
+  apiKeyOverride?: string,
+): Promise<SingleProviderCallResult> {
   const timeoutMs = req.timeoutMs ?? 45000;
 
   if (provider.protocol === 'gemini-native') {
     const userKeys = getDecryptedProviderKeys(provider.id);
     const envKey = process.env.GEMINI_API_KEY?.trim();
-    const keyCandidates: { id?: string; key: string }[] = [
-      ...userKeys.map((k) => ({ id: k.id, key: k.key })),
-      ...(envKey ? [{ id: undefined, key: envKey }] : []),
-    ];
+    const keyCandidates: { id?: string; key: string }[] = apiKeyOverride?.trim()
+      ? [{ id: undefined, key: apiKeyOverride.trim() }]
+      : [
+          ...userKeys.map((k) => ({ id: k.id, key: k.key })),
+          ...(envKey ? [{ id: undefined, key: envKey }] : []),
+        ];
 
     if (keyCandidates.length === 0) {
       throw Object.assign(
         new Error(
-          'No Gemini API key configured. Enter your Gemini API key (AIza...) in Settings.',
+          'No Gemini API key configured. Enter your Gemini API key (AIza...) in Settings or configure GEMINI_API_KEY.',
         ),
         { statusCode: 401 },
       );
@@ -454,10 +815,11 @@ async function callSingleProvider(
             saveStore(store);
           }
         }
-        return text;
+        return { text, retriedWithoutJsonFormat: false };
       } catch (err) {
         lastErr = err instanceof Error ? err : new Error(String(err));
-        const status = (err as { statusCode?: number; status?: number }).statusCode ??
+        const status =
+          (err as { statusCode?: number; status?: number }).statusCode ??
           (err as { status?: number }).status ??
           0;
         const errClass = classifyHttpError(status, lastErr.message);
@@ -475,18 +837,22 @@ async function callSingleProvider(
           }
         }
         if (keyCandidates.length > 1) continue;
-        throw lastErr;
+        throw Object.assign(lastErr, { statusCode: status || undefined });
       }
     }
     throw lastErr ?? new Error('Gemini API call failed.');
   }
 
-  // Third-party provider using encrypted key pool
-  const keys = getDecryptedProviderKeys(provider.id);
+  // Third-party provider using centralized encrypted key vault
+  const keys = apiKeyOverride?.trim()
+    ? [{ id: '__override__', key: apiKeyOverride.trim(), priority: 0 }]
+    : getDecryptedProviderKeys(provider.id);
+
   if (keys.length === 0) {
-    throw Object.assign(new Error(`No active API key configured for ${provider.name}.`), {
-      statusCode: 401,
-    });
+    throw Object.assign(
+      new Error(`No active decryptable API key configured for ${provider.name}.`),
+      { statusCode: 401 },
+    );
   }
 
   let lastErr: Error | null = null;
@@ -540,38 +906,37 @@ async function callSingleProvider(
         const rawBody = await res.text();
         if (!res.ok) {
           throw Object.assign(
-            new Error(redactSecretsFromText(`HTTP ${res.status}: ${rawBody.slice(0, 240)}`)),
+            new Error(redactSecretsFromText(`HTTP ${res.status}: ${rawBody.slice(0, 260)}`)),
             { statusCode: res.status },
           );
         }
         let data: {
           content?: Array<{ type?: string; text?: string }>;
-          choices?: Array<{ message?: { content?: string } }>;
+          choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }>; reasoning_content?: string }; text?: string }>;
         };
         try {
           data = JSON.parse(rawBody);
         } catch {
           throw new Error(
             redactSecretsFromText(
-              `Provider returned non-JSON response: ${rawBody.replace(/\s+/g, ' ').slice(0, 140)}`,
+              `Provider returned non-JSON response: ${rawBody.replace(/\s+/g, ' ').slice(0, 160)}`,
             ),
           );
         }
-        const text =
-          data.content?.find((c) => c.type === 'text')?.text ??
-          data.choices?.[0]?.message?.content ??
-          '';
+        const text = extractOpenAITextContent(data);
         if (!text) throw new Error('Anthropic-compatible endpoint returned empty content.');
 
-        const store = loadStore();
-        const target = store.encryptedProviderKeys[provider.id]?.find((k) => k.id === keyEntry.id);
-        if (target) {
-          target.status = 'active';
-          target.lastUsedAt = new Date().toISOString();
-          target.lastError = undefined;
-          saveStore(store);
+        if (keyEntry.id !== '__override__') {
+          const store = loadStore();
+          const target = store.encryptedProviderKeys[provider.id]?.find((k) => k.id === keyEntry.id);
+          if (target) {
+            target.status = 'active';
+            target.lastUsedAt = new Date().toISOString();
+            target.lastError = undefined;
+            saveStore(store);
+          }
         }
-        return text;
+        return { text, retriedWithoutJsonFormat: false };
       }
 
       // OpenAI-compatible & custom chat/completions
@@ -584,29 +949,60 @@ async function callSingleProvider(
       }
       messages.push({ role: 'user', content: req.prompt });
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${keyEntry.key}`,
-          ...(provider.customHeaders ?? {}),
-        },
-        body: JSON.stringify({
-          model: modelId || provider.modelId,
-          messages,
-          ...(req.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-        }),
-      });
-      const rawBody = await res.text();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${keyEntry.key}`,
+        ...(provider.id === 'openrouter'
+          ? {
+              'HTTP-Referer': process.env.APP_URL?.trim() || 'https://bornomotion.studio',
+              'X-Title': 'BornoMotion Studio',
+            }
+          : {}),
+        ...(provider.customHeaders ?? {}),
+      };
+
+      const sendChatRequest = async (includeResponseFormat: boolean) => {
+        return fetch(endpoint, {
+          method: 'POST',
+          signal: controller.signal,
+          headers,
+          body: JSON.stringify({
+            model: modelId || provider.modelId,
+            messages,
+            ...(includeResponseFormat ? { response_format: { type: 'json_object' } } : {}),
+          }),
+        });
+      };
+
+      let retriedWithoutJsonFormat = false;
+      let res = await sendChatRequest(Boolean(req.jsonMode));
+      let rawBody = await res.text();
+
+      // Critical OpenAI-compatible resilience:
+      // Many OpenRouter free models, FreeModel routes, and third-party gateways reject
+      // `response_format: { type: 'json_object' }` with HTTP 400/422 even when the model
+      // happily outputs strict JSON from the system prompt. Retry ONCE without response_format.
+      if (!res.ok && req.jsonMode && shouldRetryWithoutResponseFormat(res.status, rawBody)) {
+        retriedWithoutJsonFormat = true;
+        res = await sendChatRequest(false);
+        rawBody = await res.text();
+      }
+
       if (!res.ok) {
         throw Object.assign(
-          new Error(redactSecretsFromText(`HTTP ${res.status}: ${rawBody.slice(0, 240)}`)),
+          new Error(redactSecretsFromText(`HTTP ${res.status}: ${rawBody.slice(0, 260)}`)),
           { statusCode: res.status },
         );
       }
+
       let data: {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{
+          message?: {
+            content?: string | Array<{ type?: string; text?: string }>;
+            reasoning_content?: string;
+          };
+          text?: string;
+        }>;
         content?: Array<{ type?: string; text?: string }>;
       };
       try {
@@ -614,44 +1010,45 @@ async function callSingleProvider(
       } catch {
         throw new Error(
           redactSecretsFromText(
-            `Provider returned non-JSON response: ${rawBody.replace(/\s+/g, ' ').slice(0, 140)}`,
+            `Provider returned non-JSON response: ${rawBody.replace(/\s+/g, ' ').slice(0, 160)}`,
           ),
         );
       }
-      const text =
-        data.choices?.[0]?.message?.content ??
-        data.content?.find((c) => c.type === 'text')?.text ??
-        '';
+
+      const text = extractOpenAITextContent(data);
       if (!text) throw new Error('Provider returned empty choices content.');
 
-      const store = loadStore();
-      const target = store.encryptedProviderKeys[provider.id]?.find((k) => k.id === keyEntry.id);
-      if (target) {
-        target.status = 'active';
-        target.lastUsedAt = new Date().toISOString();
-        target.lastError = undefined;
-        saveStore(store);
+      if (keyEntry.id !== '__override__') {
+        const store = loadStore();
+        const target = store.encryptedProviderKeys[provider.id]?.find((k) => k.id === keyEntry.id);
+        if (target) {
+          target.status = 'active';
+          target.lastUsedAt = new Date().toISOString();
+          target.lastError = undefined;
+          saveStore(store);
+        }
       }
-      return text;
+      return { text, retriedWithoutJsonFormat };
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
       const status = (err as { statusCode?: number }).statusCode ?? 0;
       const errClass = classifyHttpError(status, lastErr.message);
-      // Update key status in store
-      const store = loadStore();
-      const pool = store.encryptedProviderKeys[provider.id];
-      const target = pool?.find((k) => k.id === keyEntry.id);
-      if (target) {
-        target.lastUsedAt = new Date().toISOString();
-        target.lastError = redactSecretsFromText(lastErr.message);
-        if (errClass === '429_rate_limit') target.status = 'rate_limited';
-        else if (errClass === '401_403_auth') target.status = 'auth_error';
-        else if (errClass === '402_quota') target.status = 'quota_exceeded';
-        saveStore(store);
+
+      if (keyEntry.id !== '__override__') {
+        const store = loadStore();
+        const pool = store.encryptedProviderKeys[provider.id];
+        const target = pool?.find((k) => k.id === keyEntry.id);
+        if (target) {
+          target.lastUsedAt = new Date().toISOString();
+          target.lastError = redactSecretsFromText(lastErr.message);
+          if (errClass === '429_rate_limit') target.status = 'rate_limited';
+          else if (errClass === '401_403_auth') target.status = 'auth_error';
+          else if (errClass === '402_quota') target.status = 'quota_exceeded';
+          saveStore(store);
+        }
       }
-      // Try next key in pool on auth/rate/quota errors
       if (keys.length > 1) continue;
-      throw lastErr;
+      throw Object.assign(lastErr, { statusCode: status || undefined });
     } finally {
       clearTimeout(timer);
     }
@@ -675,38 +1072,65 @@ export function isProviderReadyWithCredentials(provider: ProviderConfig): boolea
 
 function scoreProviderForRequest(provider: ProviderConfig, req: UnifiedLLMRequest): number {
   let score = 0;
-  if (isProviderReadyWithCredentials(provider)) score += 1000;
-  if (provider.health === 'healthy') score += 160;
-  else if (provider.health === 'unknown') score += 40;
-  else if (provider.health === 'degraded') score += 10;
-  else if (provider.health === 'error') score -= 80;
+  const store = loadStore();
+  const status = computeProviderRuntimeStatus(store, provider);
 
-  if (req.jsonMode && provider.capabilities.jsonOutput) score += 40;
-  if (req.audioBase64) {
-    if (provider.capabilities.imageAudioVideo) score += 300;
-    else score -= 500;
+  if (status.agentReady) score += 1200;
+  else if (status.keyDecryptable && provider.enabled) score += 900;
+
+  if (provider.health === 'healthy') score += 200;
+  else if (provider.health === 'unknown') score += 50;
+  else if (provider.health === 'degraded') score += 15;
+  else if (provider.health === 'error') score -= 120;
+
+  if (store.settings.primaryProviderId === provider.id) score += 100;
+
+  const agentDef = req.agentRole ? BUILT_IN_AGENTS[req.agentRole] : undefined;
+  const reqCaps = req.requiredCapabilities ?? agentDef?.requiredCapabilities ?? ['text'];
+
+  if ((req.jsonMode || reqCaps.includes('jsonOutput')) && provider.capabilities.jsonOutput) {
+    score += 40;
   }
-  if (!req.audioBase64 && provider.capabilities.reasoning) score += 20;
+  if (req.audioBase64 || reqCaps.includes('audioInput')) {
+    if (provider.capabilities.imageAudioVideo) score += 350;
+    else score -= 800;
+  }
+  if ((agentDef?.preferReasoning || reqCaps.includes('reasoning') || reqCaps.includes('coding')) && provider.capabilities.reasoning) {
+    score += 35;
+  }
   score -= Math.min(50, provider.priority);
   return score;
 }
 
-export async function generateWithUnifiedProvider(
-  req: UnifiedLLMRequest,
-): Promise<UnifiedLLMResponse> {
+/**
+ * Central Provider Registry + Automatic Model Resolver:
+ * Resolves ordered ACTIVE & compatible providers for an agent request.
+ * Strictly respects `provider.enabled === true` (disabled providers are NEVER used in AUTO or failover).
+ */
+export function resolveCompatibleProvidersForRequest(req: UnifiedLLMRequest): {
+  ordered: ProviderConfig[];
+  activeWithCredentialsCount: number;
+  isAutoMode: boolean;
+  requestedProviderId?: string;
+} {
   const store = loadStore();
   const requestedId = req.preferredProviderId?.trim();
   const isAutoMode = !requestedId || requestedId.toLowerCase() === 'auto';
   const primaryId = isAutoMode ? store.settings.primaryProviderId : requestedId;
   const failoverEnabled = store.settings.failoverEnabled;
 
-  const enabledProviders = store.providers
-    .filter((p) => p.enabled || isProviderReadyWithCredentials(p))
+  // STRICT: Only enabled providers with decryptable credentials are eligible in the central pool
+  const activeProviders = store.providers
+    .filter((p) => p.enabled && isProviderReadyWithCredentials(p))
     .sort((a, b) => a.priority - b.priority);
+
+  const compatibleActive = activeProviders.filter(
+    (p) => selectCandidateModelsForTask(p, { ...req, preferredModelId: p.id === primaryId ? req.preferredModelId : undefined }).length > 0,
+  );
 
   const ordered: ProviderConfig[] = [];
   if (isAutoMode) {
-    const sortedAuto = enabledProviders
+    const sortedAuto = compatibleActive
       .slice()
       .sort((a, b) => {
         const diff = scoreProviderForRequest(b, req) - scoreProviderForRequest(a, req);
@@ -716,52 +1140,234 @@ export async function generateWithUnifiedProvider(
         return a.priority - b.priority;
       });
     for (const p of sortedAuto) {
-      if (isProviderReadyWithCredentials(p)) {
-        if (req.audioBase64 && !p.capabilities.imageAudioVideo) continue;
-        ordered.push(p);
-      }
-    }
-    if (ordered.length === 0 && sortedAuto.length > 0) {
-      ordered.push(sortedAuto[0]);
+      ordered.push(p);
     }
   } else {
     const preferred = store.providers.find((p) => p.id === primaryId);
-    if (preferred && (preferred.enabled || req.preferredProviderId)) {
+    if (
+      preferred &&
+      preferred.enabled &&
+      isProviderReadyWithCredentials(preferred) &&
+      selectCandidateModelsForTask(preferred, req).length > 0
+    ) {
       ordered.push(preferred);
     }
     if (failoverEnabled) {
-      for (const p of enabledProviders) {
-        if (!ordered.some((o) => o.id === p.id) && isProviderReadyWithCredentials(p)) {
-          if (req.audioBase64 && !p.capabilities.imageAudioVideo) continue;
-          ordered.push(p);
-        }
+      const sortedFallbacks = compatibleActive
+        .filter((p) => !ordered.some((o) => o.id === p.id))
+        .sort((a, b) => scoreProviderForRequest(b, req) - scoreProviderForRequest(a, req));
+      for (const p of sortedFallbacks) {
+        ordered.push(p);
       }
     }
   }
 
+  return {
+    ordered,
+    activeWithCredentialsCount: activeProviders.length,
+    isAutoMode,
+    requestedProviderId: isAutoMode ? undefined : requestedId,
+  };
+}
+
+/**
+ * Real Agent Runtime Readiness Check:
+ * Verifies that the centralized provider access layer holds decryptable, active credentials
+ * and resolves the exact provider + model each built-in agent will automatically use.
+ */
+export function getCentralAgentReadiness(): AgentReadinessSnapshot {
+  const store = loadStore();
+  const providerRows = store.providers
+    .slice()
+    .sort((a, b) => a.priority - b.priority)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      enabled: p.enabled,
+      modelId: p.modelId,
+      runtimeStatus: computeProviderRuntimeStatus(store, p),
+    }));
+
+  const activeProvidersCount = providerRows.filter((p) => p.runtimeStatus.providerActive).length;
+  const readyProvidersCount = providerRows.filter((p) => p.runtimeStatus.agentReady).length;
+
+  const agents: BuiltInAgentReadiness[] = BUILT_IN_AGENT_LIST.map((def) => {
+    const resolution = resolveCompatibleProvidersForRequest({
+      agentRole: def.role,
+      requiredCapabilities: def.requiredCapabilities,
+      jsonMode: def.preferJson,
+      prompt: '',
+    });
+
+    // Prefer a verified healthy provider; if none verified yet, clearly mark NOT_READY
+    const verifiedCompatible = resolution.ordered.filter((p) => {
+      const st = computeProviderRuntimeStatus(store, p);
+      return st.agentReady;
+    });
+    const best = verifiedCompatible[0] ?? null;
+    const bestModel = best
+      ? selectCandidateModelsForTask(best, {
+          agentRole: def.role,
+          requiredCapabilities: def.requiredCapabilities,
+          jsonMode: def.preferJson,
+          prompt: '',
+        })[0] ?? best.modelId
+      : null;
+
+    if (best && bestModel) {
+      return {
+        role: def.role,
+        name: def.name,
+        nameBn: def.nameBn,
+        ready: true,
+        status: 'AGENT_READY',
+        requiredCapabilities: def.requiredCapabilities,
+        selectedProviderId: best.id,
+        selectedProviderName: best.name,
+        selectedModelId: bestModel,
+        compatibleProvidersCount: verifiedCompatible.length,
+      };
+    }
+
+    const unverifiedCount = resolution.ordered.length;
+    return {
+      role: def.role,
+      name: def.name,
+      nameBn: def.nameBn,
+      ready: false,
+      status: 'NOT_READY',
+      requiredCapabilities: def.requiredCapabilities,
+      selectedProviderId: resolution.ordered[0]?.id ?? null,
+      selectedProviderName: resolution.ordered[0]?.name ?? null,
+      selectedModelId: resolution.ordered[0]?.modelId ?? null,
+      compatibleProvidersCount: 0,
+      reason:
+        unverifiedCount > 0
+          ? 'API key is saved on the server, but connection has not been verified yet. Click Verify Connection in Provider Manager.'
+          : 'No ACTIVE & verified compatible provider is available in Provider Manager.',
+    };
+  });
+
+  return {
+    checkedAt: new Date().toISOString(),
+    centralServiceOnline: true,
+    activeProvidersCount,
+    readyProvidersCount,
+    anyAgentReady: agents.some((a) => a.ready),
+    primaryProviderId: store.settings.primaryProviderId,
+    failoverEnabled: store.settings.failoverEnabled,
+    providers: providerRows,
+    agents,
+  };
+}
+
+/**
+ * Single Central AI Execution Service for ALL built-in agents.
+ * Handles automatic provider selection, model resolution, capability checks,
+ * OpenAI-compatible format fallback, bounded automatic failover, and structured diagnostics.
+ */
+export async function executeAgentAIRequest(
+  req: UnifiedLLMRequest,
+): Promise<UnifiedLLMResponse> {
+  const agentRole: AgentRole = req.agentRole ?? 'orchestrator';
+  const agentDef = BUILT_IN_AGENTS[agentRole] ?? BUILT_IN_AGENTS.orchestrator;
+  const store = loadStore();
+
+  const { ordered, activeWithCredentialsCount, isAutoMode, requestedProviderId } =
+    resolveCompatibleProvidersForRequest(req);
+
   if (ordered.length === 0) {
-    throw new Error(
-      'No configured & enabled AI provider found. Enter an API key in Settings to auto-connect.',
+    const requestedProvider = requestedProviderId
+      ? store.providers.find((p) => p.id === requestedProviderId)
+      : undefined;
+
+    if (requestedProvider && !requestedProvider.enabled && !store.settings.failoverEnabled) {
+      throw new AgentExecutionError(
+        {
+          agent: agentRole,
+          agentName: agentDef.name,
+          providerId: requestedProvider.id,
+          providerName: requestedProvider.name,
+          modelId: requestedProvider.modelId,
+          errorCategory: 'no_active_provider',
+          message: `${agentDef.name}: Selected provider "${requestedProvider.name}" is disabled and automatic failover is turned off.`,
+          failoverAttempted: false,
+          compatibleProviderAvailable: activeWithCredentialsCount > 0,
+          compatibleProvidersCount: activeWithCredentialsCount,
+          attempts: [],
+        },
+        400,
+      );
+    }
+
+    if (activeWithCredentialsCount > 0) {
+      const reqCaps = (req.requiredCapabilities ?? agentDef.requiredCapabilities).join(', ');
+      throw new AgentExecutionError(
+        {
+          agent: agentRole,
+          agentName: agentDef.name,
+          providerId: requestedProvider?.id ?? 'auto',
+          providerName: requestedProvider?.name ?? 'AUTO',
+          modelId: 'none',
+          errorCategory: 'no_compatible_provider',
+          message: `${agentDef.name}: No active provider supports the required capability (${req.audioBase64 ? 'audioInput' : reqCaps}). Enable a compatible provider in Provider Manager.`,
+          failoverAttempted: false,
+          compatibleProviderAvailable: false,
+          compatibleProvidersCount: 0,
+          attempts: [],
+        },
+        400,
+      );
+    }
+
+    throw new AgentExecutionError(
+      {
+        agent: agentRole,
+        agentName: agentDef.name,
+        providerId: requestedProvider?.id ?? (isAutoMode ? 'auto' : requestedProviderId ?? 'none'),
+        providerName: requestedProvider?.name ?? 'No Active Provider',
+        modelId: 'none',
+        errorCategory: 'no_active_provider',
+        message: `${agentDef.name}: No enabled AI provider with a valid API key is available. Enter and verify an API key in Settings → Provider Manager.`,
+        failoverAttempted: false,
+        compatibleProviderAvailable: false,
+        compatibleProvidersCount: 0,
+        attempts: [],
+      },
+      400,
     );
   }
 
-  const attempts: UnifiedLLMResponse['attempts'] = [];
+  const attempts: AgentAttemptDiagnostic[] = [];
+  const providersTried = new Set<string>();
 
-  for (const provider of ordered) {
+  for (let providerIdx = 0; providerIdx < ordered.length; providerIdx++) {
+    const provider = ordered[providerIdx];
+    providersTried.add(provider.id);
+
     const candidateModels = selectCandidateModelsForTask(
       provider,
-      provider.id === primaryId ? req : { ...req, preferredModelId: undefined },
+      providerIdx === 0 ? req : { ...req, preferredModelId: undefined },
     );
     const modelsToTry =
       candidateModels.length > 0 ? candidateModels.slice(0, 3) : [provider.modelId];
 
-    for (const modelToUse of modelsToTry) {
-      let authFailedForProvider = false;
+    const isMultiModelRouter =
+      provider.id === 'openrouter' ||
+      provider.id === 'freemodel' ||
+      provider.id === 'llmsrelay' ||
+      provider.id === 'aihubmix' ||
+      provider.id === 'agentrouter';
 
+    for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+      const modelToUse = modelsToTry[mIdx];
+      let stopTryingThisProvider = false;
+
+      // Bounded retries: max 2 attempts (initial + 1 backoff retry for 429/5xx only). Never loops infinitely.
       for (let retry = 0; retry < 2; retry++) {
         const start = Date.now();
         try {
-          const text = await callSingleProvider(provider, modelToUse, req);
+          const callRes = await callSingleProvider(provider, modelToUse, req);
           const latencyMs = Date.now() - start;
 
           const latest = loadStore();
@@ -779,61 +1385,135 @@ export async function generateWithUnifiedProvider(
           saveStore(latest);
 
           return {
-            text,
+            text: callRes.text,
+            agentRole,
+            agentName: agentDef.name,
             providerId: provider.id,
             providerName: provider.name,
             modelId: modelToUse,
             latencyMs,
+            failoverAttempted: providersTried.size > 1,
             attempts,
           };
         } catch (err) {
           const msg = redactSecretsFromText(
             err instanceof Error ? err.message : String(err),
           );
-          const status = (err as { statusCode?: number }).statusCode ?? 0;
+          const status = (err as { statusCode?: number; status?: number }).statusCode ??
+            (err as { status?: number }).status ??
+            0;
           const errClass = classifyHttpError(status, msg);
 
           attempts.push({
             providerId: provider.id,
+            providerName: provider.name,
             modelId: modelToUse,
+            ...(status ? { httpStatus: status } : {}),
             errorClass: errClass,
             message: msg,
           });
 
-          const latest = loadStore();
-          const found = latest.providers.find((p) => p.id === provider.id);
-          if (found) {
-            found.health = errClass === '429_rate_limit' ? 'degraded' : 'error';
-            found.lastCheckedAt = new Date().toISOString();
-            found.lastError = msg;
-            found.lastErrorClass = errClass;
-            saveStore(latest);
-          }
-
-          if (errClass === '401_403_auth' || errClass === '402_quota') {
-            authFailedForProvider = true;
+          // Never retry invalid API key (401) indefinitely — stop this provider immediately and fail over to next ACTIVE provider if available
+          if (errClass === '401_403_auth') {
+            const latest = loadStore();
+            const found = latest.providers.find((p) => p.id === provider.id);
+            if (found) {
+              found.health = 'error';
+              found.lastCheckedAt = new Date().toISOString();
+              found.lastError = msg;
+              found.lastErrorClass = errClass;
+              saveStore(latest);
+            }
+            stopTryingThisProvider = true;
             break;
           }
 
+          // On HTTP 402 (credits/billing): on multi-model routers like OpenRouter, if remaining candidates include a `:free` route, try it before failing over!
+          if (errClass === '402_quota') {
+            const hasRemainingFreeCandidate =
+              isMultiModelRouter &&
+              modelsToTry
+                .slice(mIdx + 1)
+                .some((m) => m.toLowerCase().endsWith(':free') || m.toLowerCase().includes('/free'));
+            if (hasRemainingFreeCandidate) {
+              break; // advance to next free candidate model
+            }
+            const latest = loadStore();
+            const found = latest.providers.find((p) => p.id === provider.id);
+            if (found) {
+              found.health = 'degraded';
+              found.lastCheckedAt = new Date().toISOString();
+              found.lastError = msg;
+              found.lastErrorClass = errClass;
+              saveStore(latest);
+            }
+            stopTryingThisProvider = true;
+            break;
+          }
+
+          // Transient 429 or 5xx: 1 short backoff retry, then try next model or failover provider
           if ((errClass === '429_rate_limit' || errClass === '5xx_server') && retry === 0) {
             await sleep(500);
             continue;
           }
-          // Try next compatible model in candidateModels
+
+          // Update provider health only if this was the last model candidate for this provider
+          if (mIdx === modelsToTry.length - 1) {
+            const latest = loadStore();
+            const found = latest.providers.find((p) => p.id === provider.id);
+            if (found) {
+              found.health = errClass === '429_rate_limit' ? 'degraded' : 'error';
+              found.lastCheckedAt = new Date().toISOString();
+              found.lastError = msg;
+              found.lastErrorClass = errClass;
+              saveStore(latest);
+            }
+          }
           break;
         }
       }
 
-      if (authFailedForProvider) {
+      if (stopTryingThisProvider) {
         break;
       }
     }
   }
 
-  const summary = attempts
-    .map((a) => `${a.providerId}/${a.modelId} (${a.errorClass}): ${a.message}`)
-    .join(' | ');
-  throw new Error(`All configured providers failed: ${summary}`);
+  const lastAttempt = attempts[attempts.length - 1];
+  const primaryAttempt = attempts[0];
+  const failoverAttempted = providersTried.size > 1;
+  const remainingCompatible = Math.max(0, ordered.length - providersTried.size);
+
+  const summaryParts = attempts.map(
+    (a) =>
+      `${a.providerName}/${a.modelId} [${a.errorClass}${a.httpStatus ? ` HTTP ${a.httpStatus}` : ''}]: ${a.message}`,
+  );
+
+  const diagnostics: AgentErrorDiagnostics = {
+    agent: agentRole,
+    agentName: agentDef.name,
+    providerId: lastAttempt?.providerId ?? ordered[0].id,
+    providerName: lastAttempt?.providerName ?? ordered[0].name,
+    modelId: lastAttempt?.modelId ?? ordered[0].modelId,
+    errorCategory: lastAttempt?.errorClass ?? primaryAttempt?.errorClass ?? 'network',
+    ...(lastAttempt?.httpStatus ? { httpStatus: lastAttempt.httpStatus } : {}),
+    message: `${agentDef.name} failed (${lastAttempt?.providerName ?? ordered[0].name} / ${lastAttempt?.modelId ?? ordered[0].modelId}): ${lastAttempt?.message || summaryParts.join(' | ')}`,
+    failoverAttempted,
+    compatibleProviderAvailable: remainingCompatible > 0,
+    compatibleProvidersCount: ordered.length,
+    attempts,
+  };
+
+  throw new AgentExecutionError(diagnostics, lastAttempt?.httpStatus && lastAttempt.httpStatus >= 400 && lastAttempt.httpStatus < 600 ? lastAttempt.httpStatus : 400);
+}
+
+/**
+ * Backward-compatible wrapper around the single Central AI Execution Service.
+ */
+export async function generateWithUnifiedProvider(
+  req: UnifiedLLMRequest,
+): Promise<UnifiedLLMResponse> {
+  return executeAgentAIRequest(req);
 }
 
 export async function discoverProviderModels(
@@ -866,7 +1546,8 @@ export async function discoverProviderModelsDetailed(
         if (
           rawName &&
           rawName.startsWith('gemini-') &&
-          !isNonGenerationModelId(rawName)
+          !isNonGenerationModelId(rawName) &&
+          !isDeprecatedGeminiModelId(rawName)
         ) {
           liveIds.push(rawName);
         }
@@ -876,7 +1557,14 @@ export async function discoverProviderModelsDetailed(
       provider.availableModels = merged;
       saveStore(store);
       return { models: merged, discoveryMethod: 'live_api' };
-    } catch {
+    } catch (err) {
+      const msg = redactSecretsFromText(err instanceof Error ? err.message : String(err));
+      const status = (err as { statusCode?: number; status?: number })?.statusCode ??
+        (err as { status?: number })?.status ??
+        0;
+      if (classifyHttpError(status, msg) === '401_403_auth') {
+        throw Object.assign(new Error(msg), { statusCode: status || 401 });
+      }
       provider.availableModels = catalog;
       saveStore(store);
       return { models: catalog, discoveryMethod: 'verified_catalog' };
@@ -897,6 +1585,12 @@ export async function discoverProviderModelsDetailed(
   const endpoint = baseUrl.endsWith('/models') ? baseUrl : `${baseUrl}/models`;
 
   const headers: Record<string, string> = {
+    ...(provider.id === 'openrouter'
+      ? {
+          'HTTP-Referer': process.env.APP_URL?.trim() || 'https://bornomotion.studio',
+          'X-Title': 'BornoMotion Studio',
+        }
+      : {}),
     ...(provider.customHeaders ?? {}),
   };
   if (activeKey) {
@@ -927,8 +1621,6 @@ export async function discoverProviderModelsDetailed(
           { statusCode: res.status },
         );
       }
-      // If the provider does not expose a /models discovery endpoint (404/405/501),
-      // use the verified internal compatibility catalog without inventing models.
       const fallback = VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [provider.modelId];
       provider.availableModels = fallback;
       saveStore(store);
@@ -953,12 +1645,21 @@ export async function discoverProviderModelsDetailed(
     const ids: string[] = rawList
       .map((m) => String(m.id ?? m.name ?? '').trim())
       .filter((s): s is string => s.length > 0 && !isNonGenerationModelId(s))
-      .slice(0, 80);
+      .slice(0, 120);
 
     if (ids.length > 0) {
-      provider.availableModels = ids;
+      // On OpenRouter, sort :free models near the front so free-tier keys discover usable models fast
+      const orderedIds =
+        provider.id === 'openrouter'
+          ? [
+              ...ids.filter((id) => id.endsWith(':free') || id === 'openrouter/free'),
+              ...ids.filter((id) => !id.endsWith(':free') && id !== 'openrouter/free'),
+            ].slice(0, 80)
+          : ids.slice(0, 80);
+
+      provider.availableModels = orderedIds;
       saveStore(store);
-      return { models: ids, discoveryMethod: 'live_api' };
+      return { models: orderedIds, discoveryMethod: 'live_api' };
     }
 
     const fallback = VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [provider.modelId];
@@ -974,6 +1675,10 @@ export interface AutoConnectKeyResult {
   ok: boolean;
   ready: boolean;
   keySaved: boolean;
+  connectionVerified: boolean;
+  providerActive: boolean;
+  modelAvailable: boolean;
+  agentReady: boolean;
   keyId?: string;
   providerId: string;
   providerName: string;
@@ -982,6 +1687,7 @@ export interface AutoConnectKeyResult {
   discoveryMethod: 'live_api' | 'verified_catalog';
   capabilities: ProviderConfig['capabilities'];
   latencyMs?: number;
+  httpStatus?: number;
   error?: string;
   errorClass?: ErrorClassification;
 }
@@ -1014,8 +1720,8 @@ export async function connectAndVerifyProviderKey(params: {
     if (rawApiKey.length < 8) {
       throw new Error('API Key is too short. Please paste a valid API Key.');
     }
-    // Step 1 & 2: Save encrypted key immediately with status 'unverified'
-    // Saving a key does NOT mark the provider Ready until verification passes.
+    // Step 1 & 2: Save encrypted key immediately with status 'unverified'.
+    // Saving a key does NOT mark the provider ACTIVE or READY until live verification passes.
     provider.health = 'unknown';
     provider.lastError = undefined;
     provider.lastErrorClass = undefined;
@@ -1038,17 +1744,14 @@ export async function connectAndVerifyProviderKey(params: {
     }
   }
 
-  // Step 3, 4, 5: Connect to provider & discover available models
+  // Step 3: Discover available models when supported
   let discoveredModels: string[] = provider.availableModels ?? [];
   let discoveryMethod: 'live_api' | 'verified_catalog' = 'verified_catalog';
-  const discoveryStart = Date.now();
-  let discoveryLatencyMs = 0;
   try {
     const disc = await discoverProviderModelsDetailed(
       provider.id,
       rawApiKey || undefined,
     );
-    discoveryLatencyMs = Date.now() - discoveryStart;
     discoveredModels = disc.models;
     discoveryMethod = disc.discoveryMethod;
   } catch (discErr) {
@@ -1082,6 +1785,10 @@ export async function connectAndVerifyProviderKey(params: {
         ok: false,
         ready: false,
         keySaved,
+        connectionVerified: false,
+        providerActive: false,
+        modelAvailable: false,
+        agentReady: false,
         keyId,
         providerId: provider.id,
         providerName: provider.name,
@@ -1089,6 +1796,7 @@ export async function connectAndVerifyProviderKey(params: {
         discoveredModels: provider.availableModels,
         discoveryMethod: 'verified_catalog',
         capabilities: provider.capabilities,
+        ...(status ? { httpStatus: status } : {}),
         error: formattedErr,
         errorClass: errClass,
       };
@@ -1097,7 +1805,7 @@ export async function connectAndVerifyProviderKey(params: {
       VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? [provider.modelId];
   }
 
-  // Step 6 & 7: Identify model capabilities and automatically select the best model
+  // Step 4: Identify model capabilities and select best verification candidates
   const refreshedStore = loadStore();
   const refreshedProvider =
     refreshedStore.providers.find((p) => p.id === provider.id) ?? provider;
@@ -1107,28 +1815,40 @@ export async function connectAndVerifyProviderKey(params: {
     prompt: 'Verification check',
     jsonMode: false,
   });
-  // When live API discovery succeeded, prioritize actual models returned by the provider for this key
   const livePriorityModels =
     discoveryMethod === 'live_api' && discoveredModels.length > 0
-      ? Array.from(new Set([...discoveredModels.slice(0, 3), ...candidates]))
+      ? Array.from(new Set([...candidates, ...discoveredModels.slice(0, 4)]))
       : candidates;
   const modelsToTry =
     livePriorityModels.length > 0
-      ? livePriorityModels.slice(0, 4)
+      ? livePriorityModels.slice(0, 5)
       : [refreshedProvider.modelId];
 
-  // Step 4 & 8: Verify actual authentication via live generation request before marking Ready
+  // Step 5: Verify ACTUAL live inference before marking CONNECTION VERIFIED / ACTIVE / AGENT READY
   let lastErrorMsg = 'Connection verification failed.';
   let lastErrorClass: ErrorClassification = 'network';
   let lastHttpStatus = 0;
 
-  for (const candidateModel of modelsToTry) {
+  const isMultiModelRouter =
+    provider.id === 'openrouter' ||
+    provider.id === 'freemodel' ||
+    provider.id === 'llmsrelay' ||
+    provider.id === 'aihubmix' ||
+    provider.id === 'agentrouter';
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const candidateModel = modelsToTry[i];
     const start = Date.now();
     try {
-      await callSingleProvider(refreshedProvider, candidateModel, {
-        prompt: 'Reply with the single word: READY',
-        timeoutMs: 18000,
-      });
+      await callSingleProvider(
+        refreshedProvider,
+        candidateModel,
+        {
+          prompt: 'Reply with the single word: READY',
+          timeoutMs: 20000,
+        },
+        rawApiKey || undefined,
+      );
       const latencyMs = Date.now() - start;
       const inferredCaps = inferModelCapabilities(refreshedProvider, candidateModel);
 
@@ -1138,7 +1858,9 @@ export async function connectAndVerifyProviderKey(params: {
         targetProvider.enabled = true;
         targetProvider.health = 'healthy';
         targetProvider.modelId = candidateModel;
-        targetProvider.availableModels = discoveredModels;
+        targetProvider.availableModels = Array.from(
+          new Set([candidateModel, ...discoveredModels]),
+        );
         targetProvider.capabilities = inferredCaps;
         targetProvider.lastLatencyMs = latencyMs;
         targetProvider.lastCheckedAt = new Date().toISOString();
@@ -1155,12 +1877,22 @@ export async function connectAndVerifyProviderKey(params: {
           keyRecord.lastUsedAt = new Date().toISOString();
           keyRecord.lastError = undefined;
         }
+      } else {
+        // Re-verifying existing saved key(s)
+        const existingKey = finalStore.encryptedProviderKeys[provider.id]?.find(
+          (k) => k.enabled && k.status !== 'disabled',
+        );
+        if (existingKey) {
+          existingKey.status = 'active';
+          existingKey.lastUsedAt = new Date().toISOString();
+          existingKey.lastError = undefined;
+        }
       }
 
       const currentPrimary = finalStore.providers.find(
         (p) => p.id === finalStore.settings.primaryProviderId,
       );
-      if (!currentPrimary || currentPrimary.health !== 'healthy') {
+      if (!currentPrimary || !computeProviderRuntimeStatus(finalStore, currentPrimary).agentReady) {
         finalStore.settings.primaryProviderId = provider.id;
       }
       finalStore.settings.lastUsedProviderId = provider.id;
@@ -1170,11 +1902,15 @@ export async function connectAndVerifyProviderKey(params: {
         ok: true,
         ready: true,
         keySaved,
+        connectionVerified: true,
+        providerActive: true,
+        modelAvailable: true,
+        agentReady: true,
         keyId,
         providerId: provider.id,
         providerName: provider.name,
         selectedModelId: candidateModel,
-        discoveredModels,
+        discoveredModels: Array.from(new Set([candidateModel, ...discoveredModels])),
         discoveryMethod,
         capabilities: inferredCaps,
         latencyMs,
@@ -1183,18 +1919,29 @@ export async function connectAndVerifyProviderKey(params: {
       lastErrorMsg = redactSecretsFromText(
         err instanceof Error ? err.message : String(err),
       );
-      lastHttpStatus = (err as { statusCode?: number }).statusCode ?? 0;
+      lastHttpStatus = (err as { statusCode?: number; status?: number }).statusCode ??
+        (err as { status?: number }).status ??
+        0;
       lastErrorClass = classifyHttpError(lastHttpStatus, lastErrorMsg);
-      // Only break early on true HTTP 401 key rejection or 402 billing exhaustion;
-      // on HTTP 403/400/404 model-access errors, continue trying the next discovered model
-      if (lastHttpStatus === 401 || lastErrorClass === '402_quota') {
+
+      // On true HTTP 401 invalid API key, abort immediately — never retry invalid keys
+      if (lastHttpStatus === 401 || lastErrorClass === '401_403_auth') {
         break;
+      }
+      // On HTTP 402 credits error, only continue if multi-model router has a `:free` candidate left
+      if (lastErrorClass === '402_quota') {
+        const hasMoreFree =
+          isMultiModelRouter &&
+          modelsToTry
+            .slice(i + 1)
+            .some((m) => m.toLowerCase().endsWith(':free') || m.toLowerCase().includes('/free'));
+        if (!hasMoreFree) break;
       }
     }
   }
 
-
-  // Verification failed: preserve saved key securely, do NOT mark provider Ready, store actual error
+  // Real inference verification FAILED:
+  // Preserve saved key securely, do NOT mark provider Ready or Active, report truthful error.
   const formattedFailMsg = formatHumanReadableConnectError(
     provider.name,
     lastErrorClass,
@@ -1217,8 +1964,8 @@ export async function connectAndVerifyProviderKey(params: {
         lastErrorClass === '429_rate_limit'
           ? 'rate_limited'
           : lastErrorClass === '402_quota'
-          ? 'quota_exceeded'
-          : 'auth_error';
+            ? 'quota_exceeded'
+            : 'auth_error';
       keyRecord.lastError = formattedFailMsg;
       keyRecord.lastUsedAt = new Date().toISOString();
     }
@@ -1229,6 +1976,10 @@ export async function connectAndVerifyProviderKey(params: {
     ok: false,
     ready: false,
     keySaved,
+    connectionVerified: false,
+    providerActive: false,
+    modelAvailable: discoveredModels.length > 0,
+    agentReady: false,
     keyId,
     providerId: provider.id,
     providerName: provider.name,
@@ -1236,6 +1987,7 @@ export async function connectAndVerifyProviderKey(params: {
     discoveredModels,
     discoveryMethod,
     capabilities: refreshedProvider.capabilities,
+    ...(lastHttpStatus ? { httpStatus: lastHttpStatus } : {}),
     error: formattedFailMsg,
     errorClass: lastErrorClass,
   };

@@ -9,7 +9,7 @@ export default defineConfig(() => {
   const androidFallbackApiUrl = (
     process.env.VITE_API_BASE_URL ||
     process.env.APP_URL ||
-    ''
+    'https://bornomotion-backend.onrender.com'
   )
     .trim()
     .replace(/\/+$/, '');

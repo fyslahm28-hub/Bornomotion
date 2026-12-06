@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -8,6 +10,7 @@ import {
   HelpCircle,
   KeyRound,
   Loader2,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -20,6 +23,9 @@ import {
 } from 'lucide-react';
 import { getAppCheckHeaders } from '../firebaseAppCheck';
 import type {
+  AgentErrorDiagnostics,
+  AgentReadinessSnapshot,
+  AgentRole,
   AppSettings,
   BengaliFontFamily,
   ClientLicenseState,
@@ -35,6 +41,7 @@ import { ProviderSelector } from './ui/ProviderSelector';
 import { LanguageSelector } from './ui/LanguageSelector';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { SecretInput } from './ui/SecretInput';
+import { AgentErrorBanner } from './ui/AgentErrorBanner';
 import {
   getOrCreateDeviceInfo,
   revalidateLicenseWithServer,
@@ -118,6 +125,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
 
+  // Live Built-in Agents Readiness & Live Execution Verification
+  const [agentReadiness, setAgentReadiness] = useState<AgentReadinessSnapshot | null>(null);
+  const [loadingReadiness, setLoadingReadiness] = useState(false);
+  const [testAgentRole, setTestAgentRole] = useState<AgentRole>('research');
+  const [testingAgent, setTestingAgent] = useState(false);
+  const [testAgentResult, setTestAgentResult] = useState<{
+    status: 'TASK_RUNNING' | 'TASK_SUCCESS' | 'TASK_FAILED';
+    agentName?: string;
+    providerName?: string;
+    providerId?: string;
+    modelId?: string;
+    latencyMs?: number;
+    failoverAttempted?: boolean;
+    output?: string;
+    error?: string;
+    diagnostics?: AgentErrorDiagnostics | null;
+  } | null>(null);
+
   // Add Custom Provider modal/inline (for exceptional custom endpoints)
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [customName, setCustomName] = useState('');
@@ -150,13 +175,99 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     versionCode?: number;
   } | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (isNativeAndroid()) {
       void getAndroidDeviceDiagnostics().then((info) => {
         if (info) setAndroidDeviceInfo(info);
       });
     }
   }, []);
+
+  const fetchAgentReadiness = useCallback(async () => {
+    setLoadingReadiness(true);
+    try {
+      const res = await fetch(resolveApiUrl('/api/agent/readiness'));
+      const raw = await res.text();
+      const trimmed = raw.trim();
+      if (!res.ok || !trimmed || trimmed.startsWith('<')) return;
+      const data = JSON.parse(trimmed) as
+        | AgentReadinessSnapshot
+        | { readiness?: AgentReadinessSnapshot };
+      const snapshot =
+        'readiness' in data && data.readiness
+          ? data.readiness
+          : 'agents' in data && Array.isArray(data.agents)
+            ? (data as AgentReadinessSnapshot)
+            : null;
+      if (snapshot) {
+        setAgentReadiness(snapshot);
+      }
+    } catch {
+      // keep previous snapshot if temporarily offline
+    } finally {
+      setLoadingReadiness(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'providers') {
+      void fetchAgentReadiness();
+    }
+  }, [tab, providers, settings.primaryProviderId, settings.failoverEnabled, fetchAgentReadiness]);
+
+  const handleRunLiveAgentTest = async () => {
+    if (testingAgent) return;
+    setTestingAgent(true);
+    setTestAgentResult({ status: 'TASK_RUNNING' });
+    try {
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl('/api/agent/execute'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
+        body: JSON.stringify({
+          agent: testAgentRole,
+          prompt:
+            'Respond with one short sentence confirming you are online and ready for BornoMotion Studio.',
+          providerId: 'auto',
+        }),
+      });
+      const parsed = await safeParseApiResponse(res);
+      if (parsed.isHtml) {
+        setTestAgentResult({
+          status: 'TASK_FAILED',
+          error: `Backend returned HTML instead of JSON (HTTP ${res.status}). Check Settings → Global → Server URL (${getApiBaseUrl() || 'not set'}).`,
+        });
+        return;
+      }
+      const data = parsed.data;
+      if (res.ok && data.ok) {
+        setTestAgentResult({
+          status: 'TASK_SUCCESS',
+          agentName: data.agentName || testAgentRole,
+          providerName: data.providerName || data.providerId,
+          providerId: data.providerId,
+          modelId: data.modelId,
+          latencyMs: data.latencyMs,
+          failoverAttempted: Boolean(data.failoverAttempted),
+          output: String(data.output || '').trim().slice(0, 260),
+        });
+        void fetchAgentReadiness();
+      } else {
+        setTestAgentResult({
+          status: 'TASK_FAILED',
+          error: data.error || `Built-in agent failed (HTTP ${res.status}).`,
+          diagnostics: (data.diagnostics as AgentErrorDiagnostics) || null,
+        });
+      }
+    } catch (err) {
+      setTestAgentResult({
+        status: 'TASK_FAILED',
+        error: err instanceof Error ? err.message : 'Built-in agent test request failed.',
+      });
+    } finally {
+      setTestingAgent(false);
+    }
+  };
 
   const { deviceId } = getOrCreateDeviceInfo();
   const hasVerifiedAdmin = Boolean(verifiedAdminSession?.token) || licenseState.keyScope === 'admin_grant';
@@ -223,223 +334,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return 'openrouter';
   };
 
-  const verifyProviderKeyDirectlyOnClient = async (
-    targetProvider: ProviderConfig,
-    rawKey: string,
-    overrideBaseUrl?: string,
-  ): Promise<{
-    ok: boolean;
-    ready: boolean;
-    selectedModelId: string;
-    discoveredModels: string[];
-    latencyMs: number;
-    error?: string;
-  }> => {
-    const start = Date.now();
-    const baseUrl = (overrideBaseUrl || targetProvider.baseUrl || '').trim().replace(/\/+$/, '');
-    try {
-      if (targetProvider.protocol === 'gemini-native') {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(rawKey)}`,
-        );
-        const latencyMs = Date.now() - start;
-        if (!res.ok) {
-          const errTxt = await res.text();
-          return {
-            ok: false,
-            ready: false,
-            selectedModelId: targetProvider.modelId,
-            discoveredModels: targetProvider.availableModels,
-            latencyMs,
-            error: `${targetProvider.name} API Key সঠিক নয় বা অনুমোদিত নয় (HTTP ${res.status}): ${errTxt.slice(0, 160)}`,
-          };
-        }
-        const json = (await res.json()) as { models?: Array<{ name?: string }> };
-        const liveIds = (json.models || [])
-          .map((m) => String(m.name || '').replace(/^models\//, ''))
-          .filter((id) => id.startsWith('gemini-'));
-        const merged = Array.from(new Set([...targetProvider.availableModels, ...liveIds]));
-        return {
-          ok: true,
-          ready: true,
-          selectedModelId: targetProvider.modelId || merged[0] || 'gemini-4-hydrogen',
-          discoveredModels: merged,
-          latencyMs,
-        };
-      }
-
-      const headers: Record<string, string> = {
-        ...(targetProvider.customHeaders || {}),
-      };
-      if (targetProvider.protocol === 'anthropic-compatible') {
-        headers['x-api-key'] = rawKey;
-        headers['anthropic-version'] = targetProvider.apiVersion || '2023-06-01';
-        if (!baseUrl.includes('api.anthropic.com')) {
-          headers['Authorization'] = `Bearer ${rawKey}`;
-        }
-      } else {
-        headers['Authorization'] = `Bearer ${rawKey}`;
-      }
-
-      const modelsEndpoint = baseUrl.endsWith('/models') ? baseUrl : `${baseUrl}/models`;
-      const modelsRes = await fetch(modelsEndpoint, { headers });
-      const latencyMs = Date.now() - start;
-      const rawModelsText = await modelsRes.text();
-
-      if (modelsRes.status === 401 || modelsRes.status === 403) {
-        return {
-          ok: false,
-          ready: false,
-          selectedModelId: targetProvider.modelId,
-          discoveredModels: targetProvider.availableModels,
-          latencyMs,
-          error: `${targetProvider.name} API Key সঠিক নয় বা অনুমোদিত নয় (HTTP ${modelsRes.status}): ${rawModelsText.slice(0, 160)}`,
-        };
-      }
-
-      if (modelsRes.ok) {
-        try {
-          const parsed = JSON.parse(rawModelsText) as {
-            data?: Array<{ id?: string; name?: string }>;
-            models?: Array<{ id?: string; name?: string }>;
-          };
-          const list = parsed.data || parsed.models || [];
-          const ids = list
-            .map((m) => String(m.id || m.name || '').trim())
-            .filter(Boolean)
-            .slice(0, 80);
-          const finalModels = ids.length > 0 ? ids : targetProvider.availableModels;
-          const selectedModel = ids[0] || targetProvider.modelId;
-          return {
-            ok: true,
-            ready: true,
-            selectedModelId: selectedModel,
-            discoveredModels: finalModels,
-            latencyMs,
-          };
-        } catch {
-          // fall through to completion probe
-        }
-      }
-
-      // Probe completion endpoint if /models was 404 or non-JSON
-      const isAnthropic = targetProvider.protocol === 'anthropic-compatible';
-      const probeEndpoint = isAnthropic
-        ? baseUrl.endsWith('/messages')
-          ? baseUrl
-          : `${baseUrl}/messages`
-        : baseUrl.endsWith('/chat/completions')
-          ? baseUrl
-          : `${baseUrl}/chat/completions`;
-      const probeRes = await fetch(probeEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...headers,
-        },
-        body: JSON.stringify(
-          isAnthropic
-            ? {
-                model: targetProvider.modelId,
-                max_tokens: 16,
-                messages: [{ role: 'user', content: 'READY' }],
-              }
-            : {
-                model: targetProvider.modelId,
-                messages: [{ role: 'user', content: 'READY' }],
-              },
-        ),
-      });
-      const probeText = await probeRes.text();
-      if (!probeRes.ok) {
-        return {
-          ok: false,
-          ready: false,
-          selectedModelId: targetProvider.modelId,
-          discoveredModels: targetProvider.availableModels,
-          latencyMs: Date.now() - start,
-          error: `${targetProvider.name} সংযোগ ব্যর্থ (HTTP ${probeRes.status}): ${probeText.slice(0, 160)}`,
-        };
-      }
-      return {
-        ok: true,
-        ready: true,
-        selectedModelId: targetProvider.modelId,
-        discoveredModels:
-          targetProvider.availableModels.length > 0
-            ? targetProvider.availableModels
-            : [targetProvider.modelId],
-        latencyMs: Date.now() - start,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        ready: false,
-        selectedModelId: targetProvider.modelId,
-        discoveredModels: targetProvider.availableModels,
-        latencyMs: Date.now() - start,
-        error: `${targetProvider.name} সার্ভারে সংযোগ করা যায়নি: ${err instanceof Error ? err.message : 'Network error'}`,
-      };
-    }
-  };
-
-  const applyClientVerifiedKeyToState = (
-    targetId: string,
-    rawKey: string,
-    verifyRes: {
-      ok: boolean;
-      ready: boolean;
-      selectedModelId: string;
-      discoveredModels: string[];
-      latencyMs: number;
-      error?: string;
-    },
-  ) => {
-    const masked =
-      rawKey.length > 8
-        ? `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}`
-        : '••••••••';
-    const newKeyId = `key-${Date.now().toString(36)}`;
-    const updatedProviders = providers.map((p) => {
-      if (p.id !== targetId) return p;
-      const nextPool = [
-        ...p.keyPool,
-        {
-          id: newKeyId,
-          label: `${p.name} Auto-Key`,
-          maskedKey: masked,
-          enabled: true,
-          priority: p.keyPool.length + 1,
-          status: (verifyRes.ready ? 'active' : 'auth_error') as
-            | 'active'
-            | 'auth_error',
-          lastUsedAt: new Date().toISOString(),
-          lastError: verifyRes.error,
-        },
-      ];
-      return {
-        ...p,
-        enabled: verifyRes.ready ? true : p.enabled,
-        health: (verifyRes.ready ? 'healthy' : 'error') as ProviderConfig['health'],
-        modelId: verifyRes.selectedModelId || p.modelId,
-        availableModels:
-          verifyRes.discoveredModels.length > 0
-            ? verifyRes.discoveredModels
-            : p.availableModels,
-        lastLatencyMs: verifyRes.latencyMs,
-        lastCheckedAt: new Date().toISOString(),
-        lastError: verifyRes.error,
-        keyPool: nextPool,
-      };
-    });
-    onProvidersUpdated(updatedProviders);
-    if (verifyRes.ready) {
-      onSettingsUpdated({
-        ...settings,
-        primaryProviderId: targetId,
-        lastUsedProviderId: targetId,
-      });
-    }
+  const buildBackendUnreachableMessage = (status?: number): string => {
+    const activeBase = getApiBaseUrl();
+    const hostHint = activeBase
+      ? `Configured Server: ${activeBase}`
+      : 'No Backend Server URL configured';
+    return `ব্যাকএন্ড সার্ভারের সাথে সংযোগ হয়নি${status ? ` (HTTP ${status})` : ''} — API Key সার্ভারে সেভ বা যাচাই করা যায়নি। Settings → Global → Server URL যাচাই করুন (${hostHint})।`;
   };
 
   const updateProvider = async (id: string, patch: Partial<ProviderConfig>) => {
@@ -450,8 +350,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       body: JSON.stringify(patch),
     });
     const { data } = await safeParseApiResponse(res);
-    if (res.ok && data.providers) onProvidersUpdated(data.providers);
-    else if (data.error) setProviderMsg((m) => ({ ...m, [id]: data.error }));
+    if (res.ok && data.providers) {
+      onProvidersUpdated(data.providers);
+      void fetchAgentReadiness();
+    } else if (data.error) {
+      setProviderMsg((m) => ({ ...m, [id]: data.error }));
+    }
   };
 
   const handleQuickAutoConnect = async (e?: React.FormEvent) => {
@@ -473,7 +377,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setQuickConnectStatus({
       ok: true,
       loading: true,
-      message: 'সংযোগ যাচাই হচ্ছে... প্রোভাইডার ও মডেল পরীক্ষা করা হচ্ছে (Verifying connection & discovering models...)',
+      message:
+        'সংযোগ যাচাই হচ্ছে... প্রোভাইডার ও মডেল পরীক্ষা করা হচ্ছে (Verifying connection & live completion on backend...)',
     });
     try {
       const appCheckHeaders = await getAppCheckHeaders();
@@ -487,9 +392,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
       let parsed = await safeParseApiResponse(res);
 
-      // Fallback 1: If older backend server does not have /api/providers/auto-connect (returns HTML or 404),
-      // automatically call /api/providers/:id/keys on that server
-      if (parsed.isHtml || res.status === 404) {
+      // Compatibility fallback if older backend lacks /api/providers/auto-connect
+      if (res.status === 404 && !parsed.isHtml) {
         res = await fetch(resolveApiUrl(`/api/providers/${targetProviderId}/keys`), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
@@ -501,54 +405,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         parsed = await safeParseApiResponse(res);
       }
 
-      // Fallback 2: If backend is offline/HTML or rejected due to AppCheck on an older server deployment,
-      // verify directly from the client against the provider's HTTPS API!
-      const isAppCheckBlock =
-        res.status === 401 &&
-        (parsed.data?.errorCode === 'app_check_required' ||
-          String(parsed.data?.error || '').includes('X-Firebase-AppCheck'));
-
-      if (parsed.isHtml || isAppCheckBlock) {
-        const targetProvider =
-          providers.find((p) => p.id === targetProviderId) || providers[0];
-        const directRes = await verifyProviderKeyDirectlyOnClient(
-          targetProvider,
-          rawKey,
-        );
-        applyClientVerifiedKeyToState(targetProvider.id, rawKey, directRes);
-        setQuickApiKey('');
-        if (quickKeyInputRef.current) quickKeyInputRef.current.value = '';
-        setExpandedProviderId(targetProvider.id);
-
-        if (directRes.ready) {
-          setQuickConnectStatus({
-            ok: true,
-            loading: false,
-            message: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল উপলব্ধ, ${directRes.latencyMs}ms) · Status: Active / Ready`,
-          });
-          setProviderErrorState((prev) => ({ ...prev, [targetProvider.id]: false }));
-          setProviderMsg((m) => ({
-            ...m,
-            [targetProvider.id]: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল, ${directRes.latencyMs}ms)`,
-          }));
-        } else {
-          setQuickConnectStatus({
-            ok: false,
-            loading: false,
-            message: `সংযোগ ব্যর্থ হয়েছে: ${directRes.error || 'Authentication failed.'}`,
-          });
-          setProviderErrorState((prev) => ({ ...prev, [targetProvider.id]: true }));
-          setProviderMsg((m) => ({
-            ...m,
-            [targetProvider.id]: `সংযোগ ব্যর্থ হয়েছে: ${directRes.error || 'Authentication failed.'}`,
-          }));
-        }
+      if (parsed.isHtml) {
+        const msg = buildBackendUnreachableMessage(res.status);
+        setQuickConnectStatus({ ok: false, loading: false, message: msg });
         return;
       }
 
       const data = parsed.data;
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
+      void fetchAgentReadiness();
       setQuickApiKey('');
       if (quickKeyInputRef.current) {
         quickKeyInputRef.current.value = '';
@@ -564,18 +430,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setQuickConnectStatus({
           ok: true,
           loading: false,
-          message: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল উপলব্ধ, ${latency}ms) · Status: Active / Ready`,
+          message: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল উপলব্ধ, ${latency}ms) · Status: AGENT READY`,
         });
         if (data.result?.providerId) {
           setProviderErrorState((prev) => ({ ...prev, [data.result.providerId]: false }));
           setProviderMsg((m) => ({
             ...m,
-            [data.result.providerId]: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল, ${latency}ms)`,
+            [data.result.providerId]: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল, ${latency}ms) · AGENT READY`,
           }));
         }
       } else {
         const errDetail = data.error || 'Authentication or connection error.';
-        const savedSuffix = data.keySaved ? ' (Key সংরক্ষিত আছে)' : '';
+        const savedSuffix = data.keySaved ? ' (Key সংরক্ষিত আছে — যাচাই ব্যর্থ)' : '';
         setQuickConnectStatus({
           ok: false,
           loading: false,
@@ -590,29 +456,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
       }
     } catch (err) {
-      // Network unreachable to backend: try direct client-side verification against the provider
-      const targetProvider =
-        providers.find((p) => p.id === targetProviderId) || providers[0];
-      if (targetProvider) {
-        const directRes = await verifyProviderKeyDirectlyOnClient(targetProvider, rawKey);
-        applyClientVerifiedKeyToState(targetProvider.id, rawKey, directRes);
-        if (directRes.ready) {
-          setQuickApiKey('');
-          if (quickKeyInputRef.current) quickKeyInputRef.current.value = '';
-          setExpandedProviderId(targetProvider.id);
-          setQuickConnectStatus({
-            ok: true,
-            loading: false,
-            message: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল উপলব্ধ, ${directRes.latencyMs}ms) · Status: Active / Ready`,
-          });
-          return;
-        }
-      }
       const msg = err instanceof Error ? err.message : 'Auto-connect request failed.';
       setQuickConnectStatus({
         ok: false,
         loading: false,
-        message: `নেটওয়ার্ক বা সার্ভার ত্রুটি (Network / Server unreachable): ${msg}`,
+        message: `${buildBackendUnreachableMessage()} (${msg})`,
       });
     } finally {
       setQuickConnecting(false);
@@ -649,44 +497,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }),
       });
       const parsed = await safeParseApiResponse(res);
-      const isAppCheckBlock =
-        res.status === 401 &&
-        (parsed.data?.errorCode === 'app_check_required' ||
-          String(parsed.data?.error || '').includes('X-Firebase-AppCheck'));
 
-      if (parsed.isHtml || isAppCheckBlock) {
-        const targetProvider = providers.find((p) => p.id === id);
-        if (targetProvider) {
-          const directRes = await verifyProviderKeyDirectlyOnClient(
-            targetProvider,
-            keyVal,
-            draftBaseUrl,
-          );
-          applyClientVerifiedKeyToState(id, keyVal, directRes);
-          setNewKeyInput((m) => ({ ...m, [id]: '' }));
-          if (providerKeyInputRefs.current[id]) {
-            providerKeyInputRefs.current[id]!.value = '';
-          }
-          if (directRes.ready) {
-            setProviderErrorState((prev) => ({ ...prev, [id]: false }));
-            setProviderMsg((m) => ({
-              ...m,
-              [id]: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল, ${directRes.latencyMs}ms)`,
-            }));
-          } else {
-            setProviderErrorState((prev) => ({ ...prev, [id]: true }));
-            setProviderMsg((m) => ({
-              ...m,
-              [id]: `সংযোগ ব্যর্থ হয়েছে: ${directRes.error || 'Authentication failed.'}`,
-            }));
-          }
-          return;
-        }
+      if (parsed.isHtml) {
+        setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+        setProviderMsg((m) => ({ ...m, [id]: buildBackendUnreachableMessage(res.status) }));
+        return;
       }
 
       const data = parsed.data;
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
+      void fetchAgentReadiness();
       setNewKeyInput((m) => ({ ...m, [id]: '' }));
       if (providerKeyInputRefs.current[id]) {
         providerKeyInputRefs.current[id]!.value = '';
@@ -700,10 +521,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setProviderErrorState((prev) => ({ ...prev, [id]: false }));
         setProviderMsg((m) => ({
           ...m,
-          [id]: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল, ${latency}ms)`,
+          [id]: `সংযুক্ত হয়েছে — ${providerName} · মডেল: ${modelName} (${modelCount}টি মডেল, ${latency}ms) · AGENT READY`,
         }));
       } else {
-        const savedSuffix = data.keySaved ? ' (Key সংরক্ষিত আছে)' : '';
+        const savedSuffix = data.keySaved ? ' (Key সংরক্ষিত আছে — যাচাই ব্যর্থ)' : '';
         setProviderErrorState((prev) => ({ ...prev, [id]: true }));
         setProviderMsg((m) => ({
           ...m,
@@ -711,31 +532,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }));
       }
     } catch (err) {
-      const targetProvider = providers.find((p) => p.id === id);
-      if (targetProvider) {
-        const directRes = await verifyProviderKeyDirectlyOnClient(
-          targetProvider,
-          keyVal,
-          providerDrafts[id]?.baseUrl,
-        );
-        applyClientVerifiedKeyToState(id, keyVal, directRes);
-        if (directRes.ready) {
-          setNewKeyInput((m) => ({ ...m, [id]: '' }));
-          if (providerKeyInputRefs.current[id]) {
-            providerKeyInputRefs.current[id]!.value = '';
-          }
-          setProviderErrorState((prev) => ({ ...prev, [id]: false }));
-          setProviderMsg((m) => ({
-            ...m,
-            [id]: `সংযুক্ত হয়েছে — ${targetProvider.name} · মডেল: ${directRes.selectedModelId} (${directRes.discoveredModels.length || 1}টি মডেল, ${directRes.latencyMs}ms)`,
-          }));
-          return;
-        }
-      }
       setProviderErrorState((prev) => ({ ...prev, [id]: true }));
       setProviderMsg((m) => ({
         ...m,
-        [id]: `নেটওয়ার্ক ত্রুটি: ${err instanceof Error ? err.message : 'Connection failed.'}`,
+        [id]: `${buildBackendUnreachableMessage()} (${err instanceof Error ? err.message : 'Network error'})`,
       }));
     } finally {
       setConnectingKeyId(null);
@@ -749,7 +549,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       headers: { ...appCheckHeaders },
     });
     const { data } = await safeParseApiResponse(res);
-    if (res.ok && data.providers) onProvidersUpdated(data.providers);
+    if (res.ok && data.providers) {
+      onProvidersUpdated(data.providers);
+      void fetchAgentReadiness();
+    }
   };
 
   const handleTestProvider = async (id: string) => {
@@ -782,14 +585,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
         body: JSON.stringify({}),
       });
-      const { data } = await safeParseApiResponse(res);
+      const parsed = await safeParseApiResponse(res);
+      if (parsed.isHtml) {
+        setProviderErrorState((prev) => ({ ...prev, [id]: true }));
+        setProviderMsg((m) => ({ ...m, [id]: buildBackendUnreachableMessage(res.status) }));
+        return;
+      }
+      const { data } = parsed;
       if (data.providers) onProvidersUpdated(data.providers);
       if (data.settings) onSettingsUpdated(data.settings);
+      void fetchAgentReadiness();
       setProviderErrorState((prev) => ({ ...prev, [id]: !res.ok }));
       setProviderMsg((m) => ({
         ...m,
         [id]: res.ok
-          ? `সংযুক্ত হয়েছে (${data.latencyMs}ms): মডেল ${data.modelId}`
+          ? `সংযুক্ত হয়েছে (${data.latencyMs}ms): মডেল ${data.modelId} · AGENT READY`
           : data.error || 'Provider verification failed.',
       }));
     } catch (err) {
@@ -1167,6 +977,127 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
+          {/* Live Built-in Agents Readiness & Central Execution Verification */}
+          <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/20 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bot className="w-4 h-4 text-[#E5B84B] shrink-0" />
+                <div>
+                  <h3 className="text-xs sm:text-sm font-semibold text-[#ECFDF5]">
+                    Built-in Agents Connection & Readiness
+                  </h3>
+                  <p className="text-[11px] text-[#93B8AA]">
+                    {agentReadiness
+                      ? `${agentReadiness.readyProvidersCount} active verified provider(s) · ${agentReadiness.agents.filter((a) => a.ready).length}/${agentReadiness.agents.length} agents ready`
+                      : 'Checking central provider-to-agent runtime...'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={loadingReadiness}
+                onClick={() => void fetchAgentReadiness()}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#102A21] hover:bg-[#16382C] border border-emerald-500/25 text-[11px] text-emerald-300 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingReadiness ? 'animate-spin' : ''}`} />
+                <span>Refresh Status</span>
+              </button>
+            </div>
+
+            {agentReadiness && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                {agentReadiness.agents.map((ag) => (
+                  <div
+                    key={ag.role}
+                    className={`rounded-xl p-2.5 border text-[11px] space-y-1 ${
+                      ag.ready
+                        ? 'bg-[#06140F] border-emerald-500/25'
+                        : 'bg-[#06140F]/70 border-red-500/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-semibold text-[#ECFDF5] truncate">{ag.name}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                          ag.ready
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-red-950/60 text-red-300'
+                        }`}
+                      >
+                        {ag.ready ? 'AGENT READY' : 'NOT READY'}
+                      </span>
+                    </div>
+                    <div className="font-mono-tabular text-[10px] text-[#93B8AA] truncate">
+                      {ag.ready && ag.selectedProviderName
+                        ? `${ag.selectedProviderName} · ${ag.selectedModelId}`
+                        : ag.reason || 'No active verified provider'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1 border-t border-emerald-500/10">
+              <div className="sm:w-56 shrink-0">
+                <SelectDropdown<AgentRole>
+                  compact
+                  ariaLabel="Built-in Agent to Test"
+                  value={testAgentRole}
+                  onChange={(val) => setTestAgentRole(val)}
+                  options={[
+                    { value: 'orchestrator', label: 'Orchestrator Agent' },
+                    { value: 'research', label: 'Research Agent' },
+                    { value: 'script', label: 'Script Agent' },
+                    { value: 'storyboard', label: 'Storyboard Agent' },
+                    { value: 'coding', label: 'Coding Agent' },
+                    { value: 'design', label: 'Design Agent' },
+                    { value: 'animation', label: 'Animation Agent' },
+                    { value: 'audio', label: 'Audio Agent' },
+                    { value: 'debugging', label: 'Debugging Agent' },
+                    { value: 'qa', label: 'QA Agent' },
+                  ]}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={testingAgent}
+                onClick={() => void handleRunLiveAgentTest()}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                {testingAgent ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                )}
+                <span>{testingAgent ? 'TASK RUNNING...' : 'Run Live Agent Test'}</span>
+              </button>
+              {testAgentResult?.status === 'TASK_SUCCESS' && (
+                <span className="text-[11px] font-mono-tabular text-emerald-300 truncate">
+                  TASK SUCCESS · {testAgentResult.providerName} · {testAgentResult.modelId} (
+                  {testAgentResult.latencyMs}ms)
+                  {testAgentResult.failoverAttempted ? ' · Failover Used' : ''}
+                </span>
+              )}
+            </div>
+
+            {testAgentResult?.status === 'TASK_SUCCESS' && testAgentResult.output && (
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-3 text-xs text-emerald-100">
+                <div className="font-semibold text-emerald-300 text-[11px] mb-1">
+                  {testAgentResult.agentName} Output ({testAgentResult.providerName} ·{' '}
+                  {testAgentResult.modelId}):
+                </div>
+                <p className="break-words">{testAgentResult.output}</p>
+              </div>
+            )}
+
+            {testAgentResult?.status === 'TASK_FAILED' && (
+              <AgentErrorBanner
+                message={testAgentResult.error}
+                diagnostics={testAgentResult.diagnostics}
+              />
+            )}
+          </div>
+
           {showAddCustom && (
             <form
               onSubmit={handleAddCustomProvider}
@@ -1232,9 +1163,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const currentBaseUrl = draft?.baseUrl ?? p.baseUrl;
               const isCustomEndpointProvider =
                 p.id === 'custom-gateway' || p.protocol === 'custom';
-              const isConfigured =
-                Boolean(p.serverKeyConfigured) ||
-                p.keyPool.some((k) => k.enabled && k.status !== 'disabled');
+              const rt = p.runtimeStatus;
+              const isConfigured = rt
+                ? rt.keySaved && rt.keyDecryptable
+                : Boolean(p.serverKeyConfigured) ||
+                  p.keyPool.some((k) => k.enabled && k.status !== 'disabled');
+              const isAgentReady = rt
+                ? rt.agentReady
+                : p.enabled && isConfigured && p.health === 'healthy';
               const monogram =
                 p.name
                   .trim()
@@ -1244,28 +1180,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   .join('')
                   .toUpperCase() || p.name.slice(0, 2).toUpperCase();
 
-              // Strict Part A behavior:
-              // - Saving a key does not mean it is connected.
-              // - A provider is Ready ONLY after verification passes (health === 'healthy').
-              const statusLabel = !p.enabled
+              // Truthful separated provider lifecycle statuses:
+              // KEY SAVED != CONNECTION VERIFIED != AGENT READY
+              const statusLabel = !p.enabled || rt?.stage === 'DISABLED'
                 ? copy.create.disabledTag
-                : !isConfigured
+                : !isConfigured && (!rt || !rt.keySaved)
                   ? copy.settings.setupNeededTag
-                  : p.health === 'error'
+                  : rt?.stage === 'CONNECTION_FAILED' || p.health === 'error' || (rt && !rt.keyDecryptable)
                     ? 'Connection Failed'
                     : p.health === 'degraded'
                       ? 'Rate Limited'
-                      : p.health === 'healthy'
-                        ? 'Connected / Ready'
-                        : 'Saved (Unverified)';
+                      : isAgentReady
+                        ? 'Active · Agent Ready'
+                        : rt?.connectionVerified && !rt.modelAvailable
+                          ? 'Verified (No Model)'
+                          : 'Key Saved (Unverified)';
 
-              const statusBadgeClass = !p.enabled
+              const statusBadgeClass = !p.enabled || rt?.stage === 'DISABLED'
                 ? 'bg-[#06140F] text-[#7FA697] border-emerald-500/15'
-                : !isConfigured
+                : !isConfigured && (!rt || !rt.keySaved)
                   ? 'bg-[#E5B84B]/12 text-[#FDE68A] border-[#E5B84B]/30'
-                  : p.health === 'error'
+                  : rt?.stage === 'CONNECTION_FAILED' || p.health === 'error' || (rt && !rt.keyDecryptable)
                     ? 'bg-red-950/60 text-red-300 border-red-500/30'
-                    : p.health === 'healthy'
+                    : isAgentReady
                       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                       : 'bg-[#E5B84B]/15 text-[#FDE68A] border-[#E5B84B]/35';
 
@@ -1303,8 +1240,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             {statusLabel}
                           </span>
                           {settings.primaryProviderId === p.id && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#E5B84B]/20 border border-[#E5B84B]/40 text-[10px] font-bold text-[#FDE68A] whitespace-nowrap">
-                              Active · Primary
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${
+                                isAgentReady
+                                  ? 'bg-[#E5B84B]/20 border-[#E5B84B]/40 text-[#FDE68A]'
+                                  : 'bg-[#102A21] border-emerald-500/20 text-[#93B8AA]'
+                              }`}
+                            >
+                              {isAgentReady ? 'Primary · Active' : 'Primary · Unverified'}
                             </span>
                           )}
                         </div>
@@ -1356,6 +1299,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   {isOpen && (
                     <div className="p-4 pt-3 border-t border-emerald-500/15 space-y-4 text-xs bg-[#091A14]/60">
+                      {/* Truthful Separated Lifecycle Status Strip */}
+                      {rt && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono-tabular">
+                          {[
+                            { label: 'KEY SAVED', ok: rt.keySaved && rt.keyDecryptable },
+                            { label: 'CONNECTION VERIFIED', ok: rt.connectionVerified },
+                            { label: 'PROVIDER ACTIVE', ok: rt.providerActive },
+                            { label: 'MODEL AVAILABLE', ok: rt.modelAvailable },
+                            { label: 'AGENT READY', ok: rt.agentReady },
+                          ].map((st) => (
+                            <span
+                              key={st.label}
+                              className={`px-2 py-0.5 rounded border ${
+                                st.ok
+                                  ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                                  : 'bg-[#06140F] border-emerald-500/10 text-[#63887A]'
+                              }`}
+                            >
+                              {st.ok ? '✓ ' : '○ '}
+                              {st.label}
+                            </span>
+                          ))}
+                          {rt.reason && !rt.agentReady && (
+                            <span className="text-[11px] text-[#FDE68A] ms-1">· {rt.reason}</span>
+                          )}
+                        </div>
+                      )}
+
                       {/* Verified Automatic Model & Capability Summary */}
                       <div className="rounded-xl bg-[#06140F] border border-emerald-500/15 p-3 flex flex-wrap items-center justify-between gap-3">
                         <div className="space-y-1">

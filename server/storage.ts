@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type {
@@ -12,6 +13,7 @@ import type {
   OwnerAuditLog,
   OwnerBootstrapState,
   ProviderConfig,
+  ProviderRuntimeStatus,
 } from '../src/types/bornomotion.ts';
 import {
   DEFAULT_PROVIDERS,
@@ -23,6 +25,7 @@ import {
   encryptSecret,
   maskSecret,
   reencryptIfNeeded,
+  setNonProductionPreviewVaultKey,
   validateMasterEncryptionKey,
 } from './cryptoVault.ts';
 import { mirrorLicensesToFirestore } from './licenseFirestore.ts';
@@ -70,6 +73,8 @@ export interface StoredData {
   previewLicenseHmacKey?: string;
   /** Non-production preview token signing key persisted in local store so offline leases/tokens survive restarts. Never used in NODE_ENV=production. */
   previewSigningKey?: string;
+  /** Non-production preview AES-256 vault key persisted in local store so encrypted API keys survive dev restarts when MASTER_ENCRYPTION_KEY is unset. Never used in NODE_ENV=production. */
+  previewVaultKey?: string;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -161,6 +166,12 @@ export function loadStore(): StoredData {
         parsed.ownerBootstrap.completed = false;
         delete parsed.ownerBootstrap.ownerUid;
       }
+      if (process.env.NODE_ENV !== 'production' && !process.env.MASTER_ENCRYPTION_KEY?.trim()) {
+        if (!parsed.previewVaultKey || !/^[0-9a-fA-F]{64}$/.test(parsed.previewVaultKey)) {
+          parsed.previewVaultKey = crypto.randomBytes(32).toString('hex');
+        }
+        setNonProductionPreviewVaultKey(parsed.previewVaultKey);
+      }
       memoryStore = parsed;
       memoryStoreMtimeMs = stat.mtimeMs;
       return memoryStore;
@@ -168,6 +179,9 @@ export function loadStore(): StoredData {
       if (fs.existsSync(BACKUP_PATH)) {
         try {
           const backup = JSON.parse(fs.readFileSync(BACKUP_PATH, 'utf8')) as StoredData;
+          if (process.env.NODE_ENV !== 'production' && backup.previewVaultKey) {
+            setNonProductionPreviewVaultKey(backup.previewVaultKey);
+          }
           memoryStore = backup;
           return memoryStore;
         } catch {
@@ -177,6 +191,10 @@ export function loadStore(): StoredData {
     }
   }
   memoryStore = createInitialStore();
+  if (process.env.NODE_ENV !== 'production' && !process.env.MASTER_ENCRYPTION_KEY?.trim()) {
+    memoryStore.previewVaultKey = crypto.randomBytes(32).toString('hex');
+    setNonProductionPreviewVaultKey(memoryStore.previewVaultKey);
+  }
   saveStore(memoryStore);
   return memoryStore;
 }
@@ -204,6 +222,119 @@ export function saveStore(data: StoredData): void {
   mirrorLicensesToFirestore(data);
 }
 
+export function computeProviderRuntimeStatus(
+  store: StoredData,
+  p: ProviderConfig,
+): ProviderRuntimeStatus {
+  const geminiEnvConfigured =
+    (p.id === 'gemini-server' || p.protocol === 'gemini-native' || Boolean(p.isServerManaged)) &&
+    Boolean(process.env.GEMINI_API_KEY?.trim());
+  const keys = store.encryptedProviderKeys[p.id] ?? [];
+  const enabledKeys = keys.filter((k) => k.enabled && k.status !== 'disabled');
+  const decryptedEnabledKeys = enabledKeys
+    .map((k) => ({ entry: k, plain: decryptSecret(k.encryptedKey) }))
+    .filter((item): item is { entry: StoredKeySecret; plain: string } => Boolean(item.plain));
+
+  const keySaved = geminiEnvConfigured || enabledKeys.length > 0;
+  const keyDecryptable = geminiEnvConfigured || decryptedEnabledKeys.length > 0;
+
+  if (!keySaved) {
+    return {
+      keySaved: false,
+      keyDecryptable: false,
+      connectionVerified: false,
+      providerActive: false,
+      modelAvailable: Boolean(p.modelId?.trim() || (p.availableModels?.length ?? 0) > 0),
+      agentReady: false,
+      stage: p.enabled ? 'NO_KEY' : 'DISABLED',
+      reason: 'No API key configured for this provider.',
+    };
+  }
+
+  if (!keyDecryptable) {
+    return {
+      keySaved: true,
+      keyDecryptable: false,
+      connectionVerified: false,
+      providerActive: false,
+      modelAvailable: false,
+      agentReady: false,
+      stage: 'CONNECTION_FAILED',
+      reason:
+        'Saved API key could not be decrypted after server restart/key rotation. Please re-enter and verify your API key.',
+    };
+  }
+
+  const modelAvailable = Boolean(p.modelId?.trim() || (p.availableModels?.length ?? 0) > 0);
+  const hasActiveVerifiedKey =
+    geminiEnvConfigured || decryptedEnabledKeys.some((k) => k.entry.status === 'active');
+  const connectionVerified = p.health === 'healthy' && hasActiveVerifiedKey;
+  const providerActive = Boolean(p.enabled && connectionVerified);
+  const agentReady = Boolean(providerActive && modelAvailable);
+
+  if (!p.enabled) {
+    return {
+      keySaved: true,
+      keyDecryptable: true,
+      connectionVerified,
+      providerActive: false,
+      modelAvailable,
+      agentReady: false,
+      stage: 'DISABLED',
+      reason: 'Provider is currently disabled in Provider Manager.',
+    };
+  }
+
+  if (p.health === 'error') {
+    return {
+      keySaved: true,
+      keyDecryptable: true,
+      connectionVerified: false,
+      providerActive: false,
+      modelAvailable,
+      agentReady: false,
+      stage: 'CONNECTION_FAILED',
+      reason: p.lastError || 'Last connection verification or API call failed.',
+    };
+  }
+
+  if (!connectionVerified) {
+    return {
+      keySaved: true,
+      keyDecryptable: true,
+      connectionVerified: false,
+      providerActive: false,
+      modelAvailable,
+      agentReady: false,
+      stage: 'KEY_SAVED',
+      reason: 'API key is saved on the server, awaiting live verification.',
+    };
+  }
+
+  if (!modelAvailable) {
+    return {
+      keySaved: true,
+      keyDecryptable: true,
+      connectionVerified: true,
+      providerActive: true,
+      modelAvailable: false,
+      agentReady: false,
+      stage: 'PROVIDER_ACTIVE',
+      reason: 'Connected, but no compatible generation model is available.',
+    };
+  }
+
+  return {
+    keySaved: true,
+    keyDecryptable: true,
+    connectionVerified: true,
+    providerActive: true,
+    modelAvailable: true,
+    agentReady: true,
+    stage: 'AGENT_READY',
+  };
+}
+
 export function sanitizeProvidersForClient(store: StoredData): ProviderConfig[] {
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   return store.providers
@@ -211,24 +342,45 @@ export function sanitizeProvidersForClient(store: StoredData): ProviderConfig[] 
     .sort((a, b) => a.priority - b.priority)
     .map((p) => {
       const keys = store.encryptedProviderKeys[p.id] ?? [];
-      const hasUserKey = keys.some((k) => k.enabled && k.status !== 'disabled');
+      const decryptedPool = keys.map((k) => {
+        const decrypted = decryptSecret(k.encryptedKey);
+        return {
+          id: k.id,
+          label: k.label,
+          maskedKey: decrypted ? maskSecret(decrypted) : '•••• (re-enter)',
+          priority: k.priority,
+          enabled: k.enabled,
+          status: decrypted ? k.status : ('auth_error' as const),
+          lastUsedAt: k.lastUsedAt,
+          lastError: decrypted
+            ? k.lastError
+            : 'Saved key could not be decrypted after restart. Please re-enter key.',
+          _decryptable: Boolean(decrypted),
+        };
+      });
+      const hasDecryptableUserKey = decryptedPool.some(
+        (k) => k.enabled && k.status !== 'disabled' && k._decryptable,
+      );
+      const runtimeStatus = computeProviderRuntimeStatus(store, p);
+      // Never falsely report 'healthy' if stored keys are undecryptable
+      const truthfulHealth =
+        !runtimeStatus.keyDecryptable && runtimeStatus.keySaved
+          ? 'error'
+          : !runtimeStatus.keySaved && p.health === 'healthy'
+            ? 'unknown'
+            : p.health;
+
       return {
         ...p,
+        health: truthfulHealth,
+        lastError:
+          !runtimeStatus.keyDecryptable && runtimeStatus.keySaved
+            ? runtimeStatus.reason
+            : p.lastError,
         serverKeyConfigured:
-          p.id === 'gemini-server' ? geminiConfigured || hasUserKey : undefined,
-        keyPool: keys.map((k) => {
-          const decrypted = decryptSecret(k.encryptedKey);
-          return {
-            id: k.id,
-            label: k.label,
-            maskedKey: decrypted ? maskSecret(decrypted) : '•••• (re-enter)',
-            priority: k.priority,
-            enabled: k.enabled,
-            status: k.status,
-            lastUsedAt: k.lastUsedAt,
-            lastError: k.lastError,
-          };
-        }),
+          p.id === 'gemini-server' ? geminiConfigured || hasDecryptableUserKey : undefined,
+        runtimeStatus,
+        keyPool: decryptedPool.map(({ _decryptable: _ignored, ...rest }) => rest),
       };
     });
 }

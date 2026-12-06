@@ -33,7 +33,12 @@ import {
   SFX_NOT_ISLAMIC,
   stripVoiceTags,
 } from '../src/utils/bornoCatalog.ts';
-import { generateWithUnifiedProvider } from './providerManager.ts';
+import {
+  BUILT_IN_AGENTS,
+  executeAgentAIRequest,
+  type AgentRequiredCapability,
+} from './providerManager.ts';
+import type { AgentAttemptDiagnostic, AgentRole } from '../src/types/bornomotion.ts';
 import {
   buildSkillPromptFence,
   getPublicSkillList,
@@ -410,6 +415,8 @@ export async function runMasterOrchestratorPlan(params: {
   providerName: string;
   modelId: string;
   latencyMs: number;
+  failoverAttempted: boolean;
+  attempts: AgentAttemptDiagnostic[];
 }> {
   const selection = selectSkillForTopic({
     skillId: params.skillId,
@@ -565,7 +572,9 @@ Default Transition: ${avRes.resolvedTransition}
 Subtitles Enabled: ${avRes.resolvedSubtitles ? 'Yes' : 'No'}
 ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}` : ''}`;
 
-  const res = await generateWithUnifiedProvider({
+  const res = await executeAgentAIRequest({
+    agentRole: 'orchestrator',
+    requiredCapabilities: ['text', 'jsonOutput'],
     systemInstruction,
     prompt,
     jsonMode: true,
@@ -802,6 +811,8 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
     providerName: res.providerName,
     modelId: res.modelId,
     latencyMs: res.latencyMs,
+    failoverAttempted: res.failoverAttempted,
+    attempts: res.attempts,
   };
 }
 
@@ -817,7 +828,11 @@ export async function runTargetedProjectEdit(params: {
   updatedFiles?: { path: string; content: string }[];
   visualPatch?: Partial<BornoProject['visual']>;
   providerId: string;
+  providerName: string;
   modelId: string;
+  latencyMs: number;
+  failoverAttempted: boolean;
+  agentRole: AgentRole;
 }> {
   const isCodeProject = params.project.projectType !== 'bornomotion-scenes';
   const activeSkill = getSkillById(params.project.skillId);
@@ -869,7 +884,10 @@ User Edit Request: ${params.instruction}
 Current Project Context:
 ${contextPayload}`;
 
-  const res = await generateWithUnifiedProvider({
+  const editAgentRole: AgentRole = isCodeProject ? 'coding' : 'design';
+  const res = await executeAgentAIRequest({
+    agentRole: editAgentRole,
+    requiredCapabilities: isCodeProject ? ['text', 'coding', 'jsonOutput'] : ['text', 'jsonOutput'],
     systemInstruction,
     prompt,
     jsonMode: true,
@@ -902,7 +920,11 @@ ${contextPayload}`;
     updatedFiles: parsed.updatedFiles,
     visualPatch: parsed.visualPatch,
     providerId: res.providerId,
+    providerName: res.providerName,
     modelId: res.modelId,
+    latencyMs: res.latencyMs,
+    failoverAttempted: res.failoverAttempted,
+    agentRole: editAgentRole,
   };
 }
 
@@ -911,13 +933,17 @@ export async function runAutoRepairCode(params: {
   entryFile: string;
   errorLogs: string;
   providerId?: string;
+  modelId?: string;
   skillId?: string;
 }): Promise<{
   diagnosis: string;
   diffSummary: string;
   patchedFiles: { path: string; content: string }[];
   providerId: string;
+  providerName: string;
   modelId: string;
+  latencyMs: number;
+  failoverAttempted: boolean;
 }> {
   const activeSkill = getSkillById(params.skillId);
   const skillBlock = activeSkill
@@ -939,11 +965,14 @@ Return strictly valid JSON:
     .map((f) => `--- FILE: ${f.path} ---\n${f.content.slice(0, 7000)}`)
     .join('\n\n');
 
-  const res = await generateWithUnifiedProvider({
+  const res = await executeAgentAIRequest({
+    agentRole: 'debugging',
+    requiredCapabilities: ['text', 'coding', 'jsonOutput'],
     systemInstruction,
     prompt: `Entry File: ${params.entryFile}\nErrors:\n${params.errorLogs}\n\nFiles:\n${fileContext}`,
     jsonMode: true,
     preferredProviderId: params.providerId,
+    preferredModelId: params.modelId,
   });
 
   const parsed = extractJsonObject<{
@@ -957,7 +986,10 @@ Return strictly valid JSON:
     diffSummary: parsed.diffSummary || 'Minimal repair applied.',
     patchedFiles: parsed.patchedFiles || [],
     providerId: res.providerId,
+    providerName: res.providerName,
     modelId: res.modelId,
+    latencyMs: res.latencyMs,
+    failoverAttempted: res.failoverAttempted,
   };
 }
 
@@ -967,11 +999,15 @@ export async function runAudioToScenesOrSrt(params: {
   audioBase64?: { mimeType: string; data: string };
   language: ContentLanguage;
   providerId?: string;
+  modelId?: string;
 }): Promise<{
   srt: string;
   scenes: SceneItem[];
   providerId: string;
+  providerName: string;
   modelId: string;
+  latencyMs: number;
+  failoverAttempted: boolean;
 }> {
   const systemInstruction = `You are the BornoMotion Audio & Subtitle Agent.
 Convert the provided audio or spoken transcript into timed SRT subtitles and BornoMotion video scenes.
@@ -1000,11 +1036,18 @@ Return strictly valid JSON:
     ? `Transcribe and segment this audio into timed ${params.language} SRT subtitles and storyboard scenes.`
     : `Segment this spoken script/notes into timed ${params.language} SRT subtitles and storyboard scenes:\n${params.transcriptOrNotes || ''}`;
 
-  const res = await generateWithUnifiedProvider({
+  const reqCaps: AgentRequiredCapability[] = params.audioBase64
+    ? ['text', 'audioInput', 'jsonOutput']
+    : ['text', 'jsonOutput'];
+
+  const res = await executeAgentAIRequest({
+    agentRole: 'audio',
+    requiredCapabilities: reqCaps,
     systemInstruction,
     prompt,
     jsonMode: true,
     preferredProviderId: params.providerId,
+    preferredModelId: params.modelId,
     audioBase64: params.audioBase64,
   });
 
@@ -1030,6 +1073,92 @@ Return strictly valid JSON:
       transition: s.transition || 'fade',
     })),
     providerId: res.providerId,
+    providerName: res.providerName,
     modelId: res.modelId,
+    latencyMs: res.latencyMs,
+    failoverAttempted: res.failoverAttempted,
+  };
+}
+
+/**
+ * Unified execution entry point for ANY built-in BornoMotion agent
+ * (Research, Script, Storyboard, Coding, Design, Animation, Audio, Debugging, QA, Orchestrator).
+ * Routes strictly through the centralized provider access layer (`executeAgentAIRequest`).
+ */
+export async function runBuiltInAgentTask(params: {
+  agent: AgentRole;
+  prompt: string;
+  context?: string;
+  jsonMode?: boolean;
+  providerId?: string;
+  modelId?: string;
+  requiredCapabilities?: AgentRequiredCapability[];
+  timeoutMs?: number;
+}): Promise<{
+  ok: true;
+  status: 'TASK_SUCCESS';
+  agent: AgentRole;
+  agentName: string;
+  output: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  latencyMs: number;
+  failoverAttempted: boolean;
+  attempts: AgentAttemptDiagnostic[];
+}> {
+  const role: AgentRole = BUILT_IN_AGENTS[params.agent] ? params.agent : 'orchestrator';
+  const def = BUILT_IN_AGENTS[role];
+
+  const roleInstructions: Record<AgentRole, string> = {
+    orchestrator:
+      'You are the BornoMotion Master Orchestrator Agent. Coordinate research, script, storyboard, design, animation, audio, and QA cleanly and concisely.',
+    research:
+      'You are the BornoMotion Research Agent. Provide accurate, structured facts, hooks, audience insights, and concise talking points.',
+    script:
+      'You are the BornoMotion Script Agent. Write engaging, natural voiceover scripts and punchy on-screen copy with accurate Bengali/English spelling.',
+    storyboard:
+      'You are the BornoMotion Storyboard Agent. Break concepts into timed visual scenes with camera moves, transitions, and on-screen beats.',
+    coding:
+      'You are the BornoMotion Coding Agent. Produce clean, error-free React/Remotion TSX, HTML5 Canvas, CSS, or SVG motion code.',
+    design:
+      'You are the BornoMotion Design Agent. Specify cohesive color palettes, typography hierarchy, layout spacing, and visual polish.',
+    animation:
+      'You are the BornoMotion Animation Agent. Design smooth keyframes, spring easing, kinetic typography, camera motion, and transitions.',
+    audio:
+      'You are the BornoMotion Audio Agent. Craft timed SRT subtitles, voiceover pacing cues, SFX triggers, and ambience direction.',
+    debugging:
+      'You are the BornoMotion Debugging Agent. Identify root causes of code, build, or runtime errors and propose minimal, safe fixes.',
+    qa:
+      'You are the BornoMotion Quality Assurance Agent. Review scripts, scenes, code, and timing for accuracy, spelling, and production readiness.',
+  };
+
+  const fullPrompt = params.context?.trim()
+    ? `${params.prompt.trim()}\n\nContext:\n${params.context.trim().slice(0, 8000)}`
+    : params.prompt.trim();
+
+  const res = await executeAgentAIRequest({
+    agentRole: role,
+    requiredCapabilities: params.requiredCapabilities ?? def.requiredCapabilities,
+    systemInstruction: roleInstructions[role],
+    prompt: fullPrompt,
+    jsonMode: Boolean(params.jsonMode),
+    preferredProviderId: params.providerId,
+    preferredModelId: params.modelId,
+    timeoutMs: params.timeoutMs,
+  });
+
+  return {
+    ok: true,
+    status: 'TASK_SUCCESS',
+    agent: role,
+    agentName: def.name,
+    output: res.text,
+    providerId: res.providerId,
+    providerName: res.providerName,
+    modelId: res.modelId,
+    latencyMs: res.latencyMs,
+    failoverAttempted: res.failoverAttempted,
+    attempts: res.attempts,
   };
 }

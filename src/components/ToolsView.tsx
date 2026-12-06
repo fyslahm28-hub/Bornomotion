@@ -11,6 +11,7 @@ import {
   Video,
 } from 'lucide-react';
 import type {
+  AgentErrorDiagnostics,
   AspectRatio,
   BornoProject,
   ContentLanguage,
@@ -21,9 +22,11 @@ import { t } from '../i18n/translations';
 import { BUILTIN_TEMPLATES } from '../../server/defaults';
 import {
   ensureMicPermissionOnDemand,
+  resolveApiUrl,
   saveExportedFileToDevice,
 } from '../utils/androidBridge';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { AgentErrorBanner } from './ui/AgentErrorBanner';
 
 interface ToolsViewProps {
   lang: UILanguage;
@@ -50,6 +53,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
   const [subLanguage, setSubLanguage] = useState<ContentLanguage>('Bengali');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorDiagnostics, setErrorDiagnostics] = useState<AgentErrorDiagnostics | null>(null);
   const [generatedSrt, setGeneratedSrt] = useState('');
   const [copiedSrt, setCopiedSrt] = useState(false);
 
@@ -97,7 +101,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
       visual.title = 'Image Slideshow Motion';
       visual.aspectRatio = imgAspect;
 
-      const res = await fetch('/api/projects', {
+      const res = await fetch(resolveApiUrl('/api/projects'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -181,8 +185,9 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
     }
     setBusy(true);
     setErrorMsg(null);
+    setErrorDiagnostics(null);
     try {
-      const res = await fetch('/api/agent/audio-analyze', {
+      const res = await fetch(resolveApiUrl('/api/agent/audio-analyze'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -192,15 +197,27 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
           language: subLanguage,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Analysis failed.');
+      const rawText = await res.text();
+      const trimmed = rawText.trim();
+      const data =
+        trimmed && !trimmed.startsWith('<')
+          ? (JSON.parse(trimmed) as Record<string, any>)
+          : {
+              error: `Backend server returned HTML instead of JSON (HTTP ${res.status}). Check Settings → Global → Server URL.`,
+            };
+      if (!res.ok) {
+        if (data.diagnostics) {
+          setErrorDiagnostics(data.diagnostics as AgentErrorDiagnostics);
+        }
+        throw new Error(data.error || 'Analysis failed.');
+      }
 
       if (mode === 'video-to-subtitles') {
         setGeneratedSrt(data.srt || '');
       } else {
         const visual = structuredClone(BUILTIN_TEMPLATES[0].visual);
         visual.title = 'Voice-to-Scene Story';
-        const projRes = await fetch('/api/projects', {
+        const projRes = await fetch(resolveApiUrl('/api/projects'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -248,7 +265,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
     <div class="cap">${talkingCaption}</div>
   </div>
 </body></html>`;
-      const res = await fetch('/api/code/import-and-bundle', {
+      const res = await fetch(resolveApiUrl('/api/code/import-and-bundle'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -290,6 +307,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
               onClick={() => {
                 setActiveTool(item.id as ToolTab);
                 setErrorMsg(null);
+                setErrorDiagnostics(null);
               }}
               className={`min-h-[46px] flex items-center gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
                 activeTool === item.id
@@ -304,10 +322,8 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ lang, onCreateProjectFromT
         })}
       </div>
 
-      {errorMsg && (
-        <div className="rounded-xl bg-red-950/40 border border-red-500/30 p-3 text-xs text-red-200">
-          {errorMsg}
-        </div>
+      {(errorMsg || errorDiagnostics) && (
+        <AgentErrorBanner message={errorMsg} diagnostics={errorDiagnostics} />
       )}
 
       {activeTool === 'image-to-video' && (

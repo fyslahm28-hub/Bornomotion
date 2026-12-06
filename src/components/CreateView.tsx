@@ -17,6 +17,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type {
+  AgentErrorDiagnostics,
   AgentTaskPlan,
   AspectRatio,
   AutoAspectRatio,
@@ -46,10 +47,12 @@ import {
   fetchWithRetry,
   isNativeAndroid,
   pickStudioFilesViaNativeSaf,
+  resolveApiUrl,
 } from '../utils/androidBridge';
 import { SelectDropdown, type SelectOptionItem } from './ui/SelectDropdown';
 import { ProviderSelector } from './ui/ProviderSelector';
 import { SecretInput } from './ui/SecretInput';
+import { AgentErrorBanner } from './ui/AgentErrorBanner';
 import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
@@ -231,6 +234,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
   const [showManualOverrides, setShowManualOverrides] = useState(false);
   const [agentBusy, setAgentBusy] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
+  const [agentDiagnostics, setAgentDiagnostics] = useState<AgentErrorDiagnostics | null>(null);
   const [activePlan, setActivePlan] = useState<{
     plan: AgentTaskPlan;
     providerId: string;
@@ -296,7 +300,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
   useEffect(() => {
     if (skills.length > 0) return;
     let active = true;
-    fetch('/api/skills')
+    fetch(resolveApiUrl('/api/skills'))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && Array.isArray(data?.skills)) {
@@ -443,7 +447,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
 
       if (importTab === 'github') {
         if (!githubUrl.trim()) throw new Error(copy.create.enterGithubError);
-        res = await fetchWithRetry('/api/import/github', {
+        res = await fetchWithRetry(resolveApiUrl('/api/import/github'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -455,7 +459,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
         });
       } else if (importTab === 'url') {
         if (!sourceUrl.trim()) throw new Error(copy.create.enterUrlError);
-        res = await fetchWithRetry('/api/import/url', {
+        res = await fetchWithRetry(resolveApiUrl('/api/import/url'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url: sourceUrl.trim() }),
@@ -489,7 +493,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
         }
 
         try {
-          res = await fetchWithRetry('/api/code/import-and-bundle', {
+          res = await fetchWithRetry(resolveApiUrl('/api/code/import-and-bundle'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -584,7 +588,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           .join('\n');
 
         if (autoRepairEnabled && bundle.projectType !== 'bornomotion-scenes') {
-          const repRes = await fetch('/api/agent/repair', {
+          const repRes = await fetch(resolveApiUrl('/api/agent/repair'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -627,7 +631,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
     if (!failedBundleInfo) return;
     setCodeLoading(true);
     try {
-      const repRes = await fetch('/api/agent/repair', {
+      const repRes = await fetch(resolveApiUrl('/api/agent/repair'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -636,8 +640,12 @@ export const CreateView: React.FC<CreateViewProps> = ({
           errorLogs: failedBundleInfo.diagnostics,
         }),
       });
-      const data = await repRes.json();
-      if (!repRes.ok) throw new Error(data.error || 'Repair failed.');
+      const data = await safeParseJsonResponse(repRes);
+      if (!repRes.ok || !data) {
+        throw new Error(
+          data?.error || `Repair failed (HTTP ${repRes.status}). Check backend connection in Settings.`,
+        );
+      }
       if (data.files) {
         setUploadedFiles(data.files);
         setImportTab('files');
@@ -654,17 +662,20 @@ export const CreateView: React.FC<CreateViewProps> = ({
   const handleRunAgentOrchestrator = async () => {
     if (!canAiStudio) {
       setAgentError(copy.common.permissionDeniedAiStudio);
+      setAgentDiagnostics(null);
       return;
     }
     if (!topic.trim()) {
       setAgentError(copy.create.enterTopicError);
+      setAgentDiagnostics(null);
       return;
     }
     setAgentBusy(true);
     setAgentError(null);
+    setAgentDiagnostics(null);
     setActivePlan(null);
     try {
-      const res = await fetch('/api/agent/plan', {
+      const res = await fetch(resolveApiUrl('/api/agent/plan'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -685,8 +696,18 @@ export const CreateView: React.FC<CreateViewProps> = ({
           skillId: selectedSkillId,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Agent orchestration failed.');
+      const data = await safeParseJsonResponse(res);
+      if (!data) {
+        throw new Error(
+          `Backend server returned HTML instead of JSON (HTTP ${res.status}). Check Settings → Global → Server URL.`,
+        );
+      }
+      if (!res.ok) {
+        if (data.diagnostics) {
+          setAgentDiagnostics(data.diagnostics as AgentErrorDiagnostics);
+        }
+        throw new Error(data.error || 'Agent orchestration failed.');
+      }
 
       if (planFirst) {
         setActivePlan({
@@ -743,7 +764,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
         baseAudio.narrationProvider = plan.resolvedNarrationProvider;
       }
 
-      const res = await fetch('/api/projects', {
+      const res = await fetch(resolveApiUrl('/api/projects'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1390,10 +1411,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
             <span>{copy.create.planFirst}</span>
           </label>
 
-          {agentError && (
-            <div className="rounded-xl bg-red-950/40 border border-red-500/30 p-3 text-xs text-red-200">
-              {agentError}
-            </div>
+          {(agentError || agentDiagnostics) && (
+            <AgentErrorBanner message={agentError} diagnostics={agentDiagnostics} />
           )}
 
           <button

@@ -53,6 +53,7 @@ import type {
 import { t } from '../i18n/translations';
 import { AdminUpdateManager } from './AdminUpdateManager';
 import { LegacyLicenseAdmin } from './LegacyLicenseAdmin';
+import { resolveApiUrl } from '../utils/androidBridge';
 
 export interface VerifiedAdminSession {
   token: string;
@@ -216,7 +217,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
   const [ownerManageMsg, setOwnerManageMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/status')
+    fetch(resolveApiUrl('/api/admin/status'))
       .then((r) => r.json())
       .then((d) => setAuthStatus(d))
       .catch(() => {});
@@ -246,12 +247,12 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
     const appCheckHeaders = await getAppCheckHeaders();
     const authHeaders = { Authorization: `Bearer ${token}`, ...appCheckHeaders };
     const requests: Array<Promise<Response>> = [
-      fetch('/api/admin/licenses', { headers: authHeaders }),
-      fetch('/api/admin/security/status', { headers: authHeaders }),
+      fetch(resolveApiUrl('/api/admin/licenses'), { headers: authHeaders }),
+      fetch(resolveApiUrl('/api/admin/security/status'), { headers: authHeaders }),
     ];
     if (role === 'owner') {
-      requests.push(fetch('/api/admin/admins', { headers: authHeaders }));
-      requests.push(fetch('/api/admin/audit-logs', { headers: authHeaders }));
+      requests.push(fetch(resolveApiUrl('/api/admin/admins'), { headers: authHeaders }));
+      requests.push(fetch(resolveApiUrl('/api/admin/audit-logs'), { headers: authHeaders }));
     }
 
     const [licRes, secRes, admRes, audRes] = await Promise.all(requests);
@@ -297,7 +298,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
     }
     const idToken = await user.getIdToken(true);
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch('/api/admin/bootstrap-owner', {
+    const res = await fetch(resolveApiUrl('/api/admin/bootstrap-owner'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify({ idToken }),
@@ -400,7 +401,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
     setAuthError(null);
     const endpoint = authStatus?.needsInitialClaim ? '/api/admin/claim' : '/api/admin/login';
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch(endpoint, {
+    const res = await fetch(resolveApiUrl(endpoint), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...appCheckHeaders },
       body: JSON.stringify({ passcode }),
@@ -450,7 +451,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
     setRotationNotice(null);
     try {
       const appCheckHeaders = await getAppCheckHeaders();
-      const res = await fetch('/api/admin/security/rotate-keys', {
+      const res = await fetch(resolveApiUrl('/api/admin/security/rotate-keys'), {
         method: 'POST',
         headers: { Authorization: `Bearer ${adminToken}`, ...appCheckHeaders },
       });
@@ -478,7 +479,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
     if (!adminToken) return;
     setGenCreatedKeys([]);
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch('/api/admin/licenses', {
+    const res = await fetch(resolveApiUrl('/api/admin/licenses'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -534,7 +535,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
   ) => {
     if (!adminToken) return;
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch(url, {
+    const res = await fetch(resolveApiUrl(url), {
       method,
       headers: {
         'Content-Type': 'application/json',
@@ -572,7 +573,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
     if (!adminToken || !isOwnerSession) return;
     setOwnerManageMsg(null);
     const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch('/api/admin/admins', {
+    const res = await fetch(resolveApiUrl('/api/admin/admins'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -601,7 +602,7 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
     try {
       const idToken = firebaseUser ? await firebaseUser.getIdToken(true) : undefined;
       const appCheckHeaders = await getAppCheckHeaders();
-      const res = await fetch('/api/admin/change-owner-email', {
+      const res = await fetch(resolveApiUrl('/api/admin/change-owner-email'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

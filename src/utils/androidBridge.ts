@@ -142,6 +142,8 @@ export function isPwaStandalone(): boolean {
   }
 }
 
+const DEFAULT_HOSTED_ANDROID_API_URL = 'https://bornomotion-backend.onrender.com';
+
 export function getApiBaseUrl(): string {
   try {
     const saved = localStorage.getItem(API_BASE_KEY)?.trim();
@@ -155,6 +157,7 @@ export function getApiBaseUrl(): string {
   if (isNativeAndroid()) {
     const fallbackUrl = env?.VITE_ANDROID_FALLBACK_API_URL?.trim();
     if (fallbackUrl) return fallbackUrl.replace(/\/+$/, '');
+    return DEFAULT_HOSTED_ANDROID_API_URL;
   }
   return '';
 }

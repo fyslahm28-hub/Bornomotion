@@ -68,16 +68,12 @@ jobs:
 
       - name: Build production web assets
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.BORNO_API_BASE_URL || vars.APP_URL || '' }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || vars.BORNO_API_BASE_URL || vars.APP_URL || 'https://bornomotion-backend.onrender.com' }}
           VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY || secrets.VITE_FIREBASE_APPCHECK_SITE_KEY || '' }}
           VITE_USE_CLOUD_FUNCTIONS: ${{ vars.VITE_USE_CLOUD_FUNCTIONS || 'false' }}
         run: |
           set -o pipefail
-          if [ -z "$VITE_API_BASE_URL" ]; then
-            echo "::warning::VITE_API_BASE_URL is empty. Set GitHub Actions repository variable BORNO_API_BASE_URL (or pass api_base_url) to your hosted BornoMotion backend URL so the Android APK verifies licenses against the same backend as the License Generator."
-          else
-            echo "Baking BornoMotion backend API base URL into Android APK: ${VITE_API_BASE_URL}"
-          fi
+          echo "Baking BornoMotion backend API base URL into Android APK: ${VITE_API_BASE_URL}"
           npm run build 2>&1 | tee build-logs/04-vite-build.log
 
       - name: Synchronize Capacitor Android project

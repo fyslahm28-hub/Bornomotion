@@ -29,6 +29,9 @@ function getProviderMonogram(p: ProviderConfig): string {
 }
 
 function isProviderConfigured(p: ProviderConfig): boolean {
+  if (p.runtimeStatus) {
+    return p.runtimeStatus.keySaved && p.runtimeStatus.keyDecryptable;
+  }
   if (p.isServerManaged) {
     return (
       Boolean(p.serverKeyConfigured) ||
@@ -42,11 +45,46 @@ function getProviderStatusMeta(
   p: ProviderConfig,
   labels: { active: string; configured: string; setup: string; disabled: string },
 ): { text: string; dotClass: string; textClass: string } {
-  if (!p.enabled) {
+  if (!p.enabled || p.runtimeStatus?.stage === 'DISABLED') {
     return {
       text: labels.disabled,
       dotClass: 'bg-[#63887A]',
       textClass: 'text-[#7FA697]',
+    };
+  }
+  if (p.runtimeStatus) {
+    if (!p.runtimeStatus.keySaved) {
+      return {
+        text: labels.setup,
+        dotClass: 'bg-[#E5B84B]',
+        textClass: 'text-[#FDE68A]',
+      };
+    }
+    if (p.runtimeStatus.stage === 'CONNECTION_FAILED' || !p.runtimeStatus.keyDecryptable) {
+      return {
+        text: 'Connection Failed',
+        dotClass: 'bg-red-400',
+        textClass: 'text-red-300',
+      };
+    }
+    if (p.runtimeStatus.agentReady) {
+      return {
+        text: 'Agent Ready',
+        dotClass: 'bg-emerald-400',
+        textClass: 'text-emerald-300',
+      };
+    }
+    if (p.runtimeStatus.connectionVerified && !p.runtimeStatus.modelAvailable) {
+      return {
+        text: 'Verified (No Model)',
+        dotClass: 'bg-[#E5B84B]',
+        textClass: 'text-[#FDE68A]',
+      };
+    }
+    return {
+      text: 'Key Saved (Unverified)',
+      dotClass: 'bg-[#E5B84B]',
+      textClass: 'text-[#FDE68A]',
     };
   }
   if (!isProviderConfigured(p)) {
@@ -72,13 +110,13 @@ function getProviderStatusMeta(
   }
   if (p.health === 'healthy') {
     return {
-      text: 'Ready',
+      text: 'Agent Ready',
       dotClass: 'bg-emerald-400',
       textClass: 'text-emerald-300',
     };
   }
   return {
-    text: 'Saved (Unverified)',
+    text: 'Key Saved (Unverified)',
     dotClass: 'bg-[#E5B84B]',
     textClass: 'text-[#FDE68A]',
   };
@@ -113,10 +151,15 @@ export const ProviderSelector: React.FC<ProviderSelectorProps> = ({
   );
 
   const autoBestProvider = useMemo(() => {
-    const ready = sortedProviders.filter((p) => p.enabled && isProviderConfigured(p));
+    const ready = sortedProviders.filter(
+      (p) =>
+        p.enabled &&
+        (p.runtimeStatus ? p.runtimeStatus.agentReady : isProviderConfigured(p) && p.health === 'healthy'),
+    );
+    const configured = sortedProviders.filter((p) => p.enabled && isProviderConfigured(p));
     return (
-      ready.find((p) => p.health === 'healthy') ||
       ready[0] ||
+      configured[0] ||
       sortedProviders.find((p) => p.enabled) ||
       sortedProviders[0] ||
       null
