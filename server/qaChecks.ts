@@ -61,6 +61,22 @@ export interface QaInput {
   executionAllDone: boolean;
 }
 
+/** Words that look like a split Bengali cluster: ending with a bare hasant (্, U+09CD)
+ * or starting with a lone dependent vowel sign. Returns "sceneId:word" hits. */
+export function findBrokenConjuncts(scenes: SceneItem[]): string[] {
+  const HASANT = '্';
+  const DEP_VOWEL_START = /^[\u09BE-\u09CC\u09D7\u09E2\u09E3]/;
+  const hits: string[] = [];
+  for (const s of scenes) {
+    const text = `${s.onScreenText || ''} ${s.narration || ''} ${s.subtitleText || ''}`;
+    for (const w of text.split(/\s+/)) {
+      if (!w) continue;
+      if (w.endsWith(HASANT) || DEP_VOWEL_START.test(w)) hits.push(`${s.id}:${w}`);
+    }
+  }
+  return hits;
+}
+
 export function runQaChecks(input: QaInput): QaReport {
   const checks: QaCheck[] = [];
   const { scenes, units, coverage } = input;
@@ -166,6 +182,80 @@ export function runQaChecks(input: QaInput): QaReport {
     detail: input.executionAllDone
       ? 'সব এজেন্ট ধাপের বাস্তব এক্সিকিউশন সম্পন্ন'
       : 'কোনো এজেন্ট ধাপ ব্যর্থ/অসম্পূর্ণ — ধাপের স্ট্যাটাস দেখুন',
+  });
+
+  // 9. Main visual — every scene has text AND a real visual (element, FX or camera),
+  // not text alone (spec "আপনার হাত" QA #2).
+  const textOnly = scenes.filter(
+    (s) =>
+      !(s.elements && s.elements.length > 0) &&
+      !s.fx &&
+      !(Array.isArray(s.effects) && s.effects.length > 0) &&
+      (!s.camera || s.camera === 'static'),
+  );
+  checks.push({
+    id: 'main-visual',
+    name: 'Main visual per scene',
+    passed: scenes.length > 0 && textOnly.length === 0,
+    detail:
+      textOnly.length === 0
+        ? 'প্রতিটা দৃশ্যে লেখার পাশাপাশি মূল ভিজ্যুয়াল আছে'
+        : `শুধু লেখা, ভিজ্যুয়াল নেই: ${textOnly.map((s) => s.id).join(', ')}`,
+  });
+
+  // 10. Adjacent layout — no two neighbouring scenes share camera + transition +
+  // textAnimation (spec QA #3: পরপর দুই সিনে একই লেআউট নেই).
+  const sameLayout: string[] = [];
+  for (let i = 1; i < scenes.length; i++) {
+    const a = scenes[i - 1];
+    const b = scenes[i];
+    if (a.camera === b.camera && a.transition === b.transition && a.textAnimation === b.textAnimation) {
+      sameLayout.push(`${a.id}→${b.id}`);
+    }
+  }
+  checks.push({
+    id: 'adjacent-layout',
+    name: 'Adjacent layout variety',
+    passed: sameLayout.length === 0,
+    detail:
+      sameLayout.length === 0
+        ? 'পাশাপাশি কোনো দুই দৃশ্যের লেআউট এক নয়'
+        : `একই লেআউট: ${sameLayout.join(', ')}`,
+  });
+
+  // 11. Bengali conjunct integrity — no word ends with a bare hasant or starts
+  // with a lone dependent vowel sign (a split cluster). Heuristic: a word-final
+  // hasant is almost always a broken conjunct in narration text.
+  const broken = findBrokenConjuncts(scenes);
+  checks.push({
+    id: 'conjunct-integrity',
+    name: 'Bengali conjunct integrity',
+    passed: broken.length === 0,
+    detail:
+      broken.length === 0
+        ? 'বাংলা যুক্তাক্ষর/কার কোথাও ভাঙা নেই'
+        : `সম্ভাব্য ভাঙা যুক্তাক্ষর: ${broken.join(', ')}`,
+  });
+
+  // 12. Static stretch — a long scene (>6s) with no elements, no FX and a static
+  // camera would sit frozen (spec QA #4: ৯০ ফ্রেমের বেশি স্থির নয়; 6s is the
+  // conservative threshold so normal 4–5s text scenes never trip it).
+  const staticScenes = scenes.filter(
+    (s) =>
+      (Number(s.durationSec) || 0) > 6 &&
+      !(s.elements && s.elements.length > 0) &&
+      !s.fx &&
+      !(Array.isArray(s.effects) && s.effects.length > 0) &&
+      (!s.camera || s.camera === 'static'),
+  );
+  checks.push({
+    id: 'static-stretch',
+    name: 'No long static stretch',
+    passed: staticScenes.length === 0,
+    detail:
+      staticScenes.length === 0
+        ? 'কোনো দৃশ্য ৬ সেকেন্ডের বেশি স্থির নেই'
+        : `স্থির দৃশ্য: ${staticScenes.map((s) => s.id).join(', ')}`,
   });
 
   const failedIds = checks.filter((c) => !c.passed).map((c) => c.id);

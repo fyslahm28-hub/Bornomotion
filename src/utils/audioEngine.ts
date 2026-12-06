@@ -147,8 +147,32 @@ export const SFX_SYNTH: Record<string, SfxSynthFn> = {
     [1, 2.76, 5.4, 8.93].forEach((m, i) => sTone(snd, t0, 523 * m, 0, 3, v * (0.6 / (i + 1))));
   },
   drop(snd, t0, v) {
-    sTone(snd, t0, 1300, 320, 0.12, v);
-    sTone(snd, t0 + 0.18, 1300, 320, 0.12, v * 0.25);
+    // "আপনার হাত" spec: two droplets — main glide 420→1320 Hz, second at +0.11s (300→820 Hz).
+    sTone(snd, t0, 420, 1320, 0.3, v);
+    sTone(snd, t0 + 0.11, 300, 820, 0.3, v * 0.35);
+  },
+  bead(snd, t0, v) {
+    // Spec "bead": short tick — bandpassed noise tick + quieter second tick at +0.05s.
+    sNoise(snd, t0, 0.05, v * 0.9, 'bandpass', 2400, 0, 2);
+    sTone(snd, t0, 1150, 0, 0.03, v * 0.5);
+    sNoise(snd, t0 + 0.05, 0.04, v * 0.5, 'bandpass', 2400, 0, 2);
+  },
+  air(snd, t0, v) {
+    // Spec "air": 0.70s gaussian band sweep 250→1500 Hz, sin² rise / cos² fall.
+    sNoise(snd, t0, 0.7, v * 0.8, 'bandpass', 250, 1500, 1);
+  },
+  leaf(snd, t0, v) {
+    // Spec "leaf": 0.60s bandpassed noise 2600–6500 Hz, slow attack, soft decay.
+    sNoise(snd, t0, 0.6, v * 0.8, 'bandpass', 4500, 0, 1, 0.2);
+  },
+  wood(snd, t0, v) {
+    // Spec "wood": soft knock — low sine glide 240→170 Hz + knock noise.
+    sTone(snd, t0, 240, 170, 0.18, v);
+    sNoise(snd, t0, 0.03, v * 0.7, 'bandpass', 1100, 0, 1);
+  },
+  hush(snd, t0, v) {
+    // Spec "hush": 0.42s low breath — heavily lowpassed noise, slow attack.
+    sNoise(snd, t0, 0.42, v * 0.7, 'lowpass', 480, 0, 1, 0.1);
   },
   water(snd, t0, v, d = 2.5) {
     sBed(snd, t0, d, v, (g, tt, dd) => {
@@ -769,12 +793,21 @@ export async function renderProjectSfxBuffer(
   const sr = 44100;
   const ctx = new OfflineAudioContext(2, Math.ceil(totalDur * sr), sr);
 
+  // "আপনার হাত" spec mix rule: master limiter (peak cap) on the exported mix.
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -1;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.12;
+  limiter.connect(ctx.destination);
+
   const musicGain = ctx.createGain();
   musicGain.gain.value = Math.max(0, Math.min(1, audio?.musicVolume ?? 0.28));
-  musicGain.connect(ctx.destination);
+  musicGain.connect(limiter);
   const sfxGain = ctx.createGain();
   sfxGain.gain.value = 1;
-  sfxGain.connect(ctx.destination);
+  sfxGain.connect(limiter);
 
   // --- Ambient music (offline render of the same pad/noise styles) ---
   const musicStyle = normalizeMusicStyleId(audio?.musicStyle || 'none');
@@ -851,6 +884,8 @@ export async function renderProjectSfxBuffer(
   const noise = makeNoise(ctx, 42);
   const snd: SynthContext = { octx: ctx, master: sfxGain, noise };
   const sfxVol = Math.max(0.05, Math.min(1.5, audio?.sfxVolume ?? 0.65));
+  // Spec mix rule: at most 3 simultaneous one-shot SFX (ambient beds excluded).
+  const activeOneShots: Array<{ start: number; end: number }> = [];
   let start = 0;
   for (const sc of scenes) {
     const sfxList = Array.isArray(sc.sfx) ? sc.sfx : [];
@@ -859,6 +894,13 @@ export async function renderProjectSfxBuffer(
       if (!id || !SFX_SYNTH[id]) continue;
       const t0 = start + (s.at || 0);
       if (t0 >= totalDur) continue;
+      if (!SFX_BEDS.has(id)) {
+        const end = t0 + 0.9; // one-shot window (longest short SFX ≈ 0.9s)
+        let overlapping = 0;
+        for (const w of activeOneShots) if (t0 < w.end && end > w.start) overlapping++;
+        if (overlapping >= 3) continue;
+        activeOneShots.push({ start: t0, end });
+      }
       const vol = Math.max(0.05, Math.min(1.5, (s.volume ?? sfxVol) * sfxVol));
       SFX_SYNTH[id](snd, t0, vol, SFX_BEDS.has(id) ? 2.2 : 0, 42);
     }
