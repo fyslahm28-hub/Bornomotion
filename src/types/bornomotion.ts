@@ -250,6 +250,17 @@ export interface SceneItem {
   motionKeyframes?: string[];
   audioCue?: string;
   soundEffect?: string;
+  /** Script-to-scene mapping: which SRT cue / sentence this scene visualizes. */
+  sourceUnitId?: string;
+  /** Verbatim source text (SRT cue or sentence) this scene covers. */
+  sourceText?: string;
+  /** Skill responsible for this scene (one of the plan's skillIds). */
+  requiredSkill?: string;
+  /** Short semantic visual concept (subject + location + metaphor). */
+  visualConcept?: string;
+  /** SRT cue timing when this scene comes from a subtitle cue. */
+  srtStartSec?: number;
+  srtEndSec?: number;
 }
 
 export interface ProjectVisualSettings {
@@ -612,11 +623,21 @@ export interface AgentTaskPlan {
     title: string;
     description: string;
     status: 'pending' | 'running' | 'done' | 'failed';
+    /** Real execution proof — 'done' only when the named execution returned output. */
+    executionId?: string;
+    providerId?: string;
+    providerName?: string;
+    modelId?: string;
+    latencyMs?: number;
+    outputRef?: string;
+    error?: string;
   }[];
   proposedScenes: SceneItem[];
   skillId?: string;
   skillName?: string;
   skillReason?: string;
+  /** Multi-skill productions: primary skill first, supporting skills after. */
+  skillIds?: string[];
   resolvedVisualStyle?: Exclude<VisualStylePreset, 'Auto'>;
   resolvedMusicStyle?: MusicStyle;
   resolvedNarrationProvider?: NarrationProviderId;
@@ -627,6 +648,29 @@ export interface AgentTaskPlan {
   characterBible?: SkillCharacterBibleEntry[];
   beats?: SkillBeatEntry[];
   posePlan?: SkillPosePlanEntry[];
+  /** Script-to-scene coverage (server/scriptMapping.ts). */
+  scriptCoverage?: {
+    totalUnits: number;
+    mappedUnits: number;
+    unmappedUnitIds: string[];
+    scenesWithoutUnit: string[];
+    duplicatedUnitIds: string[];
+    complete: boolean;
+  };
+  /** Agent-side QA report (server/qaChecks.ts) — never claims a failed check passed. */
+  qaReport?: {
+    passed: boolean;
+    failedIds: string[];
+    summaryBn: string;
+    checks: { id: string; name: string; passed: boolean; detail: string }[];
+  };
+  /** Truthful execution summary across plan steps. */
+  agentExecution?: {
+    total: number;
+    done: number;
+    failed: number;
+    allDone: boolean;
+  };
 }
 
 export interface SkillCharacterBibleEntry {
