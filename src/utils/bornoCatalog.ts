@@ -10,7 +10,7 @@ import type {
   ProjectVisualSettings,
   SceneItem,
 } from '../types/bornomotion';
-import { layoutElements, dedupeScreenText } from './sceneLayout';
+import { layoutElements, dedupeScreenText } from './sceneLayout.ts';
 
 export const SFX_TYPES = [
   'whoosh', 'whoosh_soft', 'ding', 'chime', 'bell', 'drop', 'water', 'wind', 'birds', 'rain',
