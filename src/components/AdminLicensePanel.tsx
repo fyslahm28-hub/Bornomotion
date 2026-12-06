@@ -54,6 +54,8 @@ import { t } from '../i18n/translations';
 import { AdminUpdateManager } from './AdminUpdateManager';
 import { LegacyLicenseAdmin } from './LegacyLicenseAdmin';
 import { resolveApiUrl } from '../utils/androidBridge';
+import { copyText } from '../utils/clip';
+import { CopyBtn } from './ui/CopyPasteButtons';
 
 export interface VerifiedAdminSession {
   token: string;
@@ -216,17 +218,44 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
   const [newOwnerEmail, setNewOwnerEmail] = useState('');
   const [ownerManageMsg, setOwnerManageMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch(resolveApiUrl('/api/admin/status'))
-      .then((r) => r.json())
-      .then((d) => setAuthStatus(d))
-      .catch(() => {});
+  // Fix 10: অ্যাডমিন স্ট্যাটাস ফেচের এরর অবস্থা — সার্ভারে সংযোগ না হলে সাদা
+  // স্ক্রিন নয়, লাল বার্তা + কপি + আবার চেষ্টা দেখাবে।
+  const [adminStatusError, setAdminStatusError] = useState<string | null>(null);
+  const [adminStatusRetry, setAdminStatusRetry] = useState(0);
 
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const url = resolveApiUrl('/api/admin/status');
+        const r = await fetch(url);
+        const text = await r.text();
+        if (cancelled) return;
+        if (text.trim().startsWith('<')) {
+          setAdminStatusError(
+            `অ্যাডমিন সার্ভারে সংযোগ হচ্ছে না — সার্ভার HTML উত্তর দিয়েছে, JSON নয়। ঠিকানা: ${url}`,
+          );
+          return;
+        }
+        const d = JSON.parse(text) as typeof authStatus;
+        setAuthStatus(d);
+        setAdminStatusError(null);
+      } catch (err) {
+        if (cancelled) return;
+        const url = resolveApiUrl('/api/admin/status');
+        setAdminStatusError(
+          `অ্যাডমিন সার্ভারে সংযোগ হচ্ছে না — ${err instanceof Error ? err.message : 'নেটওয়ার্ক ত্রুটি'}। ঠিকানা: ${url}`,
+        );
+      }
+    })();
     const unsub = onAuthStateChanged(auth, (u) => {
       setFirebaseUser(u);
     });
-    return () => unsub();
-  }, []);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [adminStatusRetry]);
 
   useEffect(() => {
     if (adminToken) {
@@ -767,6 +796,29 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
           </div>
         </div>
 
+        {/* Fix 10: সার্ভারে সংযোগ না হলে সাদা স্ক্রিন নয় — লাল বার্তা + কপি + আবার চেষ্টা। লগইন ফর্ম সবসময় প্রথমে থাকে। */}
+        {adminStatusError && (
+          <div className="rounded-xl bg-red-950/40 border border-red-500/35 p-4 space-y-2">
+            <div className="flex items-start gap-2 text-xs text-red-200">
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <span className="break-words">{adminStatusError}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <CopyBtn value={adminStatusError} label="ত্রুটি কপি করুন" />
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminStatusError(null);
+                  setAdminStatusRetry((v) => v + 1);
+                }}
+                className="min-h-[40px] px-3.5 rounded-lg bg-red-500/20 border border-red-500/40 text-xs font-semibold text-red-200 cursor-pointer"
+              >
+                আবার চেষ্টা করুন
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Firebase Email & Password Sign-In / Owner Account Registration */}
         <div className="rounded-xl bg-[#06140F] border border-emerald-500/20 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -1061,9 +1113,12 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(ck.plaintextKey);
-                    setCopiedKey(ck.id);
-                    setTimeout(() => setCopiedKey(null), 1500);
+                    void copyText(ck.plaintextKey).then((ok) => {
+                      if (ok) {
+                        setCopiedKey(ck.id);
+                        setTimeout(() => setCopiedKey(null), 1500);
+                      }
+                    });
                   }}
                   className="inline-flex items-center gap-1 text-emerald-400 cursor-pointer"
                 >

@@ -218,6 +218,39 @@ export function installNativeApiFetchInterceptor(): void {
   }
 }
 
+/**
+ * Fix 1: HTML-JSON guard — সার্ভার JSON-এর বদলে HTML পাতা দিলে (ভুল/অসম্পূর্ণ
+ * URL বা APK-তে আপেক্ষিক fetch) res.json() এখন "Unexpected token '<'"-এর
+ * বদলে বাংলায় আসল কারণ + ঠিকানা জানায়। main.tsx থেকে একবার চালু হয়।
+ */
+let htmlJsonGuardInstalled = false;
+export function installHtmlJsonGuard(): void {
+  if (htmlJsonGuardInstalled || typeof window === 'undefined') return;
+  try {
+    const proto = Response.prototype as Response & { __bmJsonGuard?: boolean };
+    if (proto.__bmJsonGuard) return;
+    Response.prototype.json = async function (this: Response): Promise<unknown> {
+      const text = await this.text();
+      const trimmed = text.trimStart();
+      if (trimmed.startsWith('<')) {
+        const url = this.url || 'অজানা ঠিকানা';
+        throw new Error(
+          `সার্ভার JSON-এর বদলে ওয়েব পাতা (HTML) দিয়েছে। ঠিকানা: ${url}। শুরুর অংশ: ${trimmed.slice(0, 80)}`,
+        );
+      }
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new Error(`সার্ভারের উত্তর JSON নয় (ঠিকানা: ${this.url || 'অজানা ঠিকানা'})।`);
+      }
+    };
+    proto.__bmJsonGuard = true;
+    htmlJsonGuardInstalled = true;
+  } catch {
+    // Non-fatal: explicit resolveApiUrl() calls still work
+  }
+}
+
 export async function fetchWithRetry(
   url: string,
   init?: RequestInit,

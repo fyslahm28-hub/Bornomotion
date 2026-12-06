@@ -647,7 +647,9 @@ function drawAnimatedSceneText(
   ctx.textBaseline = 'middle';
 
   const hasArabic = Boolean(scene.arabicText && scene.arabicText.trim());
-  const centerY = visual.captionEnabled ? H * 0.44 : H * 0.5;
+  // Fix 6: এডিট ওভারলে থেকে বসানো textY থাকলে লেখা সেখানেই বসবে।
+  const textY = typeof scene.textY === 'number' ? Math.min(0.95, Math.max(0.05, scene.textY)) : null;
+  const centerY = textY !== null ? H * textY : visual.captionEnabled ? H * 0.44 : H * 0.5;
 
   if (hasArabic && scene.arabicText) {
     const arSize = Math.round(Math.min(W, H) * 0.062);
@@ -656,7 +658,9 @@ function drawAnimatedSceneText(
     wrapAndDrawText(ctx, scene.arabicText, W / 2 + dx, centerY - arSize * 1.2 + dy, W * 0.84, arSize * 1.35);
   }
 
-  const fontSize = Math.round(Math.min(W, H) * (hasArabic ? 0.052 : 0.066));
+  const fontSize = Math.round(
+    Math.min(W, H) * (hasArabic ? 0.052 : 0.066) * (scene.fontScale ?? 1),
+  );
   ctx.font = `700 ${fontSize}px "${visual.fontFamily}", "Noto Sans Bengali", "Amiri", sans-serif`;
   ctx.fillStyle = visual.textColor || '#ECFDF5';
 

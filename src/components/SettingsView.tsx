@@ -37,6 +37,7 @@ import type {
 } from '../types/bornomotion';
 import { t } from '../i18n/translations';
 import { AdminLicensePanel, type VerifiedAdminSession } from './AdminLicensePanel';
+import { RouteBoundary } from './RouteBoundary';
 import { ProviderSelector } from './ui/ProviderSelector';
 import { LanguageSelector } from './ui/LanguageSelector';
 import { SelectDropdown } from './ui/SelectDropdown';
@@ -124,6 +125,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [providerErrorState, setProviderErrorState] = useState<Record<string, boolean>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
+  // Fix 1: সার্ভার স্বাস্থ্য পরীক্ষার অবস্থা।
+  const [serverHealth, setServerHealth] = useState<{
+    checking: boolean;
+    ok: boolean | null;
+    message: string;
+  }>({ checking: false, ok: null, message: '' });
+
+  const handleCheckServerHealth = async () => {
+    const url = resolveApiUrl('/api/health');
+    setServerHealth({ checking: true, ok: null, message: 'সার্ভার পরীক্ষা করা হচ্ছে...' });
+    const startedAt = Date.now();
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 15000);
+      const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+      window.clearTimeout(timer);
+      const ms = Date.now() - startedAt;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setServerHealth({
+        checking: false,
+        ok: true,
+        message: `সার্ভার চালু আছে ✅ (${ms}ms) — ${url}`,
+      });
+    } catch (err) {
+      setServerHealth({
+        checking: false,
+        ok: false,
+        message: `সার্ভার চালু নেই বা সংযোগ হচ্ছে না ❌ — ${url} (${err instanceof Error ? err.message : 'নেটওয়ার্ক ত্রুটি'})`,
+      });
+    }
+  };
 
   // Live Built-in Agents Readiness & Live Execution Verification
   const [agentReadiness, setAgentReadiness] = useState<AgentReadinessSnapshot | null>(null);
@@ -570,7 +602,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setProviderErrorState((prev) => ({ ...prev, [id]: true }));
       setProviderMsg((m) => ({
         ...m,
-        [id]: `আগে ${targetProvider?.name || id}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন।`,
+        [id]: `আগে ${targetProvider?.name || id}-এর API key বক্সে আপনার Key পেস্ট করে সেভ করে সংযোগ করুন চাপুন।`,
       }));
       return;
     }
@@ -627,7 +659,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setProviderErrorState((prev) => ({ ...prev, [id]: true }));
       setProviderMsg((m) => ({
         ...m,
-        [id]: `আগে ${targetProvider?.name || id}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন।`,
+        [id]: `আগে ${targetProvider?.name || id}-এর API key বক্সে আপনার Key পেস্ট করে সেভ করে সংযোগ করুন চাপুন।`,
       }));
       providerKeyInputRefs.current[id]?.focus();
       return;
@@ -848,7 +880,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300">
-                Zero Model Config Required
+                মডেল সেটআপ লাগবে না
               </span>
             </div>
 
@@ -873,7 +905,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={quickApiKey}
                 onChange={(e) => setQuickApiKey(e.target.value)}
                 onValueChange={(val) => setQuickApiKey(val)}
-                placeholder="Paste your API Key here (fm_live_..., AIza..., sk-or-v1-..., gsk_..., sk-...)"
+                placeholder="এখানে API কী পেস্ট করুন (fm_live_..., AIza..., sk-or-v1-..., gsk_..., sk-...)"
                 showLabel={copy.settings.showKeyLabel}
                 hideLabel={copy.settings.hideKeyLabel}
               />
@@ -894,7 +926,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ) : (
                   <>
                     <KeyRound className="w-4 h-4 text-[#06140F]" />
-                    <span>Save & Auto-Connect</span>
+                    <span>সেভ করে সংযোগ করুন</span>
                   </>
                 )}
               </button>
@@ -920,6 +952,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
           </form>
+
+          {/* Fix 1: সার্ভার চালু আছে কিনা পরীক্ষা (/api/health) */}
+          <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-3.5 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void handleCheckServerHealth()}
+              disabled={serverHealth.checking}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 rounded-xl bg-[#102A21] hover:bg-[#15362B] border border-emerald-500/25 text-xs text-emerald-300 font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {serverHealth.checking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              সার্ভার চালু আছে কিনা পরীক্ষা
+            </button>
+            {serverHealth.message && (
+              <>
+                <span
+                  className={`text-xs break-all flex-1 min-w-[200px] ${
+                    serverHealth.ok === true
+                      ? 'text-emerald-300'
+                      : serverHealth.ok === false
+                        ? 'text-red-300'
+                        : 'text-[#FDE68A]'
+                  }`}
+                >
+                  {serverHealth.message}
+                </span>
+                {serverHealth.ok === false && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(serverHealth.message).catch(() => undefined);
+                    }}
+                    className="min-h-[36px] px-3 rounded-lg bg-[#06140F] border border-emerald-500/25 text-xs text-[#93B8AA] cursor-pointer"
+                  >
+                    ত্রুটি কপি করুন
+                  </button>
+                )}
+              </>
+            )}
+          </div>
 
           {/* Primary Routing & Automatic Failover Bar */}
           <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-4 flex flex-wrap items-end justify-between gap-4">
@@ -1247,7 +1318,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   : 'bg-[#102A21] border-emerald-500/20 text-[#93B8AA]'
                               }`}
                             >
-                              {isAgentReady ? 'Primary · Active' : 'Primary · Unverified'}
+                              {isAgentReady ? 'সক্রিয় · প্রধান' : 'প্রধান · যাচাই হয়নি'}
                             </span>
                           )}
                         </div>
@@ -1279,7 +1350,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#15362B] border border-emerald-500/25 text-xs text-emerald-300 cursor-pointer whitespace-nowrap"
                         >
                           {testingId === p.id && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          {testingId === p.id ? 'সংযোগ যাচাই হচ্ছে...' : 'Verify Connection'}
+                          {testingId === p.id ? 'সংযোগ যাচাই হচ্ছে...' : 'সংযোগ যাচাই করুন'}
                         </button>
                         <button
                           type="button"
@@ -1424,7 +1495,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </div>
                           {p.isServerManaged && p.serverKeyConfigured && p.keyPool.length === 0 && (
                             <span className="text-[11px] text-emerald-400">
-                              Server environment Gemini key active (or enter your own key below)
+                              সার্ভারের Gemini কী চালু আছে (অথবা নিচে নিজের কী দিন)
                             </span>
                           )}
                         </div>
@@ -1435,7 +1506,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#06140F] border border-emerald-500/10"
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="font-mono-tabular text-[#ECFDF5] truncate">
+                              <div className="font-mono-tabular text-[#ECFDF5] break-words">
                                 {k.label}: {k.maskedKey} ·{' '}
                                 <span
                                   className={
@@ -1447,14 +1518,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   }
                                 >
                                   {k.status === 'active'
-                                    ? 'verified & ready'
+                                    ? 'যাচাই হয়েছে ও প্রস্তুত'
                                     : k.status === 'unverified'
-                                      ? 'saved (unverified)'
+                                      ? 'সেভ হয়েছে (যাচাই হয়নি)'
                                       : k.status}
                                 </span>
                               </div>
                               {k.lastError && (
-                                <div className="text-[11px] text-red-300 truncate mt-0.5">
+                                <div className="text-[11px] text-red-300 break-words mt-0.5">
                                   {k.lastError}
                                 </div>
                               )}
@@ -1485,7 +1556,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 void addProviderKey(p.id);
                               }
                             }}
-                            placeholder={`Enter ${p.name} API Key`}
+                            placeholder={`${p.name} API কী দিন`}
                             showLabel={copy.settings.showKeyLabel}
                             hideLabel={copy.settings.hideKeyLabel}
                           />
@@ -1503,7 +1574,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             ) : (
                               <>
                                 <KeyRound className="w-3.5 h-3.5 text-[#06140F]" />
-                                <span>Save & Auto-Connect</span>
+                                <span>সেভ করে সংযোগ করুন</span>
                               </>
                             )}
                           </button>
@@ -1601,7 +1672,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>সংযোগ যাচাই হচ্ছে...</span>
                   </>
                 ) : (
-                  <span>Save & Auto-Connect</span>
+                  <span>সেভ করে সংযোগ করুন</span>
                 )}
               </button>
               <button
@@ -1680,7 +1751,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>সংযোগ যাচাই হচ্ছে...</span>
                   </>
                 ) : (
-                  <span>Save & Auto-Connect</span>
+                  <span>সেভ করে সংযোগ করুন</span>
                 )}
               </button>
               <button
@@ -1783,6 +1854,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {hasVerifiedAdmin && licenseSubView === 'admin' ? (
             <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5">
+              <RouteBoundary>
               <AdminLicensePanel
                 lang={lang}
                 keyScope={licenseState.keyScope}
@@ -1792,6 +1864,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   if (!next) setLicenseSubView('user');
                 }}
               />
+              </RouteBoundary>
             </div>
           ) : (
             <div className="space-y-4">

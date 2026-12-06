@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import { CopyBtn, PasteBtn } from './CopyPasteButtons';
 
 interface SecretInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
   label?: string;
@@ -62,6 +63,15 @@ export const SecretInput: React.FC<SecretInputProps> = ({
         >
           {revealed ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>
+      </div>
+      {/* Fix 7: API কী-তে পেস্ট/কপি + দেখান/লুকান — ফোনে clipboard প্রায়ই ব্যর্থ হয় বলে নেটিভ প্লাগইন ব্যবহার হয়। */}
+      <div className="mt-2 flex items-center gap-2">
+        <PasteBtn
+          onText={(text) => {
+            onValueChange?.(text);
+          }}
+        />
+        <CopyBtn value={typeof rest.value === 'string' ? rest.value : ''} />
       </div>
     </div>
   );

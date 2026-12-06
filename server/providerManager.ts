@@ -206,6 +206,7 @@ export function extractAgentErrorDiagnostics(
     errorCategory,
     ...(httpStatus ? { httpStatus } : {}),
     message: rawMessage || 'Agent execution failed.',
+    hintBn: hintBnForErrorClass(errorCategory),
     failoverAttempted: false,
     compatibleProviderAvailable: false,
     compatibleProvidersCount: 0,
@@ -256,6 +257,18 @@ export function validateExternalHttpsUrl(rawUrl: string): URL {
 export function classifyHttpError(status: number, message: string): ErrorClassification {
   const lower = message.toLowerCase();
   if (status === 429) return '429_rate_limit';
+  // Fix 9: "Permission denied" (403 / PERMISSION_DENIED) আলাদা শ্রেণি — এটা
+  // কী ভুল নয়, API/প্রজেক্ট/মডেলের অনুমতির সমস্যা।
+  if (
+    lower.includes('permission_denied') ||
+    lower.includes('permission denied') ||
+    lower.includes('permissiondenied') ||
+    lower.includes('api not enabled') ||
+    lower.includes('does not have permission') ||
+    lower.includes('service account does not have')
+  ) {
+    return 'permission_denied';
+  }
   if (status === 401 || status === 403) {
     if (
       status === 403 &&
@@ -444,11 +457,14 @@ export function formatHumanReadableConnectError(
   rawMessage: string,
 ): string {
   const cleaned = redactSecretsFromText(rawMessage).trim();
+  if (errClass === 'permission_denied') {
+    return `${providerName} AI-র অনুমতি নেই (403)। API কী/প্রজেক্ট/মডেলের অনুমতি দেখুন — ${cleaned}`;
+  }
   if (errClass === '401_403_auth') {
     return `${providerName} API Key সঠিক নয় বা অনুমোদিত নয় (Invalid API Key / HTTP 401-403) — ${cleaned}`;
   }
   if (errClass === '429_rate_limit') {
-    return `${providerName} রেট লিমিট অতিক্রম করেছে (Rate limit exceeded / HTTP 429) — ${cleaned}`;
+    return `${providerName} রেট লিমিট অতিক্রম করেছে — অনুরোধ বেশি, এক মিনিট পরে চেষ্টা করুন (HTTP 429) — ${cleaned}`;
   }
   if (errClass === '402_quota') {
     return `${providerName} কোটা বা ব্যালেন্স শেষ হয়েছে (Quota / Billing exceeded / HTTP 402) — ${cleaned}`;
@@ -466,6 +482,36 @@ export function formatHumanReadableConnectError(
     return `${providerName} সার্ভার সাময়িকভাবে ডাউন আছে (Provider server error 5xx) — ${cleaned}`;
   }
   return `${providerName} সার্ভারে সংযোগ করা যায়নি (Network / Provider unreachable) — ${cleaned}`;
+}
+
+/** Fix 9: এরর শ্রেণি অনুযায়ী বাংলায় করণীয় — সার্ভার এরর বডির hintBn। */
+export function hintBnForErrorClass(errClass: ErrorClassification): string {
+  switch (errClass) {
+    case 'permission_denied':
+      return 'AI-র অনুমতি নেই (403)। API কী/প্রজেক্ট/মডেলের অনুমতি দেখুন — Google Cloud-এ Generative Language API চালু আছে কিনা ও কী-র restriction দেখুন।';
+    case '429_rate_limit':
+      return 'অনুরোধ বেশি, এক মিনিট পরে চেষ্টা করুন।';
+    case '401_403_auth':
+      return 'API কী যাচাই করুন — সেটিংসে গিয়ে সঠিক কী দিয়ে আবার সংযোগ যাচাই করুন।';
+    case '402_quota':
+      return 'কোটা/ব্যালেন্স শেষ — প্রোভাইডারের বিলিং বা ফ্রি কোটা দেখুন।';
+    case 'model_unavailable':
+      return 'মডেলটি এই অ্যাকাউন্টে উপলব্ধ নয় — অন্য মডেল বাছুন।';
+    case 'no_active_provider':
+    case 'no_compatible_provider':
+      return 'সেটিংসে গিয়ে প্রোভাইডারের API কী দিন ও সংযোগ যাচাই করুন।';
+    case 'invalid_json':
+      return 'এজেন্টের উত্তর কেটে গেছে — আবার চেষ্টা করুন, প্রয়োজনে ছোট টপিক দিন।';
+    case 'timeout':
+      return 'সার্ভার দেরি করছে — একটু পরে আবার চেষ্টা করুন।';
+    case '5xx_server':
+      return 'প্রোভাইডারের সার্ভার সাময়িক সমস্যায় আছে — একটু পরে আবার চেষ্টা করুন।';
+    case 'invalid_request':
+      return 'অনুরোধটি গ্রহণ হয়নি — টপিক/সেটিংস দেখে আবার চেষ্টা করুন।';
+    case 'network':
+    default:
+      return 'সার্ভারে সংযোগ হচ্ছে না — নেট ও সার্ভার চালু আছে কিনা দেখুন।';
+  }
 }
 
 export function isNonGenerationModelId(modelId: string): boolean {
@@ -846,7 +892,7 @@ async function callSingleProvider(
             target.lastUsedAt = new Date().toISOString();
             target.lastError = redactSecretsFromText(lastErr.message);
             if (errClass === '429_rate_limit') target.status = 'rate_limited';
-            else if (errClass === '401_403_auth') target.status = 'auth_error';
+            else if (errClass === '401_403_auth' || errClass === 'permission_denied') target.status = 'auth_error';
             else if (errClass === '402_quota') target.status = 'quota_exceeded';
             saveStore(store);
           }
@@ -1060,7 +1106,7 @@ async function callSingleProvider(
           target.lastUsedAt = new Date().toISOString();
           target.lastError = redactSecretsFromText(lastErr.message);
           if (errClass === '429_rate_limit') target.status = 'rate_limited';
-          else if (errClass === '401_403_auth') target.status = 'auth_error';
+          else if (errClass === '401_403_auth' || errClass === 'permission_denied') target.status = 'auth_error';
           else if (errClass === '402_quota') target.status = 'quota_exceeded';
           saveStore(store);
         }
@@ -1263,8 +1309,8 @@ export function getCentralAgentReadiness(): AgentReadinessSnapshot {
       compatibleProvidersCount: 0,
       reason:
         unverifiedCount > 0
-          ? 'API key is saved on the server, but connection has not been verified yet. Click Verify Connection in Provider Manager.'
-          : 'No ACTIVE & verified compatible provider is available in Provider Manager.',
+          ? 'API কী সার্ভারে সেভ আছে, কিন্তু সংযোগ এখনো যাচাই হয়নি। প্রোভাইডার ম্যানেজারে গিয়ে সংযোগ যাচাই করুন।'
+          : 'প্রোভাইডার ম্যানেজারে কোনো সক্রিয় ও যাচাইকৃত প্রোভাইডার নেই।',
     };
   });
 
@@ -1597,7 +1643,7 @@ export async function discoverProviderModelsDetailed(
   if (!activeKey) {
     throw Object.assign(
       new Error(
-        `আগে ${provider.name}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন (No API key saved for ${provider.name} yet).`,
+        `আগে ${provider.name}-এর API key বক্সে আপনার Key পেস্ট করে সেভ করে সংযোগ করুন চাপুন (${provider.name}-এর জন্য এখনো কোনো API key সেভ হয়নি)।`,
       ),
       { statusCode: 400 },
     );
@@ -1760,7 +1806,7 @@ export async function connectAndVerifyProviderKey(params: {
     keySaved = isProviderReadyWithCredentials(provider);
     if (!keySaved) {
       throw new Error(
-        `আগে ${provider.name}-এর API key বক্সে আপনার Key পেস্ট করে Save & Auto-Connect চাপুন (No API key saved for ${provider.name} yet).`,
+        `আগে ${provider.name}-এর API key বক্সে আপনার Key পেস্ট করে সেভ করে সংযোগ করুন চাপুন (${provider.name}-এর জন্য এখনো কোনো API key সেভ হয়নি)।`,
       );
     }
   }

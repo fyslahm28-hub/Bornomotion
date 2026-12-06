@@ -28,6 +28,7 @@ import {
   openPlayStoreForUpdate,
   pauseUpdateDownload,
   refreshInstallPermissionOnResume,
+  snoozeUpdateForToday,
   startOrResumeUpdateDownload,
   type ClientUpdateState,
 } from '../utils/updateClient';
@@ -36,9 +37,11 @@ import { isNativeAndroid } from '../utils/androidBridge';
 interface UpdateModalProps {
   lang: UILanguage;
   updateState: ClientUpdateState;
+  /** Fix 4: এডিটর/প্রিভিউ চলাকালীন পূর্ণ মোডাল নয় — ছোট bottom sheet। */
+  variant?: 'dialog' | 'sheet';
 }
 
-export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) => {
+export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState, variant = 'dialog' }) => {
   const copy = t(lang);
   const { manifest, checkResult, modalOpen, progress, verification, environment, lastErrorCode } = updateState;
 
@@ -88,6 +91,95 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) =
   };
 
   const errorText = resolveErrorText();
+
+  const handleLater = () => {
+    // Fix 4: "পরে" চাপলে আজকের দিনের জন্য এই ভার্সন snooze হয়।
+    if (manifest) snoozeUpdateForToday(manifest.versionCode);
+    closeOrMinimizeUpdateModal(false);
+  };
+
+  // Fix 4: এডিটর/প্রিভিউ চলাকালীন ছোট bottom sheet — কাজে বাধা দেবে না।
+  if (variant === 'sheet') {
+    return (
+      <div className="fixed bottom-20 md:bottom-6 inset-x-3 sm:inset-x-auto sm:end-4 sm:w-[380px] z-40 rounded-2xl bg-[#0B1F18]/97 border border-emerald-500/30 shadow-2xl p-4 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[#ECFDF5]">
+              {isMandatory ? copy.updates.mandatoryTitle : copy.updates.dialogTitle} · v{manifest.versionName} ({manifest.versionCode})
+            </div>
+            <div className="text-[11px] text-[#93B8AA] mt-0.5">
+              {status === 'downloading' || status === 'paused' || status === 'verifying'
+                ? `${copy.updates.backgroundDownloading} ${progress.percent}%`
+                : status === 'ready_to_install' || status === 'installing'
+                  ? copy.updates.readyToInstall
+                  : status === 'error'
+                    ? (errorText ?? copy.updates.errorDownloadFailed)
+                    : `${formatBytes(manifest.apkSizeBytes)} · ${new Date(manifest.releaseDate).toLocaleDateString()}`}
+            </div>
+          </div>
+          {!isMandatory && (
+            <button
+              type="button"
+              onClick={handleLater}
+              aria-label={copy.common.close}
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-[#93B8AA] hover:text-[#ECFDF5] hover:bg-[#102A21] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+        {(status === 'downloading' || status === 'paused' || status === 'verifying') && (
+          <div className="h-2 w-full rounded-full bg-[#102A21] overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-emerald-500 to-[#E5B84B] transition-all duration-200"
+              style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
+            />
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {(status === 'available' || status === 'up_to_date' || status === 'idle' || status === 'error') && (
+            <button
+              type="button"
+              onClick={() => void startOrResumeUpdateDownload(progress.downloadedBytes > 0)}
+              className="min-h-[38px] flex-1 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-emerald-500 text-[#04120C] font-bold text-xs cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{status === 'error' ? copy.updates.retryBtn : copy.updates.downloadNow}</span>
+            </button>
+          )}
+          {status === 'downloading' && (
+            <button
+              type="button"
+              onClick={() => void pauseUpdateDownload()}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#102A21] border border-emerald-500/25 text-[#E5B84B] font-semibold text-xs cursor-pointer"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              <span>{copy.updates.pauseBtn}</span>
+            </button>
+          )}
+          {(status === 'ready_to_install' || status === 'installing') && (
+            <button
+              type="button"
+              onClick={() => void installUpdateNow()}
+              className="min-h-[38px] flex-1 inline-flex items-center justify-center gap-1.5 px-4 rounded-xl bg-[#E5B84B] text-[#06140F] font-bold text-xs cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{copy.updates.installNow}</span>
+            </button>
+          )}
+          {!isMandatory && (
+            <button
+              type="button"
+              onClick={handleLater}
+              className="min-h-[38px] px-3.5 rounded-xl bg-[#06140F] border border-emerald-500/20 text-[#93B8AA] hover:text-[#ECFDF5] text-xs cursor-pointer"
+            >
+              {copy.updates.laterBtn}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -406,7 +498,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ lang, updateState }) =
           {!isMandatory && status !== 'downloading' && (
             <button
               type="button"
-              onClick={() => closeOrMinimizeUpdateModal(false)}
+              onClick={handleLater}
               className="min-h-[40px] px-3.5 rounded-xl bg-[#06140F] border border-emerald-500/20 text-[#93B8AA] hover:text-[#ECFDF5] text-xs cursor-pointer"
             >
               {copy.updates.laterBtn}

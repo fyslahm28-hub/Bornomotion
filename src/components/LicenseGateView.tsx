@@ -31,6 +31,7 @@ import {
 import { getAppCheckHeaders, getLastAppCheckDiagnostic } from '../firebaseAppCheck';
 import { BrandLogo } from './BrandLogo';
 import { LanguageSelector } from './ui/LanguageSelector';
+import { PasteBtn } from './ui/CopyPasteButtons';
 
 interface LicenseGateViewProps {
   lang: UILanguage;
@@ -299,6 +300,15 @@ export const LicenseGateView: React.FC<LicenseGateViewProps> = ({
                   spellCheck={false}
                   placeholder={copy.license.placeholder}
                   className="w-full min-h-[46px] rounded-xl bg-[#06140F] border border-emerald-500/25 focus:border-[#E5B84B] focus:outline-none ps-10 pe-4 text-sm font-mono-tabular uppercase text-[#ECFDF5] tracking-wider placeholder:text-[#63887A]"
+                />
+              </div>
+              {/* Fix 7: লাইসেন্স কী-তে পেস্ট বোতাম */}
+              <div className="mt-2 flex items-center gap-2">
+                <PasteBtn
+                  onText={(text) => {
+                    const normalized = normalizeLicenseKeyInput(text);
+                    setLicenseKey(normalized || text);
+                  }}
                 />
               </div>
             </div>

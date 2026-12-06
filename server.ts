@@ -96,6 +96,7 @@ import {
   createDraftRelease,
   deleteUnpublishedRelease,
   disableRelease,
+  getExternalApkProxyInfo,
   getHostedApkStreamInfo,
   getPublicUpdateCheck,
   inspectApkBuffer,
@@ -1377,6 +1378,7 @@ async function startServer() {
         ok: false,
         status: 'TASK_FAILED',
         error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
         diagnostics,
       });
     }
@@ -1393,6 +1395,7 @@ async function startServer() {
         ok: false,
         status: 'TASK_FAILED',
         error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
         diagnostics,
       });
     }
@@ -1484,6 +1487,7 @@ async function startServer() {
         ok: false,
         status: 'TASK_FAILED',
         error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
         diagnostics,
       });
     }
@@ -1569,6 +1573,7 @@ async function startServer() {
         ok: false,
         status: 'TASK_FAILED',
         error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
         diagnostics,
       });
     }
@@ -1585,6 +1590,7 @@ async function startServer() {
         ok: false,
         status: 'TASK_FAILED',
         error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
         diagnostics,
       });
     }
@@ -2146,7 +2152,21 @@ async function startServer() {
   app.get('/api/updates/apk/:releaseId', async (req, res) => {
     try {
       const claims = await verifyAdminRequestAuth(req.headers.authorization);
-      const info = getHostedApkStreamInfo(req.params.releaseId, Boolean(claims));
+      let info: ReturnType<typeof getHostedApkStreamInfo>;
+      try {
+        info = getHostedApkStreamInfo(req.params.releaseId, Boolean(claims));
+      } catch (hostedErr) {
+        // Fix 4 (ফলো-আপ): হোস্ট করা APK ফাইল সার্ভার ডিস্কে নেই (Render ফ্রি ডিস্ক
+        // ephemeral; CI শুধু GitHub রিলিজ বানায়, বাইনারি আপলোড করে না) — তখন
+        // GitHub রিলিজের বাইরের URL-এ রিডাইরেক্ট করি, 404 দেওয়ার বদলে।
+        // ফোনে নেটিভ ডাউনলোডার রিডাইরেক্ট মেনে নেয় (CORS নেই)।
+        try {
+          const external = getExternalApkProxyInfo(req.params.releaseId, Boolean(claims));
+          return res.redirect(302, external.url);
+        } catch {
+          throw hostedErr;
+        }
+      }
 
       res.setHeader('Content-Type', 'application/vnd.android.package-archive');
       res.setHeader('Content-Disposition', `attachment; filename="${info.fileName}"`);

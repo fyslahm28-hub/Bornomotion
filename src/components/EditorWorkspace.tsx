@@ -17,6 +17,7 @@ import {
   Music,
   Palette,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -100,6 +101,9 @@ import {
   uploadBlobInChunks,
 } from '../utils/androidBridge';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { CopyBtn, PasteBtn } from './ui/CopyPasteButtons';
+import { copyText } from '../utils/clip';
+import { PreviewEditOverlay } from './PreviewEditOverlay';
 import { ProviderSelector } from './ui/ProviderSelector';
 import { AgentErrorBanner } from './ui/AgentErrorBanner';
 
@@ -167,6 +171,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   // Preview & Playback states
   const [playing, setPlaying] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
+  // Fix 6: প্রিভিউ এডিট মোড — চালু হলে প্লেব্যাক থামে।
+  const [editMode, setEditMode] = useState(false);
   const [sandboxBundle, setSandboxBundle] = useState<BundledPreviewResult | null>(initialBundle || null);
   const [sandboxError, setSandboxError] = useState<string | null>(null);
   const [zoomScale, setZoomScale] = useState<'fit' | '75' | '100'>('fit');
@@ -202,6 +208,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     report: RenderVerificationReport;
   } | null>(null);
   const [copiedSrt, setCopiedSrt] = useState(false);
+  // Fix 5: এক্সপোর্ট বাতিলের ফ্ল্যাগ + পাথ কপির অবস্থা।
+  const exportCancelRef = useRef(false);
+  const [copiedPath, setCopiedPath] = useState(false);
+
+  const handleCancelExport = () => {
+    exportCancelRef.current = true;
+    setExportStage('বাতিল করা হচ্ছে...');
+  };
 
   // AI Agent Panel states
   const [agentPrompt, setAgentPrompt] = useState('');
@@ -237,6 +251,17 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     const endDur = project.visual.endCardEnabled ? project.visual.endCardDurationSec || 2 : 0;
     return Math.max(2, scenesDur + endDur);
   }, [isCodeRuntime, project.scenes, project.visual, sandboxBundle]);
+
+  // Fix 6: এডিট ওভারলে কোন দৃশ্যটা দেখাবে — currentTime থেকে।
+  const activeSceneIndex = useMemo(() => {
+    if (isCodeRuntime || project.scenes.length === 0) return 0;
+    let acc = 0;
+    for (let i = 0; i < project.scenes.length; i++) {
+      acc += Math.max(1, project.scenes[i].durationSec);
+      if (currentTime < acc) return i;
+    }
+    return project.scenes.length - 1;
+  }, [currentTime, isCodeRuntime, project.scenes]);
 
   // Sync logo image ref
   useEffect(() => {
@@ -683,7 +708,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         setSandboxError(null);
       }
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Repair failed.';
+      const errMsg = err instanceof Error ? err.message : 'মেরামত ব্যর্থ হয়েছে।';
       setSandboxError((prev) =>
         prev && !prev.includes(errMsg) ? `${prev}\n\n[AI Repair]: ${errMsg}` : errMsg,
       );
@@ -693,6 +718,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   };
 
   const handleExportVideo = async () => {
+    exportCancelRef.current = false;
     setExporting(true);
     setExportProgress(0);
     setExportStage(copy.editor.renderingPct);
@@ -711,6 +737,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
         // Transcode captured scene stream to universal H.264/AAC MP4 on backend FFmpeg
         try {
+          // Fix 5: আপলোডের আগে সার্ভার জাগানো (/api/health) — ফ্রি সার্ভার ঘুমিয়ে থাকলে আপলোড ব্যর্থ হতো।
+          setExportStage('সার্ভার জাগানো হচ্ছে...');
+          try {
+            await fetchWithRetry(resolveApiUrl('/api/health'), { cache: 'no-store' }, 2);
+          } catch {
+            // সার্ভার না জাগলেও চেষ্টা চালিয়ে যাও — ট্রান্সকোড ব্যর্থ হলে WebM ফলব্যাক আছে।
+          }
+          if (exportCancelRef.current) return;
           setExportStage(copy.mobile.mp4EncodingStage);
           const uploadId = await uploadBlobInChunks({
             blob: res.blob,
@@ -739,6 +773,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             const jobId = startData.job?.jobId as string | undefined;
             if (jobId) {
               for (let poll = 0; poll < 90; poll++) {
+                if (exportCancelRef.current) return;
                 await new Promise((r) => setTimeout(r, 700));
                 const pollRes = await fetch(resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`));
                 if (!pollRes.ok) break;
@@ -767,6 +802,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             }
           }
         } catch (mp4Err) {
+          if (exportCancelRef.current) return;
           logClientDiagnostic(
             'warn',
             'export.mp4_fallback',
@@ -774,6 +810,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           );
         }
 
+        if (exportCancelRef.current) return;
         setExportProgress(100);
         const url = URL.createObjectURL(finalBlob);
         let savedPath: string | undefined;
@@ -833,6 +870,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       logClientDiagnostic('error', 'export.video', msg);
       setSandboxError(msg);
     } finally {
+      if (exportCancelRef.current) setExportProgress(0);
       setExportStage(null);
       await setKeepScreenOn(false);
       setExporting(false);
@@ -1165,6 +1203,16 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       className="w-full h-full block"
                     />
                   )}
+                  {/* Fix 6: প্রিভিউ এডিট ওভারলে — ক্যানভাসের উপরে */}
+                  {editMode && !isCodeRuntime && (
+                    <PreviewEditOverlay
+                      project={project}
+                      sceneIndex={activeSceneIndex}
+                      onChange={(next) => setProject(next)}
+                      onCommit={(next) => void persistProject(next)}
+                      onClose={() => setEditMode(false)}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -1208,6 +1256,24 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       <RotateCcw className="w-3.5 h-3.5" />
                       {copy.editor.restart}
                     </button>
+                    {/* Fix 6: প্রিভিউ এডিট মোড — Play-এর পাশে ছোট এডিট বোতাম */}
+                    {!isCodeRuntime && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!editMode && playing) syncPlayStateToAudioAndSandbox(false);
+                          setEditMode((v) => !v);
+                        }}
+                        className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl text-xs cursor-pointer ${
+                          editMode
+                            ? 'bg-[#E5B84B] text-[#06140F] font-semibold'
+                            : 'bg-[#102A21] hover:bg-[#16382C] text-[#ECFDF5]'
+                        }`}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        {editMode ? 'এডিট বন্ধ করুন' : '✎ এডিট'}
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -1285,6 +1351,30 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       : copy.mobile.exportMp4Btn}
                 </button>
 
+                {/* Fix 5: এক্সপোর্ট চলাকালীন প্রোগ্রেস বার + বাতিল বোতাম */}
+                {exporting && (
+                  <div className="space-y-2">
+                    <div className="h-2 w-full rounded-full bg-[#102A21] overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-[#E5B84B] transition-all duration-200"
+                        style={{ width: `${Math.min(100, Math.max(0, exportProgress))}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#93B8AA]">
+                        {exportStage || copy.editor.renderingPct} · {exportProgress}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCancelExport}
+                        className="min-h-[36px] px-3.5 rounded-lg bg-red-950/60 border border-red-500/30 text-red-300 text-xs font-semibold cursor-pointer"
+                      >
+                        বাতিল করুন
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {exportResult && (
                   <div className="rounded-xl bg-[#06140F] border border-emerald-500/25 p-3.5 space-y-2.5 text-xs">
                     <div className="font-semibold text-emerald-300">
@@ -1293,6 +1383,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                     <div className="text-[#93B8AA] font-mono-tabular">
                       {(exportResult.report.fileSizeBytes / 1024).toFixed(1)} KB · {exportResult.report.durationSec.toFixed(1)}s
                     </div>
+                    {/* Fix 5: WebM না MP4 — বাংলায় পরিষ্কার নোটিশ */}
+                    {exportResult.report.mimeType === 'video/mp4' ? (
+                      <p className="text-emerald-300">MP4 হিসেবে সেভ হয়েছে — সাউন্ডসহ।</p>
+                    ) : exportResult.report.mimeType.startsWith('video/') ? (
+                      <p className="text-[#FDE68A]">
+                        WebM হিসেবে সেভ হয়েছে — সার্ভার MP4 বানাতে পারেনি, তাই WebM দেওয়া হয়েছে।
+                      </p>
+                    ) : null}
                     {exportResult.report.mimeType.startsWith('video/') && (
                       <video
                         controls
@@ -1302,8 +1400,24 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       />
                     )}
                     {exportResult.savedPath && (
-                      <div className="text-[11px] font-mono-tabular text-emerald-400">
-                        {copy.mobile.savedToDevice}: {exportResult.savedPath}
+                      <div className="flex items-start gap-2">
+                        <div className="text-[11px] font-mono-tabular text-emerald-400 break-all flex-1">
+                          {copy.mobile.savedToDevice}: {exportResult.savedPath}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void copyText(exportResult.savedPath || '').then((ok) => {
+                              if (ok) {
+                                setCopiedPath(true);
+                                window.setTimeout(() => setCopiedPath(false), 1500);
+                              }
+                            });
+                          }}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[#102A21] border border-emerald-500/25 text-[11px] text-[#ECFDF5] cursor-pointer shrink-0"
+                        >
+                          {copiedPath ? 'কপি হয়েছে' : 'পাথ কপি করুন'}
+                        </button>
                       </div>
                     )}
                     <button
@@ -1396,6 +1510,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 />
               </div>
 
+              {/* Fix 7: এজেন্ট প্রম্পটে কপি/পেস্ট */}
+              <div className="flex items-center gap-2">
+                <PasteBtn onText={(text) => setAgentPrompt(text)} />
+                <CopyBtn value={agentPrompt} />
+              </div>
               <textarea
                 value={agentPrompt}
                 onChange={(e) => setAgentPrompt(e.target.value)}
@@ -1648,6 +1767,17 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                         }}
                         className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 p-2.5 text-xs text-[#ECFDF5]"
                       />
+                      {/* Fix 7: দৃশ্যের লেখায় কপি/পেস্ট */}
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <PasteBtn
+                          onText={(text) => {
+                            const next = [...project.scenes];
+                            next[idx] = { ...sc, onScreenText: text };
+                            setProject({ ...project, scenes: next });
+                          }}
+                        />
+                        <CopyBtn value={sc.onScreenText} />
+                      </div>
                     </div>
                     <div>
                       <label className="block text-[11px] text-[#93B8AA] mb-1">{copy.editor.narrationSubtitle}</label>
@@ -2363,13 +2493,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => navigator.clipboard.writeText(jsonText)}
-                  className="min-h-[36px] px-3 rounded-lg bg-[#102A21] text-xs text-[#ECFDF5] cursor-pointer"
-                >
-                  {copy.editor.copyJson}
-                </button>
+                {/* Fix 7: JSON ট্যাবে কপি/পেস্ট */}
+                <CopyBtn value={jsonText} label={copy.editor.copyJson} />
+                <PasteBtn
+                  label="পেস্ট"
+                  onText={(text) => {
+                    setJsonText(text);
+                    setJsonStatus({ ok: true, msg: 'পেস্ট হয়েছে — প্রয়োগ করুন' });
+                  }}
+                />
                 <button
                   type="button"
                   onClick={() => {

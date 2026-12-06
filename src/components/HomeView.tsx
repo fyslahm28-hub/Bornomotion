@@ -21,6 +21,7 @@ interface HomeViewProps {
   lang: UILanguage;
   projects: BornoProject[];
   templates: ProjectTemplate[];
+  loading?: boolean;
   onQuickCodeImport: (rawCode: string) => Promise<void>;
   onNavigateCreate: (mode: 'code' | 'prompt') => void;
   onNavigateProjects: () => void;
@@ -32,6 +33,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   lang,
   projects,
   templates,
+  loading,
   onQuickCodeImport,
   onNavigateCreate,
   onNavigateProjects,
@@ -55,7 +57,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       await onQuickCodeImport(quickCode);
       setQuickCode('');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Code import failed.');
+      setErrorMsg(err instanceof Error ? err.message : 'কোড ইমপোর্ট ব্যর্থ হয়েছে।');
     } finally {
       setImporting(false);
     }
@@ -167,7 +169,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        {recent.length === 0 ? (
+        {loading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 space-y-3 animate-pulse"
+              >
+                <div className="h-4 w-3/4 rounded bg-[#102A21]" />
+                <div className="h-3 w-1/2 rounded bg-[#102A21]" />
+              </div>
+            ))}
+          </div>
+        ) : recent.length === 0 ? (
           <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-8 text-center">
             <FolderOpen className="w-8 h-8 text-[#63887A] mx-auto mb-2" />
             <p className="text-sm text-[#93B8AA]">{copy.home.emptyProjects}</p>

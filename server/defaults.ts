@@ -8,7 +8,7 @@ import type {
 export const DEFAULT_PROVIDERS: ProviderConfig[] = [
   {
     id: 'gemini-server',
-    name: 'Gemini (Server-Managed)',
+    name: 'Gemini (সার্ভার-নিয়ন্ত্রিত)',
     protocol: 'gemini-native',
     baseUrl: 'https://generativelanguage.googleapis.com',
     docsUrl: 'https://ai.google.dev/gemini-api/docs',

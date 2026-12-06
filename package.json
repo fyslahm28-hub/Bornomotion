@@ -16,6 +16,7 @@
     "@capacitor/android": "7",
     "@capacitor/app": "7",
     "@capacitor/cli": "7",
+    "@capacitor/clipboard": "^7.0.4",
     "@capacitor/core": "7",
     "@capacitor/filesystem": "7",
     "@capacitor/keyboard": "7",

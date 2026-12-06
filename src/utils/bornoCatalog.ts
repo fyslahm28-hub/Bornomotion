@@ -639,50 +639,68 @@ const DEFAULT_ELEMENT_POSITIONS: Array<{ x: number; y: number }> = [
  * Normalizes a single scene object from any BornoMotion JSON schema variant, preserving all
  * Bengali text, timing, camera, transition, elements, effects/fx, textAnimation, captionAnimation, and sfx/audioCue/soundEffect.
  */
+/**
+ * Fix 2: টেক্সট ফিল্ডে স্ট্রিংয়ের বদলে অবজেক্ট ({text: "..."}) এলে
+ * String() "[object Object]" বানাত — এখন ভেতরের লেখাটা বের করা হয়।
+ */
+function textFromValue(v: unknown): string | undefined {
+  if (typeof v === 'string') return v;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    for (const k of ['text', 'value', 'content', 'label']) {
+      if (typeof o[k] === 'string') return o[k];
+    }
+  }
+  return undefined;
+}
+
 export function normalizeImportedSceneItem(scRaw: Record<string, any>, idx: number) {
   const sc = scRaw && typeof scRaw === 'object' ? scRaw : {};
+  // Fix 2: start/end (সেকেন্ড) থাকলে সেখান থেকে দৈর্ঘ্য নাও।
+  const startEndDuration =
+    typeof sc.start === 'number' && typeof sc.end === 'number' && sc.end > sc.start
+      ? sc.end - sc.start
+      : undefined;
   const durationSec = Math.max(
     1,
-    Number(sc.durationSec ?? sc.duration_sec ?? sc.duration ?? sc.seconds ?? 4) || 4,
+    Number(startEndDuration ?? sc.durationSec ?? sc.duration_sec ?? sc.duration ?? sc.seconds ?? 4) || 4,
   );
   const title =
     String(sc.title ?? sc.scene_title ?? sc.name ?? `দৃশ্য ${idx + 1}`).trim() ||
     `দৃশ্য ${idx + 1}`;
   const rawOnScreen =
-    sc.onScreenText ??
-    sc.on_screen_text ??
-    sc.display_text ??
-    sc.text ??
-    sc.heading ??
-    sc.headline ??
+    textFromValue(sc.onScreenText) ??
+    textFromValue(sc.on_screen_text) ??
+    textFromValue(sc.display_text) ??
+    textFromValue(sc.text) ??
+    textFromValue(sc.heading) ??
+    textFromValue(sc.headline) ??
     (typeof sc.content === 'string' ? sc.content : undefined) ??
     title;
-  const onScreenText = String(rawOnScreen);
-  const narration = String(
-    sc.narration ??
-      sc.narration_text ??
-      sc.voiceover ??
-      sc.voiceover_text ??
-      sc.voice_text ??
-      sc.script ??
-      sc.subtitleText ??
-      sc.subtitle_text ??
-      sc.subtitle ??
-      sc.caption ??
-      '',
-  );
-  const subtitleText = String(
-    sc.subtitleText ??
-      sc.subtitle_text ??
-      sc.subtitle ??
-      sc.caption ??
-      sc.caption_text ??
-      sc.narration ??
-      sc.narration_text ??
-      sc.voiceover ??
-      sc.voiceover_text ??
-      '',
-  );
+  const onScreenText = rawOnScreen;
+  const narration =
+    textFromValue(sc.narration) ??
+    textFromValue(sc.narration_text) ??
+    textFromValue(sc.voiceover) ??
+    textFromValue(sc.voiceover_text) ??
+    textFromValue(sc.voice_text) ??
+    textFromValue(sc.script) ??
+    textFromValue(sc.subtitleText) ??
+    textFromValue(sc.subtitle_text) ??
+    textFromValue(sc.subtitle) ??
+    textFromValue(sc.caption) ??
+    '';
+  const subtitleText =
+    textFromValue(sc.subtitleText) ??
+    textFromValue(sc.subtitle_text) ??
+    textFromValue(sc.subtitle) ??
+    textFromValue(sc.caption) ??
+    textFromValue(sc.caption_text) ??
+    textFromValue(sc.narration) ??
+    textFromValue(sc.narration_text) ??
+    textFromValue(sc.voiceover) ??
+    textFromValue(sc.voiceover_text) ??
+    '';
 
   // Normalize FX / Effects (supports string, array of strings, or array of objects under fx / effects / backgroundEffect / background_effect)
   const rawFxSources: unknown[] = [];
