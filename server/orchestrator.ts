@@ -622,6 +622,7 @@ DESIGN DIRECTOR RULES (mandatory):
 - Output ONLY compact JSON. visualPrompt: 250-500 characters per scene — subject, action, environment, props, composition, shot size, camera movement, lighting, visual style, character appearance, expression, animation, layer relationships, continuity. No filler words just to add length.
 - SCRIPT-TO-SCENE (mandatory): every script unit in the brief gets exactly one scene, in order, with matching "sourceUnitId" and verbatim "sourceText". Never drop, reorder, paraphrase away or invent narration. Long units are already split at natural visual beats.
 - ONE SENTENCE PER SCENE (mandatory): each scene's "narration" is exactly ONE sentence. Never put two sentences in one scene. A story with 8 sentences needs 8 scenes — a whole story in one scene shows one static frame for the full video.
+- MINIMUM STORY LENGTH (mandatory, generated mode only — NEVER invent or expand a user-supplied script/SRT; those lines are the script): a vague topic is NOT a 1-sentence story. Expand it into a full story of AT LEAST 5 sentences (at least 5 scenes) with a beginning, middle and end. A 1–2 sentence story is a failure — the video would be one static frame for its whole length.
 - EVERY scene needs a subject visual: "elements" must include at least one element matching the scene's subject (banana scene → banana picture, mosque scene → mosque). Never use "question_mark" as filler — a "?" is not a picture.
 - MULTI-SKILL: primary skill "${activeSkill.id}". Supporting skills: ${multiSkill.supporting.length > 0 ? multiSkill.supporting.map((s) => s.id).join(', ') : 'none'}. Set each scene's "requiredSkill" to the skill that fits that scene; use a supporting skill only where its capability is genuinely needed. One skill's work must never break another skill's rules.
 - SEMANTIC DIVERSITY: each scene must show its narration through a DIFFERENT visual concept (different subject, action, location or metaphor — see "visualConcept"). Changing only colour, zoom, camera or SFX does not make a new scene.
@@ -678,6 +679,9 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
       skillReason: t.parsed.skillReason,
       scenes: t.parsed.proposedScenes || [],
       stepDescriptions: (t.parsed.steps || []).map((s) => s.description),
+      // Short-story guard applies only in generated mode: a user-supplied
+      // script/SRT legitimately has as few scenes as its cues.
+      generatedMode: !params.srtOrNotes?.trim(),
     }),
     (m) => console.warn(m),
   );
