@@ -10,6 +10,14 @@ import {
   stripVoiceTags,
 } from './bornoCatalog';
 import { isKineticAnim, drawKineticLine } from './kineticText.ts';
+import {
+  activeWordIndex,
+  captionAnchorY,
+  captionDuplicatesOnScreen,
+  resolveCaptionStyles,
+  wordTimings,
+  type CaptionStyleId,
+} from './captionEngine.ts';
 import { drawDepthLayers, drawVignetteGrain } from './depthLayers.ts';
 import { idleDrift } from './motionKit.ts';
 import { drawLibraryIcon } from './iconLibrary.ts';
@@ -915,28 +923,17 @@ function drawCatalogCaptions(
   dur: number,
   W: number,
   H: number,
+  styleOverride?: CaptionStyleId,
 ) {
   if (!visual.captionEnabled) return;
   const rawSource = scene.subtitleText || scene.narration;
   const cleanText = stripVoiceTags(rawSource);
   if (!cleanText) return;
-  // captionDuplicatesOnScreen: the same words must not be shown twice (big title + caption).
-  // Checked BOTH directions: a short caption fully inside a long title (original check),
-  // and a short title fully inside a long caption (title-is-prefix-of-subtitle case —
-  // e.g. scene with title "...পথ বন্ধ মনে" and subtitle "...পথ বন্ধ মনে হয়, হয়তো...").
-  {
-    const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
-    const onWords = norm(scene.onScreenText || '');
-    const on = new Set(onWords);
-    const cw = norm(cleanText);
-    const cwSet = new Set(cw);
-    const captionWordsInTitle = on.size > 0 && cw.length > 0 && cw.filter((w) => on.has(w)).length / cw.length >= 0.8;
-    const titleWordsInCaption = onWords.length > 0 && cwSet.size > 0 && onWords.filter((w) => cwSet.has(w)).length / onWords.length >= 0.8;
-    if (captionWordsInTitle || titleWordsInCaption) return;
-  }
+  // Same words must not be shown twice (big title + caption) — shared rule in captionEngine.
+  if (captionDuplicatesOnScreen(scene.onScreenText, cleanText)) return;
 
   const u = Math.min(W, H) / 1080;
-  const style = normalizeCaptionStyleId(scene.captionAnimation || visual.captionStyle);
+  const style = styleOverride ?? normalizeCaptionStyleId(scene.captionAnimation || visual.captionStyle);
   const capSize = Math.round((visual.captionSize || 34) * (W / 720));
   const font = `600 ${capSize}px "${visual.fontFamily}", "Noto Sans Bengali", sans-serif`;
 
@@ -960,7 +957,7 @@ function drawCatalogCaptions(
       : align === 'right'
         ? W * 0.94 - boxW / 2
         : W / 2;
-  const y0 = H * 0.84 - boxH / 2;
+  const y0 = H * captionAnchorY(scene) - boxH / 2;
 
   const mainCol = visual.captionTextColor || '#ECFDF5';
   const accCol = visual.highlightColor || visual.secondaryGoldColor || '#FDE68A';
@@ -1022,14 +1019,18 @@ function drawCatalogCaptions(
       });
   });
 
-  const n = Math.max(1, wordItems.length);
-  const wd = dur / n;
-  const spoken = clamp(Math.floor((localTime - 0.15) / wd), 0, n - 1);
+  // Real-speech-like timing (grapheme + pause weighted) instead of dur / wordCount.
+  const tm = wordTimings(wordItems.map((it) => it.w), dur);
+  const spoken = activeWordIndex(tm, localTime);
+  // Styles without a box get a dark outline instead, so they stay readable on any background.
+  const boxless = style === 'word_pop' || style === 'zoom_punch' || style === 'elastic' || style === 'word_grow';
 
-  // Subtle legibility backdrop band
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-  roundRect(ctx, cx - boxW / 2, y0, boxW, boxH, 14 * u);
-  ctx.fill();
+  // Subtle legibility backdrop band (skipped for outline styles)
+  if (!boxless) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    roundRect(ctx, cx - boxW / 2, y0, boxW, boxH, 14 * u);
+    ctx.fill();
+  }
 
   if (style === 'highlight_sweep') {
     wordItems.forEach((item) => {
@@ -1045,7 +1046,9 @@ function drawCatalogCaptions(
 
   ctx.textAlign = 'left';
   wordItems.forEach((item) => {
-    const wt = localTime - (0.15 + item.gi * wd);
+    const slot = tm[item.gi] ?? { start: 0, end: dur };
+    const wd = Math.max(0.05, slot.end - slot.start);
+    const wt = localTime - slot.start;
     if ((style === 'word_pop' || style === 'elastic') && wt < 0) {
       return;
     }
@@ -1074,6 +1077,12 @@ function drawCatalogCaptions(
     ctx.save();
     ctx.translate(item.x + item.ww / 2, item.y);
     ctx.scale(sc, sc);
+    if (boxless) {
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2, capSize * 0.14);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+      ctx.strokeText(item.w, -item.ww / 2, 0);
+    }
     ctx.fillStyle = isCurrent ? accCol : mainCol;
     ctx.fillText(item.w, -item.ww / 2, 0);
     ctx.restore();
@@ -1163,7 +1172,16 @@ function drawSingleScene(
     visual.secondaryGoldColor || '#E5B84B',
   );
   drawAnimatedSceneText(ctx, scene, visual, localTime, dur, width, height);
-  drawCatalogCaptions(ctx, scene, visual, localTime, dur, width, height);
+  drawCatalogCaptions(
+    ctx,
+    scene,
+    visual,
+    localTime,
+    dur,
+    width,
+    height,
+    resolveCaptionStyles(project.scenes, visual)[sceneIdx],
+  );
   ctx.restore();
 }
 

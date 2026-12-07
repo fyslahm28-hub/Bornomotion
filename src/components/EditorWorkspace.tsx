@@ -2238,6 +2238,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   {copy.editor.enableCaptions}
                 </label>
 
+                <label className="flex items-center gap-2 text-xs text-[#93B8AA]">
+                  <input
+                    type="checkbox"
+                    checked={project.visual.captionAutoVariety !== false}
+                    onChange={(e) =>
+                      setProject({
+                        ...project,
+                        visual: { ...project.visual, captionAutoVariety: e.target.checked },
+                      })
+                    }
+                    className="accent-emerald-500"
+                  />
+                  প্রতি সিনে ভিন্ন ক্যাপশন স্টাইল (অটো)
+                </label>
+
                 <div>
                   <SelectDropdown<CaptionStyle>
                     compact
