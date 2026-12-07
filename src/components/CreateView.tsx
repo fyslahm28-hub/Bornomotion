@@ -667,6 +667,13 @@ export const CreateView: React.FC<CreateViewProps> = ({
                   intent: data.intent,
                   suggestedVideoPrompt: data.suggestedVideoPrompt,
                   plan: data.plan,
+                  // The server's create path already saved the project and
+                  // returned it above, so there is nothing left to confirm.
+                  // Without this, the chat still shows the "create project
+                  // from this plan" card and confirming it saves a second
+                  // identical project (PR #24 live test: bm-mxdhhvnt-adqe
+                  // from plan generation + bm-mxdhio60-iate from confirm).
+                  planAccepted: data.project ? true : m.planAccepted,
                   stages: undefined,
                 }
               : m,
@@ -771,6 +778,13 @@ export const CreateView: React.FC<CreateViewProps> = ({
                     intent,
                     suggestedVideoPrompt: ev.suggestedVideoPrompt || undefined,
                     plan: ev.plan || undefined,
+                    // Same as the JSON branch above: when this turn already
+                    // returned a saved project, the plan is already acted on
+                    // — do not offer the "create project from this plan"
+                    // card, or confirming it saves a duplicate project.
+                    // Plan-first turns carry no project, so their card is
+                    // unaffected and confirm still creates the one project.
+                    planAccepted: ev.project ? true : m.planAccepted,
                     diffSummary: ev.diffSummary || undefined,
                     stages:
                       intent === 'chat'
