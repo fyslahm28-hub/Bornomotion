@@ -240,6 +240,8 @@ export interface SceneItem {
   transition: string;
   textAnimation?: string;
   captionAnimation?: string;
+  /** ক্যাপশনের Y অবস্থান (0–1)। না দিলে নিচে ডিফল্ট জায়গায় বসে। */
+  captionY?: number;
   /** Fix 6: প্রিভিউ এডিট ওভারলে থেকে মূল লেখার Y অবস্থান (0–1) ও ফন্ট স্কেল। */
   textY?: number;
   fontScale?: number;
@@ -287,6 +289,8 @@ export interface ProjectVisualSettings {
   captionBackground: string;
   captionTextColor: string;
   captionStyle: CaptionStyle;
+  /** false = পুরো ভিডিওতে একই স্টাইল। ডিফল্ট (undefined/true) = সিন অনুযায়ী অটো বৈচিত্র্য। */
+  captionAutoVariety?: boolean;
   captionAlign: CaptionAlign;
   endCardEnabled: boolean;
   endCardText: string;
