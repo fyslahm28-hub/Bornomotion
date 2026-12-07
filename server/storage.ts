@@ -6,6 +6,7 @@ import type {
   AppReleaseRecord,
   AppSettings,
   BornoProject,
+  ConversationState,
   LicenseActivityLog,
   LicenseRecord,
   LicenseRenewalRequest,
@@ -46,6 +47,8 @@ export interface StoredKeySecret {
 export interface StoredData {
   schemaVersion: number;
   projects: BornoProject[];
+  /** Unified Conversational Agent history — persisted per conversation. */
+  conversations: ConversationState[];
   providers: ProviderConfig[];
   encryptedProviderKeys: Record<string, StoredKeySecret[]>;
   narrationSecrets: {
@@ -110,6 +113,7 @@ function createInitialStore(): StoredData {
     },
     ownerAuditLogs: [],
     appReleases: [],
+    conversations: [],
   };
 }
 
@@ -156,6 +160,7 @@ export function loadStore(): StoredData {
       if (!Array.isArray(parsed.renewalRequests)) parsed.renewalRequests = [];
       if (!Array.isArray(parsed.ownerAuditLogs)) parsed.ownerAuditLogs = [];
       if (!Array.isArray(parsed.appReleases)) parsed.appReleases = [];
+      if (!Array.isArray(parsed.conversations)) parsed.conversations = [];
       if (!parsed.ownerBootstrap) {
         parsed.ownerBootstrap = {
           completed: false,
@@ -525,4 +530,20 @@ export function rotateEncryptedSecretsToActiveKey(): {
     failedCount,
     activeFingerprint: validation.activeFingerprint,
   };
+}
+
+/**
+ * Unified Conversational Agent — conversation persistence.
+ * Additive helpers: conversations live alongside projects in the same store.
+ */
+export function getConversation(id: string): ConversationState | undefined {
+  return loadStore().conversations.find((c) => c.id === id);
+}
+
+export function upsertConversation(conv: ConversationState): void {
+  const store = loadStore();
+  const idx = store.conversations.findIndex((c) => c.id === conv.id);
+  if (idx >= 0) store.conversations[idx] = conv;
+  else store.conversations.push(conv);
+  saveStore(store);
 }
