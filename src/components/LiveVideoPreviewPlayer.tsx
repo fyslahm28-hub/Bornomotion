@@ -54,6 +54,8 @@ export interface LiveVideoPreviewPlayerProps {
     fileName: string;
     blob?: Blob;
     savedPath?: string;
+    /** Shown when the MP4 transcode was attempted but the file fell back to WebM. */
+    notice?: string;
     report: RenderVerificationReport;
   } | null;
   onRetryLastAction?: () => void;
@@ -766,7 +768,13 @@ export const LiveVideoPreviewPlayer: React.FC<LiveVideoPreviewPlayerProps> = mem
               )}
 
               {exportResult && !exporting && (
-                <div className="pt-2 border-t border-emerald-500/15 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="pt-2 border-t border-emerald-500/15 space-y-2">
+                  {exportResult.notice && (
+                    <p className="text-[11px] leading-relaxed text-[#FDE68A] bg-[#E5B84B]/10 border border-[#E5B84B]/30 rounded-lg px-2.5 py-1.5">
+                      {exportResult.notice}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-emerald-300 font-mono-tabular truncate">
                     {exportResult.fileName} · {(exportResult.report.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
                   </span>
@@ -787,6 +795,7 @@ export const LiveVideoPreviewPlayer: React.FC<LiveVideoPreviewPlayerProps> = mem
                       <Share2 className="w-3.5 h-3.5" />
                       {isBn ? 'শেয়ার' : 'Share'}
                     </button>
+                  </div>
                   </div>
                 </div>
               )}

@@ -181,6 +181,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
     fileName: string;
     blob?: Blob;
     savedPath?: string;
+    /** Shown when the MP4 transcode was attempted but the file fell back to WebM. */
+    notice?: string;
     report: RenderVerificationReport;
   } | null>(null);
   const exportCancelRef = useRef(false);
@@ -1254,29 +1256,59 @@ export const CreateView: React.FC<CreateViewProps> = ({
 
     setSynthesizingTts(true);
     setTtsStatusMessage(null);
-    try {
+    // One TTS attempt per provider. If the primary provider fails (e.g.
+    // ElevenLabs quota exhausted) and the other one is configured, retry
+    // with it automatically — otherwise a video silently stays voiceless.
+    const tryProvider = async (p: 'elevenlabs' | 'cartesia'): Promise<string> => {
       const res = await fetch(resolveApiUrl('/api/narration/tts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider, text: script }),
+        body: JSON.stringify({ provider: p, text: script }),
       });
       const data = await safeParseJsonResponse(res);
       if (!res.ok || !data?.dataUrl) {
         throw new Error(data?.error || 'TTS generation failed.');
       }
+      return data.dataUrl as string;
+    };
+    const fallbackProvider: 'elevenlabs' | 'cartesia' | null =
+      provider === 'elevenlabs' && narrationCredentials?.cartesia.configured
+        ? 'cartesia'
+        : provider === 'cartesia' && narrationCredentials?.elevenlabs.configured
+          ? 'elevenlabs'
+          : null;
+    try {
+      let usedProvider = provider;
+      let dataUrl: string;
+      let fallbackNote: string | null = null;
+      try {
+        dataUrl = await tryProvider(provider);
+      } catch (primaryErr) {
+        if (!fallbackProvider) throw primaryErr;
+        const primaryMsg = primaryErr instanceof Error ? primaryErr.message : 'TTS failed.';
+        try {
+          dataUrl = await tryProvider(fallbackProvider);
+          usedProvider = fallbackProvider;
+          fallbackNote = isBn
+            ? ` (${provider} কাজ করেনি: ${primaryMsg})`
+            : ` (${provider} failed: ${primaryMsg})`;
+        } catch {
+          throw new Error(`${provider}: ${primaryMsg} | ${fallbackProvider}: failed.`);
+        }
+      }
       handleUpdateActiveProject((p) => ({
         ...p,
         audio: {
           ...p.audio,
-          narrationProvider: provider as NarrationProviderId,
-          voiceoverDataUrl: data.dataUrl,
-          voiceoverFileName: `${provider}_narration.${provider === 'elevenlabs' ? 'mp3' : 'wav'}`,
+          narrationProvider: usedProvider as NarrationProviderId,
+          voiceoverDataUrl: dataUrl,
+          voiceoverFileName: `${usedProvider}_narration.${usedProvider === 'elevenlabs' ? 'mp3' : 'wav'}`,
         },
       }));
       setTtsStatusMessage(
         isBn
-          ? `✓ ${provider} ভয়েস ন্যারেশন প্রিভিউয়ে যুক্ত হয়েছে`
-          : `✓ ${provider} voiceover attached to preview`,
+          ? `✓ ${usedProvider} ভয়েস ন্যারেশন প্রিভিউয়ে যুক্ত হয়েছে${fallbackNote ?? ''}`
+          : `✓ ${usedProvider} voiceover attached to preview${fallbackNote ?? ''}`,
       );
     } catch (err) {
       setTtsStatusMessage(
@@ -1333,6 +1365,13 @@ export const CreateView: React.FC<CreateViewProps> = ({
         let finalMime = res.report.mimeType;
         let finalSize = res.report.fileSizeBytes;
 
+        // MP4 is produced server-side (ffmpeg transcode of the local WebM);
+        // Chrome on Android cannot record MP4 directly, so a silent WebM
+        // fallback used to hide every transcode failure. Track the reason
+        // and show it with the result instead of silently handing WebM.
+        let mp4Notice: string | null = null;
+        let mp4Done = false;
+
         try {
           setExportStage(isBn ? 'সার্ভার প্রস্তুত করা হচ্ছে...' : 'Waking export service...');
           try {
@@ -1369,17 +1408,30 @@ export const CreateView: React.FC<CreateViewProps> = ({
             }),
           });
 
-          if (startRes.ok) {
+          if (!startRes.ok) {
+            mp4Notice = isBn ? 'MP4 সার্ভার শুরু হয়নি।' : 'MP4 server did not start.';
+          } else {
             const startData = await startRes.json();
             const jobId = startData.job?.jobId as string | undefined;
-            if (jobId) {
-              for (let poll = 0; poll < 90; poll++) {
+            if (!jobId) {
+              mp4Notice = isBn
+                ? 'MP4 সার্ভার job শুরু করতে পারেনি।'
+                : 'MP4 server could not start a job.';
+            } else {
+              // ~3.5 min budget: a 60s video transcodes slowly on the free
+              // tier, and the old 63s budget timed out before it finished.
+              for (let poll = 0; poll < 300; poll++) {
                 if (exportCancelRef.current) return;
                 await new Promise((r) => setTimeout(r, 700));
                 const pollRes = await fetch(
                   resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`),
                 );
-                if (!pollRes.ok) break;
+                if (!pollRes.ok) {
+                  mp4Notice = isBn
+                    ? 'MP4 সার্ভারের সাথে যোগাযোগ ছিন্ন হয়েছে।'
+                    : 'Lost contact with the MP4 server while waiting.';
+                  break;
+                }
                 const pollData = await pollRes.json();
                 const job = pollData.job;
                 if (typeof job?.progress === 'number') {
@@ -1397,23 +1449,29 @@ export const CreateView: React.FC<CreateViewProps> = ({
                         job.outputFileName || `${res.fileName.replace(/\.webm$/i, '')}.mp4`;
                       finalMime = 'video/mp4';
                       finalSize = mp4Blob.size;
+                      mp4Done = true;
                     }
                   }
                   break;
                 }
                 if (job?.status === 'failed') {
-                  throw new Error(job.error || 'Server FFmpeg transcode failed.');
+                  mp4Notice = job.error || 'Server FFmpeg transcode failed.';
+                  break;
                 }
+              }
+              if (!mp4Done && !mp4Notice) {
+                mp4Notice = isBn
+                  ? 'MP4 তৈরি সময় শেষ হয়েছে — সার্ভার ব্যস্ত ছিল। আবার চেষ্টা করুন।'
+                  : 'MP4 transcoding timed out — the server was busy. Please retry.';
               }
             }
           }
         } catch (mp4Err) {
           if (exportCancelRef.current) return;
-          logClientDiagnostic(
-            'warn',
-            'create.export_mp4_fallback',
-            mp4Err instanceof Error ? mp4Err.message : 'Fallback to WebM export',
-          );
+          mp4Notice =
+            mp4Notice ||
+            (mp4Err instanceof Error ? mp4Err.message : 'Fallback to WebM export');
+          logClientDiagnostic('warn', 'create.export_mp4_fallback', mp4Notice);
         }
 
         if (exportCancelRef.current) return;
@@ -1433,6 +1491,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           fileName: finalFileName,
           blob: finalBlob,
           savedPath,
+          notice: mp4Notice ?? undefined,
           report: {
             ...res.report,
             fileSizeBytes: finalSize,
