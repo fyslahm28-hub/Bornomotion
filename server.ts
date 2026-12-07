@@ -53,6 +53,7 @@ import {
   runBuiltInAgentTask,
   runMasterOrchestratorPlan,
   runTargetedProjectEdit,
+  runConversationalStudioTurn,
 } from './server/orchestrator.ts';
 import { getPublicSkillList } from './server/skills.ts';
 import {
@@ -1491,6 +1492,200 @@ async function startServer() {
         diagnostics,
         stepRecord: (err as { stepRecord?: unknown }).stepRecord,
       });
+    }
+  });
+
+  // In-memory job store for studio-stream idempotency & interruption recovery
+  interface StudioStreamJobRecord {
+    requestId: string;
+    status: 'running' | 'completed' | 'failed';
+    startedAt: number;
+    updatedAt: number;
+    stages: Array<{
+      stage: string;
+      status: 'running' | 'done';
+      labelBn: string;
+      labelEn: string;
+    }>;
+    resultPayload?: Record<string, unknown>;
+    errorPayload?: Record<string, unknown>;
+    promise?: Promise<void>;
+  }
+  const studioStreamJobs = new Map<string, StudioStreamJobRecord>();
+  const pruneOldStudioJobs = () => {
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    for (const [k, v] of studioStreamJobs.entries()) {
+      if (v.updatedAt < cutoff && v.status !== 'running') {
+        studioStreamJobs.delete(k);
+      }
+    }
+  };
+
+  app.get('/api/agent/studio-job/:requestId', (req, res) => {
+    pruneOldStudioJobs();
+    const job = studioStreamJobs.get(String(req.params.requestId || ''));
+    if (!job) {
+      return res.status(404).json({ ok: false, error: 'Studio job not found.' });
+    }
+    res.json({
+      ok: true,
+      requestId: job.requestId,
+      status: job.status,
+      stages: job.stages,
+      result: job.resultPayload,
+      error: job.errorPayload,
+    });
+  });
+
+  app.post('/api/agent/studio-stream', async (req, res) => {
+    pruneOldStudioJobs();
+    const body = (req.body || {}) as Parameters<typeof runConversationalStudioTurn>[0] & {
+      requestId?: string;
+    };
+    if (!body.message || !String(body.message).trim()) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Message is required.',
+      });
+    }
+
+    const requestId =
+      (typeof body.requestId === 'string' && body.requestId.trim()) ||
+      `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+    res.status(200);
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('X-Request-Id', requestId);
+    req.socket?.setTimeout?.(0);
+    req.socket?.setNoDelay?.(true);
+    req.socket?.setKeepAlive?.(true, 15000);
+    res.flushHeaders?.();
+
+    // CRITICAL FIX: In Node 18/20/22+, `req.on('close')` fires as soon as the request
+    // body finishes reading—NOT when the client disconnects! Listening to `req.on('close')`
+    // caused `closed = true` before the async LLM call finished, silently dropping the
+    // final `result` / `error` frame. Track actual client disconnect via `res.on('close')`
+    // before `res.writableEnded`.
+    let clientDisconnected = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
+    });
+
+    const emit = (payload: Record<string, unknown>): boolean => {
+      if (clientDisconnected || res.writableEnded || res.destroyed) return false;
+      try {
+        res.write(`${JSON.stringify({ requestId, ...payload })}\n`);
+        return true;
+      } catch {
+        clientDisconnected = true;
+        return false;
+      }
+    };
+
+    // Immediate opening ack frame + 10s heartbeat to prevent reverse-proxy idle timeouts
+    emit({ type: 'open', timestamp: Date.now() });
+    const heartbeatTimer = setInterval(() => {
+      emit({ type: 'heartbeat', timestamp: Date.now() });
+    }, 10000);
+
+    try {
+      // Idempotency protection: if a request with the same requestId is already completed
+      // or in-flight, reuse it instead of generating a duplicate video project.
+      let job = studioStreamJobs.get(requestId);
+      if (job && job.status === 'completed' && job.resultPayload) {
+        for (const st of job.stages) {
+          emit({ type: 'stage', ...st });
+        }
+        emit({ type: 'result', ...job.resultPayload });
+        return;
+      }
+
+      if (!job || job.status === 'failed') {
+        const record: StudioStreamJobRecord = {
+          requestId,
+          status: 'running',
+          startedAt: Date.now(),
+          updatedAt: Date.now(),
+          stages: [],
+        };
+        studioStreamJobs.set(requestId, record);
+        job = record;
+
+        record.promise = (async () => {
+          try {
+            const result = await runConversationalStudioTurn({
+              ...body,
+              onProgress: (ev) => {
+                record.updatedAt = Date.now();
+                const idx = record.stages.findIndex((s) => s.stage === ev.stage);
+                if (idx === -1) {
+                  record.stages = [
+                    ...record.stages.map((s) => ({ ...s, status: 'done' as const })),
+                    ev,
+                  ];
+                } else {
+                  record.stages[idx] = ev;
+                }
+                emit({ type: 'stage', ...ev });
+              },
+            });
+            record.status = 'completed';
+            record.updatedAt = Date.now();
+            record.resultPayload = result as unknown as Record<string, unknown>;
+          } catch (err) {
+            const diagnostics = extractAgentErrorDiagnostics(err, 'orchestrator');
+            record.status = 'failed';
+            record.updatedAt = Date.now();
+            record.errorPayload = {
+              ok: false,
+              error: diagnostics.message,
+              hintBn: diagnostics.hintBn,
+              diagnostics,
+            };
+            recordDiagnosticLog({
+              level: 'error',
+              category: 'agent.studio_stream',
+              message: `[${requestId}] ${diagnostics.errorCategory}: ${diagnostics.message}`,
+              context: {
+                requestId,
+                errorCategory: diagnostics.errorCategory,
+                providerId: diagnostics.providerId || 'none',
+              },
+            });
+          }
+        })();
+      } else if (job.status === 'running') {
+        for (const st of job.stages) {
+          emit({ type: 'stage', ...st });
+        }
+      }
+
+      await job.promise;
+
+      if (job.status === 'completed' && job.resultPayload) {
+        emit({ type: 'result', ...job.resultPayload });
+      } else if (job.errorPayload) {
+        emit({ type: 'error', ...job.errorPayload });
+      }
+    } catch (err) {
+      const diagnostics = extractAgentErrorDiagnostics(err, 'orchestrator');
+      emit({
+        type: 'error',
+        ok: false,
+        error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
+        diagnostics,
+      });
+    } finally {
+      clearInterval(heartbeatTimer);
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
     }
   });
 

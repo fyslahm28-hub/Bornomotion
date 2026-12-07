@@ -9,7 +9,9 @@ import type {
   MusicSfxMode,
   MusicStyle,
   NarrationProviderId,
+  ProjectCheckpoint,
   ProjectTheme,
+  ProjectVisualSettings,
   SceneItem,
   SkillBeatEntry,
   SkillCharacterBibleEntry,
@@ -51,7 +53,8 @@ import {
   selectSkillsForTopic,
   type AgentSkillDefinition,
 } from './skills.ts';
-import { getNarrationCredentialsState, loadStore } from './storage.ts';
+import { BUILTIN_TEMPLATES } from './defaults.ts';
+import { getNarrationCredentialsState, loadStore, saveStore } from './storage.ts';
 import {
   buildScriptUnits,
   checkScriptCoverage,
@@ -406,6 +409,22 @@ function clampTwoLines(text: string): string {
   return `${lines[0]}\n${lines.slice(1).join(' ')}`.trim();
 }
 
+export type StudioStageId =
+  | 'understanding'
+  | 'thinking'
+  | 'scripting'
+  | 'visuals'
+  | 'audio'
+  | 'editing'
+  | 'saving';
+
+export interface StudioStageEvent {
+  stage: StudioStageId;
+  status: 'running' | 'done';
+  labelBn: string;
+  labelEn: string;
+}
+
 export async function runMasterOrchestratorPlan(params: {
   topic: string;
   duration: DurationPreset;
@@ -423,6 +442,7 @@ export async function runMasterOrchestratorPlan(params: {
   providerId?: string;
   modelId?: string;
   skillId?: string;
+  onProgress?: (ev: StudioStageEvent) => void;
 }): Promise<{
   plan: AgentTaskPlan;
   providerId: string;
@@ -432,6 +452,13 @@ export async function runMasterOrchestratorPlan(params: {
   failoverAttempted: boolean;
   attempts: AgentAttemptDiagnostic[];
 }> {
+  params.onProgress?.({
+    stage: 'understanding',
+    status: 'running',
+    labelBn: 'নির্দেশনা ও ভিডিওর ধরন বিশ্লেষণ হচ্ছে...',
+    labelEn: 'Analyzing brief and production parameters...',
+  });
+
   const selection = selectSkillForTopic({
     skillId: params.skillId,
     topic: params.topic,
@@ -477,6 +504,19 @@ export async function runMasterOrchestratorPlan(params: {
     transitionsMode: params.transitionsMode,
     resolvedTheme: themeRes.theme,
     skill: activeSkill,
+  });
+
+  params.onProgress?.({
+    stage: 'understanding',
+    status: 'done',
+    labelBn: 'নির্দেশনা ও প্রোডাকশন সেটিংস নির্ধারিত হয়েছে',
+    labelEn: 'Production parameters resolved',
+  });
+  params.onProgress?.({
+    stage: 'scripting',
+    status: 'running',
+    labelBn: 'গল্প, স্ক্রিপ্ট ও দৃশ্য পরিকল্পনা চলছে...',
+    labelEn: 'Writing script and scene storyboard...',
   });
 
   const totalSec = durRes.durationSec;
@@ -694,6 +734,18 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   const { res, parsed } = guarded.result;
 
   // Resolve final skill (allow model override only in auto mode and only to a valid skill in SKILL_REGISTRY)
+  params.onProgress?.({
+    stage: 'scripting',
+    status: 'done',
+    labelBn: 'গল্প ও স্ক্রিপ্ট তৈরি হয়েছে',
+    labelEn: 'Script & storyboard generated',
+  });
+  params.onProgress?.({
+    stage: 'visuals',
+    status: 'running',
+    labelBn: 'ভিজ্যুয়াল লেআউট ও ক্যামেরা মোশন সাজানো হচ্ছে...',
+    labelEn: 'Arranging visual direction & camera motion...',
+  });
   const modelPickedSkill =
     selection.mode === 'auto' && parsed.skillId ? getSkillById(parsed.skillId) : undefined;
   const finalSkill = modelPickedSkill || activeSkill;
@@ -1025,6 +1077,19 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   qaReport.summaryBn = qaReport.passed
     ? 'সব QA যাচাই পাস করেছে।'
     : `${qaReport.checks.length}টি যাচাইয়ের মধ্যে ${qaReport.failedIds.length}টি ব্যর্থ: ${qaReport.failedIds.join(', ')}।`;
+
+  params.onProgress?.({
+    stage: 'visuals',
+    status: 'done',
+    labelBn: 'ভিজ্যুয়াল ও দৃশ্য সজ্জা প্রস্তুত',
+    labelEn: 'Visual direction finalized',
+  });
+  params.onProgress?.({
+    stage: 'audio',
+    status: 'running',
+    labelBn: 'ভয়েস, সাউন্ড ইফেক্ট ও সাবটাইটেল যুক্ত হচ্ছে...',
+    labelEn: 'Synchronizing audio cues & subtitles...',
+  });
 
   const isAutoProvider = !params.providerId || params.providerId.toLowerCase() === 'auto';
   const autoDecisions: AutoDecisionRecord[] = [
@@ -1574,5 +1639,428 @@ export async function runBuiltInAgentTask(params: {
     latencyMs: res.latencyMs,
     failoverAttempted: res.failoverAttempted,
     attempts: res.attempts,
+  };
+}
+
+export type StudioTurnIntent = 'chat' | 'create' | 'edit';
+
+export function classifyStudioTurnIntent(
+  message: string,
+  hasActiveProject: boolean,
+): StudioTurnIntent {
+  const trimmed = message.trim();
+  const lower = trimmed.toLowerCase();
+
+  const explicitCreateCue =
+    /(\d+\s*(সেকেন্ড|মিনিট|sec|second|seconds|min|minute|minutes)|[০-৯]+\s*(সেকেন্ড|মিনিট)|বানাও|তৈরি কর|বানিয়ে দাও|বানাতে চাই|তৈরি করে দাও|create a |make a |make an |generate a |generate video|produce a |build a video|new video|আরেকটি ভিডিও|নতুন ভিডিও)/i.test(
+      lower,
+    );
+
+  const explicitEditCue =
+    hasActiveProject &&
+    !explicitCreateCue &&
+    /(বদলাও|পরিবর্তন|চেঞ্জ|যোগ কর|মুছে|ছোট কর|বড় কর|রঙ|কালার|ফন্ট|সিন |দৃশ্য |সাবটাইটেল|অডিও|মিউজিক|ভয়েস|ঠিক কর|অ্যানিমেট|change |edit |update |modify |tweak |adjust |add |remove |delete |make it |shorter|longer|faster|slower|color|palette|caption|subtitle|music|scene |animate |fix )/i.test(
+      lower,
+    );
+
+  if (explicitEditCue) {
+    return 'edit';
+  }
+
+  const questionOrAdviceCue =
+    /(\?|কিভাবে|কীভাবে|কী ধরনের|কেমন ভিডিও|আইডিয়া|পরামর্শ|সাজেশন|ব্যাখ্যা|বলো তো|হ্যালো|হাই|সালাম|কেমন আছ|ধন্যবাদ|thanks|thank you|hello|hi\b|hey\b|ideas?|brainstorm|suggest|advice|tips|how do i|how to|what kind|what should|help me)/i.test(
+      lower,
+    );
+
+  if (questionOrAdviceCue && !explicitCreateCue) {
+    return 'chat';
+  }
+
+  // Short casual greetings without production brief stay conversational
+  // BORNO_INTENT_FIX: only real greetings/thanks stay chat; any other short topic (e.g. "কফির উপকারিতা") makes a video.
+  if (!explicitCreateCue && trimmed.split(/\s+/).length <= 3 && /^(হ্যালো|হাই|সালাম|আসসালামু|ধন্যবাদ|শুভ|ওকে|ঠিক আছে|hello|hi|hey|thanks|thank you|ok|okay|good)(?:\s|$|[!.,।?])/i.test(lower)) {
+    return 'chat';
+  }
+
+  return 'create';
+}
+
+export function buildProjectFromTaskPlan(plan: AgentTaskPlan): BornoProject {
+  const baseVisual = structuredClone(BUILTIN_TEMPLATES[0].visual);
+  baseVisual.title = plan.topic.slice(0, 60);
+  baseVisual.topic = plan.topic;
+  baseVisual.aspectRatio = plan.aspectRatio as AspectRatio;
+  if (typeof plan.resolvedSubtitlesEnabled === 'boolean') {
+    baseVisual.captionEnabled = plan.resolvedSubtitlesEnabled;
+  }
+
+  const appliedSkill = getSkillById(plan.skillId);
+  if (appliedSkill?.styleDefaults) {
+    const defaults = appliedSkill.styleDefaults;
+    if (defaults.fps === 24 || defaults.fps === 30) {
+      baseVisual.fps = defaults.fps;
+    }
+    if (defaults.fontFamily) {
+      baseVisual.fontFamily = defaults.fontFamily as ProjectVisualSettings['fontFamily'];
+    }
+    if (defaults.backgroundColor) {
+      baseVisual.backgroundColor = defaults.backgroundColor;
+    }
+    if (defaults.accentColor) {
+      baseVisual.accentColor = defaults.accentColor;
+    }
+    if (defaults.brandBoxText) {
+      baseVisual.endCardText = defaults.brandBoxText;
+    }
+    if (defaults.captionStyle) {
+      baseVisual.captionStyle = defaults.captionStyle;
+    }
+  }
+
+  const baseAudio = structuredClone(BUILTIN_TEMPLATES[0].audio);
+  if (plan.resolvedMusicStyle) {
+    baseAudio.musicStyle = plan.resolvedMusicStyle;
+  }
+  if (plan.resolvedNarrationProvider) {
+    baseAudio.narrationProvider = plan.resolvedNarrationProvider;
+  }
+
+  const now = new Date().toISOString();
+  const project: BornoProject = {
+    id: `bm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: plan.topic.slice(0, 60),
+    description: plan.summary,
+    projectType: 'bornomotion-scenes',
+    entryFile: 'project.json',
+    theme: plan.theme,
+    language: plan.language,
+    skillId: plan.skillId,
+    createdAt: now,
+    updatedAt: now,
+    visual: baseVisual,
+    audio: baseAudio,
+    scenes: plan.proposedScenes,
+    files: [],
+    qualityReport: plan.qualityReport,
+    checkpoints: [
+      {
+        id: `chk-init-${Date.now().toString(36)}`,
+        createdAt: now,
+        label: 'Initial AI Studio Creation',
+        author: 'agent',
+        summary: `Created ${plan.proposedScenes.length} scenes (${plan.aspectRatio})`,
+        snapshot: {
+          projectType: 'bornomotion-scenes',
+          entryFile: 'project.json',
+          scenes: structuredClone(plan.proposedScenes),
+          files: [],
+          visual: structuredClone(baseVisual),
+          audio: structuredClone(baseAudio),
+        },
+      },
+    ],
+  };
+  return project;
+}
+
+export async function runConversationalStudioTurn(params: {
+  message: string;
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  activeProject?: BornoProject | null;
+  forceIntent?: StudioTurnIntent;
+  duration?: DurationPreset;
+  aspectRatio?: AutoAspectRatio;
+  language?: ContentLanguage;
+  uiLanguage?: UILanguage;
+  theme?: ProjectTheme;
+  visualStyle?: VisualStylePreset;
+  voiceMode?: VoiceSelectionMode;
+  visualAssetsMode?: VisualAssetsMode;
+  musicSfxMode?: MusicSfxMode;
+  subtitlesMode?: SubtitlesMode;
+  transitionsMode?: TransitionsMode;
+  srtOrNotes?: string;
+  providerId?: string;
+  modelId?: string;
+  skillId?: string;
+  planFirst?: boolean;
+  onProgress?: (ev: StudioStageEvent) => void;
+}): Promise<{
+  ok: true;
+  intent: 'chat' | 'plan' | 'create' | 'edit';
+  reply: string;
+  suggestedVideoPrompt?: string;
+  plan?: AgentTaskPlan;
+  project?: BornoProject;
+  diffSummary?: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  latencyMs: number;
+  failoverAttempted: boolean;
+}> {
+  const message = params.message.trim();
+  const hasActiveProject = Boolean(
+    params.activeProject &&
+      (params.activeProject.scenes.length > 0 || params.activeProject.files.length > 0),
+  );
+  const intent = params.forceIntent || classifyStudioTurnIntent(message, hasActiveProject);
+  const uiLang = params.uiLanguage || 'bn';
+
+  if (intent === 'chat') {
+    params.onProgress?.({
+      stage: 'thinking',
+      status: 'running',
+      labelBn: 'আপনার কথা বুঝে উত্তর তৈরি হচ্ছে...',
+      labelEn: 'Thinking through your request...',
+    });
+
+    const recentHistory = (params.history ?? [])
+      .slice(-6)
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, 400)}`)
+      .join('\n');
+
+    const activeSummary = params.activeProject
+      ? `Active preview project: "${params.activeProject.name}" (${params.activeProject.scenes.length} scenes, ${params.activeProject.visual.aspectRatio}, theme ${params.activeProject.theme}).`
+      : 'No active preview project loaded yet.';
+
+    const { parsed, res } = await generateJsonWithRecovery<{
+      reply: string;
+      suggestedVideoPrompt?: string;
+    }>(
+      {
+        agentRole: 'orchestrator',
+        requiredCapabilities: ['text', 'jsonOutput'],
+        systemInstruction: `You are BornoMotion AI, a helpful, concise, creative video director inside BornoMotion Studio.
+The user is currently having a conversation or brainstorming with you (NOT asking to render a full storyboard JSON yet).
+Respond naturally in the same language as the user's message (default ${uiLang === 'bn' ? 'Bengali' : 'English'} if unclear).
+Be practical, warm, and concise (2-5 short sentences or crisp bullet points).
+If it makes sense to offer a ready-to-produce video idea based on what you discussed, include "suggestedVideoPrompt" as a short 1-sentence prompt the user can click to create a video; otherwise omit it or leave empty.
+Return strictly valid JSON:
+{
+  "reply": "Your natural conversational answer",
+  "suggestedVideoPrompt": "Optional short prompt to create a video"
+}`,
+        prompt: `${activeSummary}\n${recentHistory ? `Recent conversation:\n${recentHistory}\n\n` : ''}User message: ${message}`,
+        jsonMode: true,
+        preferredProviderId: params.providerId,
+        preferredModelId: params.modelId,
+      },
+      (o) => (typeof o?.reply === 'string' && o.reply.trim() ? null : 'reply নেই'),
+    );
+
+    params.onProgress?.({
+      stage: 'thinking',
+      status: 'done',
+      labelBn: 'উত্তর প্রস্তুত',
+      labelEn: 'Response ready',
+    });
+
+    return {
+      ok: true,
+      intent: 'chat',
+      reply: parsed.reply.trim(),
+      suggestedVideoPrompt: parsed.suggestedVideoPrompt?.trim() || undefined,
+      providerId: res.providerId,
+      providerName: res.providerName,
+      modelId: res.modelId,
+      latencyMs: res.latencyMs,
+      failoverAttempted: res.failoverAttempted,
+    };
+  }
+
+  if (intent === 'edit' && params.activeProject) {
+    params.onProgress?.({
+      stage: 'understanding',
+      status: 'running',
+      labelBn: 'প্রজেক্টের পরিবর্তন বিশ্লেষণ হচ্ছে...',
+      labelEn: 'Analyzing requested edit...',
+    });
+
+    const store = loadStore();
+    let targetProj = store.projects.find((p) => p.id === params.activeProject!.id);
+    if (!targetProj) {
+      targetProj = structuredClone(params.activeProject);
+      store.projects.unshift(targetProj);
+    }
+
+    const chk: ProjectCheckpoint = {
+      id: `chk-chat-${Date.now().toString(36)}`,
+      createdAt: new Date().toISOString(),
+      label: 'Before Chat Refinement',
+      author: 'agent',
+      summary: message.slice(0, 80),
+      snapshot: {
+        projectType: targetProj.projectType,
+        entryFile: targetProj.entryFile,
+        scenes: structuredClone(targetProj.scenes),
+        files: structuredClone(targetProj.files),
+        visual: structuredClone(targetProj.visual),
+        audio: structuredClone(targetProj.audio),
+      },
+    };
+    targetProj.checkpoints = [chk, ...(targetProj.checkpoints || [])].slice(0, 25);
+
+    params.onProgress?.({
+      stage: 'understanding',
+      status: 'done',
+      labelBn: 'পরিবর্তন চিহ্নিত হয়েছে',
+      labelEn: 'Edit scope identified',
+    });
+    params.onProgress?.({
+      stage: 'editing',
+      status: 'running',
+      labelBn: 'দৃশ্য ও প্রিভিউ আপডেট হচ্ছে...',
+      labelEn: 'Applying targeted edits to preview...',
+    });
+
+    const editRes = await runTargetedProjectEdit({
+      project: targetProj,
+      instruction: message,
+      providerId: params.providerId,
+      modelId: params.modelId,
+    });
+
+    if (editRes.visualPatch) {
+      targetProj.visual = { ...targetProj.visual, ...editRes.visualPatch };
+    }
+    if (editRes.updatedScenes && editRes.updatedScenes.length > 0) {
+      targetProj.scenes = editRes.updatedScenes;
+    }
+    if (editRes.updatedFiles && editRes.updatedFiles.length > 0) {
+      for (const uf of editRes.updatedFiles) {
+        const idx = targetProj.files.findIndex((f) => f.path === uf.path);
+        if (idx !== -1) {
+          targetProj.files[idx] = { ...targetProj.files[idx], content: uf.content };
+        } else {
+          targetProj.files.push({
+            path: uf.path,
+            content: uf.content,
+            language: uf.path.endsWith('.tsx')
+              ? 'tsx'
+              : uf.path.endsWith('.css')
+                ? 'css'
+                : uf.path.endsWith('.html')
+                  ? 'html'
+                  : 'javascript',
+          });
+        }
+      }
+    }
+
+    params.onProgress?.({
+      stage: 'editing',
+      status: 'done',
+      labelBn: 'দৃশ্য আপডেট সম্পন্ন',
+      labelEn: 'Scenes updated',
+    });
+    params.onProgress?.({
+      stage: 'saving',
+      status: 'running',
+      labelBn: 'প্রিভিউ সংরক্ষণ হচ্ছে...',
+      labelEn: 'Saving updated preview...',
+    });
+
+    targetProj.updatedAt = new Date().toISOString();
+    saveStore(store);
+
+    params.onProgress?.({
+      stage: 'saving',
+      status: 'done',
+      labelBn: 'লাইভ প্রিভিউ আপডেট হয়েছে',
+      labelEn: 'Live preview updated',
+    });
+
+    return {
+      ok: true,
+      intent: 'edit',
+      reply: editRes.explanation,
+      diffSummary: editRes.diffSummary,
+      project: targetProj,
+      providerId: editRes.providerId,
+      providerName: editRes.providerName,
+      modelId: editRes.modelId,
+      latencyMs: editRes.latencyMs,
+      failoverAttempted: editRes.failoverAttempted,
+    };
+  }
+
+  // Create new video flow
+  const planRes = await runMasterOrchestratorPlan({
+    topic: message,
+    duration: params.duration || 'Auto',
+    aspectRatio: params.aspectRatio || 'Auto',
+    language: params.language || 'Auto',
+    uiLanguage: params.uiLanguage,
+    theme: params.theme || 'Auto',
+    visualStyle: params.visualStyle,
+    voiceMode: params.voiceMode,
+    visualAssetsMode: params.visualAssetsMode,
+    musicSfxMode: params.musicSfxMode,
+    subtitlesMode: params.subtitlesMode,
+    transitionsMode: params.transitionsMode,
+    srtOrNotes: params.srtOrNotes,
+    providerId: params.providerId,
+    modelId: params.modelId,
+    skillId: params.skillId,
+    onProgress: params.onProgress,
+  });
+
+  if (params.planFirst) {
+    params.onProgress?.({
+      stage: 'audio',
+      status: 'done',
+      labelBn: 'প্রোডাকশন প্ল্যান প্রস্তুত',
+      labelEn: 'Production plan ready',
+    });
+    return {
+      ok: true,
+      intent: 'plan',
+      reply: planRes.plan.summary,
+      plan: planRes.plan,
+      providerId: planRes.providerId,
+      providerName: planRes.providerName,
+      modelId: planRes.modelId,
+      latencyMs: planRes.latencyMs,
+      failoverAttempted: planRes.failoverAttempted,
+    };
+  }
+
+  params.onProgress?.({
+    stage: 'audio',
+    status: 'done',
+    labelBn: 'অডিও কিউ ও সাবটাইটেল যুক্ত হয়েছে',
+    labelEn: 'Audio cues & subtitles ready',
+  });
+  params.onProgress?.({
+    stage: 'saving',
+    status: 'running',
+    labelBn: 'প্রজেক্ট সংরক্ষণ ও প্রিভিউ প্রস্তুত হচ্ছে...',
+    labelEn: 'Saving project & preparing live preview...',
+  });
+
+  const project = buildProjectFromTaskPlan(planRes.plan);
+  const store = loadStore();
+  store.projects.unshift(project);
+  saveStore(store);
+
+  params.onProgress?.({
+    stage: 'saving',
+    status: 'done',
+    labelBn: 'লাইভ ভিডিও প্রিভিউ প্রস্তুত!',
+    labelEn: 'Live video preview ready!',
+  });
+
+  return {
+    ok: true,
+    intent: 'create',
+    reply: planRes.plan.summary,
+    plan: planRes.plan,
+    project,
+    providerId: planRes.providerId,
+    providerName: planRes.providerName,
+    modelId: planRes.modelId,
+    latencyMs: planRes.latencyMs,
+    failoverAttempted: planRes.failoverAttempted,
   };
 }
