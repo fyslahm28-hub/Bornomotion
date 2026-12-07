@@ -655,6 +655,8 @@ export interface AgentTaskPlan {
   characterBible?: SkillCharacterBibleEntry[];
   beats?: SkillBeatEntry[];
   posePlan?: SkillPosePlanEntry[];
+  /** Deterministic quality score (server/qualityGate.ts). */
+  qualityReport?: unknown;
   /** Script-to-scene coverage (server/scriptMapping.ts). */
   scriptCoverage?: {
     totalUnits: number;

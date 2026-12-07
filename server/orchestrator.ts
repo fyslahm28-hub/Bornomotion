@@ -71,6 +71,8 @@ import { diversifyScenes, extractVisualConcept, profileFor } from './designDirec
 import { recipePromptBlock, enforceRhythm, beatSync } from './sceneRecipes.ts';
 import { ILLUSTRATION_PROMPT } from './illustrationPrompt.ts';
 import { assignSceneVisuals } from './subjectVisuals.ts';
+import { paintScenes } from './sceneArtist.ts';
+import { scoreScenes } from './qualityGate.ts';
 import { sanitizeSvg } from '../src/utils/sceneImages.ts';
 import { EXECUTION_CONTRACT, guardAdvice } from './executionGuard.ts';
 
@@ -895,6 +897,29 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   // no recipe/diversify step can overwrite the picture with a "?" again.
   scenes = assignSceneVisuals(scenes);
 
+  // Stage 2: one small focused model call per scene draws a picture of what the
+  // line says (artSource:'ai'); any failure keeps the deterministic template.
+  if (process.env.BORNO_AI_ART !== '0') {
+    try {
+      scenes = await paintScenes(scenes as any, {
+        concurrency: 2,
+        maxScenes: 8,
+        call: async ({ system, prompt }) =>
+          (await executeAgentAIRequest({
+            agentRole: 'qa',
+            requiredCapabilities: ['text'],
+            systemInstruction: system,
+            prompt,
+            jsonMode: false,
+            preferredProviderId: params.providerId,
+            preferredModelId: params.modelId,
+          })).text,
+      }) as any;
+    } catch (e) {
+      console.warn('[sceneArtist] skipped:', (e as Error)?.message);
+    }
+  }
+
   // Script-to-scene post-pass: bind every scene to its script unit.
   // Model-provided sourceUnitId wins when valid; otherwise match by text.
   const unitById = new Map(scriptUnits.map((u) => [u.id, u]));
@@ -923,6 +948,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   );
   // Steps are 'done' ONLY because this generation call actually ran and
   // produced the plan — bound to its execution id, provider, model, latency.
+  const qualityReport = scoreScenes(scenes as any, { scriptUnits: scriptUnits.length, summary: parsed.summary, skillReason: parsed.skillReason });
   const planExecutionId = newExecutionId();
   const stepRecords = bindStepsToExecution(parsed.steps ?? [], {
     ok: true,
@@ -1093,6 +1119,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
       steps: stepRecords,
       proposedScenes: scenes,
       scriptCoverage,
+      qualityReport,
       scriptReview,
       qaReport,
       agentExecution: executionSummary,

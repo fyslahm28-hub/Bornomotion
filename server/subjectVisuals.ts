@@ -1,3 +1,4 @@
+import { pickGenericSvg } from './genericPictures.ts';
 // server/subjectVisuals.ts — deterministic picture per scene.
 //
 // WHY THIS EXISTS: the model is asked for an illustrationSvg per scene, but
@@ -483,10 +484,12 @@ export function assignSceneVisuals<S extends Record<string, any>>(scenes: S[]): 
     } else if (subject) {
       s.illustrationSvg = SUBJECT_SVG[subject];
     } else {
-      s.illustrationSvg = GENERIC_SVG;
+      s.illustrationSvg = pickGenericSvg(i, hay);
     }
     s.backgroundStyle = BG_STYLES[i % BG_STYLES.length];
-    s.elements = assignElements(s.elements, subject, i);
+    // hasRealElements: a recipe scene keeps its real elements (counter/checklist/VS); a lone '?' placeholder is still replaced.
+    const hasRealElements = !!(s as any).recipe && Array.isArray(s.elements) && s.elements.some((e: any) => e && typeof e.type === 'string' && !PLACEHOLDERS.has(e.type));
+    if (!hasRealElements) s.elements = assignElements(s.elements, subject, i);
     return s as S;
   });
   return diversifyAdjacentScenes(assigned);
