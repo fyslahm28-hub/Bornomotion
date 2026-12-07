@@ -110,6 +110,8 @@ interface CreateStudioChatProps {
   onResetChat: () => void;
   onConfirmPlan: (msgId: string, plan: AgentTaskPlan) => void;
   onRejectPlan: (msgId: string) => void;
+  /** Plan currently being confirmed — its confirm button is disabled. */
+  confirmingPlanMsgId?: string | null;
   templates: ProjectTemplate[];
   onSelectTemplate: (tpl: ProjectTemplate) => void;
   onNavigateSettings?: () => void;
@@ -177,6 +179,7 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
   onResetChat,
   onConfirmPlan,
   onRejectPlan,
+  confirmingPlanMsgId,
   templates,
   onSelectTemplate,
   onNavigateSettings,
@@ -706,8 +709,9 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
                         <div className="flex flex-wrap gap-2 pt-1">
                           <button
                             type="button"
+                            disabled={confirmingPlanMsgId === msg.id}
                             onClick={() => onConfirmPlan(msg.id, msg.plan!)}
-                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-semibold cursor-pointer"
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-semibold cursor-pointer disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>{copy.create.confirmCreateBtn}</span>

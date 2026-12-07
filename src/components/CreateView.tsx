@@ -135,6 +135,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewDiagnostics, setPreviewDiagnostics] = useState<AgentErrorDiagnostics | null>(null);
   const [lastPromptForRetry, setLastPromptForRetry] = useState<string | null>(null);
+  // Plan currently being confirmed (confirm button disabled while saving).
+  const [confirmingPlanMsgId, setConfirmingPlanMsgId] = useState<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
 
   // Video & Studio Parameters (default Auto, expandable below)
@@ -374,6 +376,14 @@ export const CreateView: React.FC<CreateViewProps> = ({
   // Track active chat stream independently from Live Video Preview generation state
   const [chatStreaming, setChatStreaming] = useState(false);
   const streamInFlightRef = useRef(false);
+  // Guards against creating the SAME video twice from one request:
+  // - confirmPlanInFlightRef: the plan-confirm button stays live until its
+  //   POST returns, so a double-click used to create two projects.
+  // - lastCreatedRef: a second identical create sent right after the first
+  //   one completed (re-tap, suggested-prompt chip) re-opens the video that
+  //   was just made instead of generating a duplicate.
+  const confirmPlanInFlightRef = useRef(false);
+  const lastCreatedRef = useRef<{ text: string; project: BornoProject; at: number } | null>(null);
 
   // Client-side intent classification matching server classifyStudioTurnIntent
   // so conversational/brainstorming turns never put Live Video Preview into generating or error state
@@ -567,6 +577,33 @@ export const CreateView: React.FC<CreateViewProps> = ({
     };
 
     try {
+      // Same video asked twice in a row (re-tap, suggested-prompt chip):
+      // reopen the video that was just created instead of generating a
+      // duplicate project. Only for a completed create within 60s.
+      const prevCreated = lastCreatedRef.current;
+      if (
+        effectiveIntent === 'create' &&
+        prevCreated &&
+        prevCreated.text === rawPrompt &&
+        Date.now() - prevCreated.at < 60_000
+      ) {
+        loadProjectIntoLivePreview(prevCreated.project, null);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text: isBn
+                    ? 'এই ভিডিওটি একটু আগেই তৈরি হয়েছে — আগেরটাই খুলে দিলাম।'
+                    : 'This video was just created — reopened the one from a moment ago.',
+                  stages: undefined,
+                }
+              : m,
+          ),
+        );
+        return;
+      }
+
       const res = await fetch(resolveApiUrl('/api/agent/studio-stream'), {
         method: 'POST',
         headers: {
@@ -714,6 +751,11 @@ export const CreateView: React.FC<CreateViewProps> = ({
               },
             };
             loadProjectIntoLivePreview(resultProj, null);
+            // Remember the just-created video so an identical re-send
+            // within a minute reopens it instead of duplicating it.
+            if (intent === 'create') {
+              lastCreatedRef.current = { text: rawPrompt, project: resultProj, at: Date.now() };
+            }
           } else {
             setGenerationState(activeProject ? 'ready' : 'idle');
           }
@@ -859,6 +901,11 @@ export const CreateView: React.FC<CreateViewProps> = ({
   };
 
   const handleConfirmPlan = async (msgId: string, plan: AgentTaskPlan) => {
+    // The confirm button stays live until the POST returns — a double-click
+    // used to create two projects from one plan. Ignore the second tap.
+    if (confirmPlanInFlightRef.current) return;
+    confirmPlanInFlightRef.current = true;
+    setConfirmingPlanMsgId(msgId);
     setGenerationState('generating');
     setActiveStages([
       {
@@ -932,10 +979,20 @@ export const CreateView: React.FC<CreateViewProps> = ({
         prev.map((m) => (m.id === msgId ? { ...m, planAccepted: true } : m)),
       );
       loadProjectIntoLivePreview(data.project as BornoProject, null);
+      // Remember the just-created video so an identical re-send within a
+      // minute reopens it instead of duplicating it.
+      lastCreatedRef.current = {
+        text: plan.topic,
+        project: data.project as BornoProject,
+        at: Date.now(),
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to create project.';
       setPreviewError(msg);
       setGenerationState('error');
+    } finally {
+      confirmPlanInFlightRef.current = false;
+      setConfirmingPlanMsgId(null);
     }
   };
 
@@ -1369,109 +1426,116 @@ export const CreateView: React.FC<CreateViewProps> = ({
         // Chrome on Android cannot record MP4 directly, so a silent WebM
         // fallback used to hide every transcode failure. Track the reason
         // and show it with the result instead of silently handing WebM.
+        // If the browser already recorded a genuine MP4 (desktop Chrome),
+        // no server transcode is needed at all — skipping it also avoids the
+        // false "server could not make MP4" notice for a file that was MP4
+        // all along. Phones record WebM, so they still go through the server.
+        const localIsMp4 = res.report.mimeType.startsWith('video/mp4');
         let mp4Notice: string | null = null;
-        let mp4Done = false;
+        let mp4Done = localIsMp4;
 
-        try {
-          setExportStage(isBn ? 'সার্ভার প্রস্তুত করা হচ্ছে...' : 'Waking export service...');
+        if (!localIsMp4) {
           try {
-            await fetchWithRetry(resolveApiUrl('/api/health'), { cache: 'no-store' }, 2);
-          } catch {
-            // fallback to WebM if backend transcode is unreachable
-          }
-          if (exportCancelRef.current) return;
+            setExportStage(isBn ? 'সার্ভার প্রস্তুত করা হচ্ছে...' : 'Waking export service...');
+            try {
+              await fetchWithRetry(resolveApiUrl('/api/health'), { cache: 'no-store' }, 2);
+            } catch {
+              // fallback to WebM if backend transcode is unreachable
+            }
+            if (exportCancelRef.current) return;
 
-          setExportStage(copy.mobile.mp4EncodingStage);
-          const uploadId = await uploadBlobInChunks({
-            blob: res.blob,
-            fileName: res.fileName,
-            mimeType: res.report.mimeType,
-            onProgress: (upPct) => setExportProgress(45 + Math.round(upPct * 0.45)),
-          });
+            setExportStage(copy.mobile.mp4EncodingStage);
+            const uploadId = await uploadBlobInChunks({
+              blob: res.blob,
+              fileName: res.fileName,
+              mimeType: res.report.mimeType,
+              onProgress: (upPct) => setExportProgress(45 + Math.round(upPct * 0.45)),
+            });
 
-          const startRes = await fetchWithRetry(resolveApiUrl('/api/render/mp4'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              projectId: activeProject.id,
-              title: `${activeProject.name}_${exportQuality}`,
-              uploadId,
-              audioBase64: activeProject.audio.voiceoverDataUrl || undefined,
-              srtText:
-                activeProject.scenes.length > 0
-                  ? generateSrtFromScenes(activeProject.scenes)
-                  : undefined,
-              width: res.report.width,
-              height: res.report.height,
-              fps: res.report.fps,
-              durationSec: res.report.durationSec,
-            }),
-          });
+            const startRes = await fetchWithRetry(resolveApiUrl('/api/render/mp4'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                projectId: activeProject.id,
+                title: `${activeProject.name}_${exportQuality}`,
+                uploadId,
+                audioBase64: activeProject.audio.voiceoverDataUrl || undefined,
+                srtText:
+                  activeProject.scenes.length > 0
+                    ? generateSrtFromScenes(activeProject.scenes)
+                    : undefined,
+                width: res.report.width,
+                height: res.report.height,
+                fps: res.report.fps,
+                durationSec: res.report.durationSec,
+              }),
+            });
 
-          if (!startRes.ok) {
-            mp4Notice = isBn ? 'MP4 সার্ভার শুরু হয়নি।' : 'MP4 server did not start.';
-          } else {
-            const startData = await startRes.json();
-            const jobId = startData.job?.jobId as string | undefined;
-            if (!jobId) {
-              mp4Notice = isBn
-                ? 'MP4 সার্ভার job শুরু করতে পারেনি।'
-                : 'MP4 server could not start a job.';
+            if (!startRes.ok) {
+              mp4Notice = isBn ? 'MP4 সার্ভার শুরু হয়নি।' : 'MP4 server did not start.';
             } else {
-              // ~3.5 min budget: a 60s video transcodes slowly on the free
-              // tier, and the old 63s budget timed out before it finished.
-              for (let poll = 0; poll < 300; poll++) {
-                if (exportCancelRef.current) return;
-                await new Promise((r) => setTimeout(r, 700));
-                const pollRes = await fetch(
-                  resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`),
-                );
-                if (!pollRes.ok) {
-                  mp4Notice = isBn
-                    ? 'MP4 সার্ভারের সাথে যোগাযোগ ছিন্ন হয়েছে।'
-                    : 'Lost contact with the MP4 server while waiting.';
-                  break;
-                }
-                const pollData = await pollRes.json();
-                const job = pollData.job;
-                if (typeof job?.progress === 'number') {
-                  setExportProgress(
-                    Math.max(65, Math.min(98, 65 + Math.round(job.progress * 0.33))),
-                  );
-                }
-                if (job?.status === 'completed' && job.downloadUrl) {
-                  const mp4Res = await fetchWithRetry(resolveApiUrl(job.downloadUrl));
-                  if (mp4Res.ok) {
-                    const mp4Blob = await mp4Res.blob();
-                    if (mp4Blob.size > 1024) {
-                      finalBlob = mp4Blob;
-                      finalFileName =
-                        job.outputFileName || `${res.fileName.replace(/\.webm$/i, '')}.mp4`;
-                      finalMime = 'video/mp4';
-                      finalSize = mp4Blob.size;
-                      mp4Done = true;
-                    }
-                  }
-                  break;
-                }
-                if (job?.status === 'failed') {
-                  mp4Notice = job.error || 'Server FFmpeg transcode failed.';
-                  break;
-                }
-              }
-              if (!mp4Done && !mp4Notice) {
+              const startData = await startRes.json();
+              const jobId = startData.job?.jobId as string | undefined;
+              if (!jobId) {
                 mp4Notice = isBn
-                  ? 'MP4 তৈরি সময় শেষ হয়েছে — সার্ভার ব্যস্ত ছিল। আবার চেষ্টা করুন।'
-                  : 'MP4 transcoding timed out — the server was busy. Please retry.';
+                  ? 'MP4 সার্ভার job শুরু করতে পারেনি।'
+                  : 'MP4 server could not start a job.';
+              } else {
+                // ~3.5 min budget: a 60s video transcodes slowly on the free
+                // tier, and the old 63s budget timed out before it finished.
+                for (let poll = 0; poll < 300; poll++) {
+                  if (exportCancelRef.current) return;
+                  await new Promise((r) => setTimeout(r, 700));
+                  const pollRes = await fetch(
+                    resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`),
+                  );
+                  if (!pollRes.ok) {
+                    mp4Notice = isBn
+                      ? 'MP4 সার্ভারের সাথে যোগাযোগ ছিন্ন হয়েছে।'
+                      : 'Lost contact with the MP4 server while waiting.';
+                    break;
+                  }
+                  const pollData = await pollRes.json();
+                  const job = pollData.job;
+                  if (typeof job?.progress === 'number') {
+                    setExportProgress(
+                      Math.max(65, Math.min(98, 65 + Math.round(job.progress * 0.33))),
+                    );
+                  }
+                  if (job?.status === 'completed' && job.downloadUrl) {
+                    const mp4Res = await fetchWithRetry(resolveApiUrl(job.downloadUrl));
+                    if (mp4Res.ok) {
+                      const mp4Blob = await mp4Res.blob();
+                      if (mp4Blob.size > 1024) {
+                        finalBlob = mp4Blob;
+                        finalFileName =
+                          job.outputFileName || `${res.fileName.replace(/\.webm$/i, '')}.mp4`;
+                        finalMime = 'video/mp4';
+                        finalSize = mp4Blob.size;
+                        mp4Done = true;
+                      }
+                    }
+                    break;
+                  }
+                  if (job?.status === 'failed') {
+                    mp4Notice = job.error || 'Server FFmpeg transcode failed.';
+                    break;
+                  }
+                }
+                if (!mp4Done && !mp4Notice) {
+                  mp4Notice = isBn
+                    ? 'MP4 তৈরি সময় শেষ হয়েছে — সার্ভার ব্যস্ত ছিল। আবার চেষ্টা করুন।'
+                    : 'MP4 transcoding timed out — the server was busy. Please retry.';
+                }
               }
             }
+          } catch (mp4Err) {
+            if (exportCancelRef.current) return;
+            mp4Notice =
+              mp4Notice ||
+              (mp4Err instanceof Error ? mp4Err.message : 'Fallback to WebM export');
+            logClientDiagnostic('warn', 'create.export_mp4_fallback', mp4Notice);
           }
-        } catch (mp4Err) {
-          if (exportCancelRef.current) return;
-          mp4Notice =
-            mp4Notice ||
-            (mp4Err instanceof Error ? mp4Err.message : 'Fallback to WebM export');
-          logClientDiagnostic('warn', 'create.export_mp4_fallback', mp4Notice);
         }
 
         if (exportCancelRef.current) return;
@@ -1608,6 +1672,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
             onResetChat={handleResetChat}
             onConfirmPlan={(msgId, plan) => void handleConfirmPlan(msgId, plan)}
             onRejectPlan={handleRejectPlan}
+            confirmingPlanMsgId={confirmingPlanMsgId}
             templates={templates}
             onSelectTemplate={(tpl) => void handleSelectTemplate(tpl)}
             onNavigateSettings={onNavigateSettings}

@@ -97,7 +97,22 @@ function parseDurationPresetToSec(preset: DurationPreset): number | null {
   return map[preset] ?? null;
 }
 
-function resolveAutoDuration(
+// Bengali/Devanagari/Arabic-Indic/full-width digits are NOT matched by \d,
+// so a brief like "৩০ সেকেন্ড" used to fall through to the 45s default and
+// the video came out 45s+ for a 30s request. Normalize them to ASCII digits
+// before any duration parsing. Generic: works for any number the user asks.
+function normalizeDigits(s: string): string {
+  return s.replace(/[\u09E6-\u09EF\u0966-\u096F\u0660-\u0669\u06F0-\u06F9\uFF10-\uFF19]/g, (ch) => {
+    const code = ch.codePointAt(0)!;
+    if (code >= 0x09e6 && code <= 0x09ef) return String(code - 0x09e6);
+    if (code >= 0x0966 && code <= 0x096f) return String(code - 0x0966);
+    if (code >= 0x0660 && code <= 0x0669) return String(code - 0x0660);
+    if (code >= 0x06f0 && code <= 0x06f9) return String(code - 0x06f0);
+    return String(code - 0xff10);
+  });
+}
+
+export function resolveAutoDuration(
   preset: DurationPreset,
   topic: string,
   srtOrNotes?: string,
@@ -127,8 +142,11 @@ function resolveAutoDuration(
     };
   }
 
-  // Check explicit duration mention in prompt (e.g. "60 sec", "2 min", "৩০ সেকেন্ড")
-  const minMatch = topic.match(/(\d+)\s*(min|minute|minutes|মিনিট)/i);
+  // Check explicit duration mention in prompt (e.g. "60 sec", "2 min", "৩০ সেকেন্ড").
+  // The brief may use Bengali/Devanagari/Arabic digits — normalize first so
+  // any requested length is detected, never just the ASCII form.
+  const durationText = normalizeDigits(topic);
+  const minMatch = durationText.match(/(\d+)\s*(min|minute|minutes|মিনিট)/i);
   if (minMatch) {
     const secs = Math.max(30, Math.min(600, Number(minMatch[1]) * 60));
     return {
@@ -137,7 +155,7 @@ function resolveAutoDuration(
       reason: `Detected ${minMatch[1]} min target from brief`,
     };
   }
-  const secMatch = topic.match(/(\d+)\s*(s|sec|second|seconds|সেকেন্ড)/i);
+  const secMatch = durationText.match(/(\d+)\s*(s|sec|second|seconds|সেকেন্ড)/i);
   if (secMatch) {
     const secs = Math.max(10, Math.min(600, Number(secMatch[1])));
     return {
@@ -521,6 +539,14 @@ export async function runMasterOrchestratorPlan(params: {
   });
 
   const totalSec = durRes.durationSec;
+  // The finished video is scenes + end card. The template appends an end
+  // card after the last scene (same template buildProjectFromTaskPlan uses),
+  // so scenes must sum to the requested total MINUS the end card — otherwise
+  // a 30s request comes out 32.5s. Generic: works for any requested length.
+  const endCardSec = BUILTIN_TEMPLATES[0].visual.endCardEnabled
+    ? Math.max(0, Number(BUILTIN_TEMPLATES[0].visual.endCardDurationSec) || 0)
+    : 0;
+  const sceneTargetSec = Math.max(2, totalSec - endCardSec);
   const availableSkillSummary = getPublicSkillList()
     .map((s) => `- "${s.id}": ${s.nameBn} (${s.nameEn})`)
     .join('\n');
@@ -674,7 +700,7 @@ DESIGN DIRECTOR RULES (mandatory):
 - SEMANTIC DIVERSITY: each scene must show its narration through a DIFFERENT visual concept (different subject, action, location or metaphor — see "visualConcept"). Changing only colour, zoom, camera or SFX does not make a new scene.
 - CONTEXT & CONTINUITY: keep character appearance and outfit from characterBible identical in every scene; keep locations consistent; respect user corrections in the brief (e.g. "keep previous style", "use stickman for this section") on the right scenes only, without rebuilding unrelated scenes.
 Use ONLY valid IDs from BORNO MOTION AGENT — COMPLETE CATALOG above for camera, transition, textAnimation, fx, look, elements[].type, elements[].animation, and sfx[].type.
-Ensure the sum of scene durationSec approximates ${totalSec} seconds across ~${defaultScenesForSkill} scenes (and NEVER drop or truncate provided script/SRT lines).
+Ensure the sum of scene durationSec approximates ${sceneTargetSec} seconds across ~${defaultScenesForSkill} scenes (and NEVER drop or truncate provided script/SRT lines).${endCardSec > 0 ? ` A ${endCardSec}s end card is appended after the last scene, so the finished video is ~${totalSec}s in total.` : ''}
 Keep target language text natural and accurately spelled (including Bengali যুক্তাক্ষর when writing Bengali).`;
 
   const prompt = `MAKE THE VIDEO NOW. The line below is a command from the user, not a question. Produce the finished scene storyboard JSON by following the ACTIVE production rules and the resolved AUTO settings. Do not advise, do not ask, do not explain.
@@ -1001,9 +1027,12 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   // Duration enforcement (deterministic, after every duration-mutating step):
   // the model is only asked to fit the requested total, and per-line
   // splitting multiplies scene time — without this a 30s request could come
-  // out ~60s. SRT mode is excluded: cue times are the source of truth there.
+  // out ~60s. Scenes are rescaled to the requested total MINUS the end card
+  // (the finished video is scenes + end card), so the delivered video
+  // matches whatever length the user asked for. SRT mode is excluded: cue
+  // times are the source of truth there.
   if (!isSrtMode) {
-    const rescaled = rescaleScenesToTargetDuration(scenes, totalSec);
+    const rescaled = rescaleScenesToTargetDuration(scenes, sceneTargetSec);
     if (rescaled.rescaled) {
       const factor = rescaled.afterSec / Math.max(1, rescaled.beforeSec);
       const newDurByUnit = new Map<string, number>();
@@ -1016,7 +1045,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
       });
       scenes = rescaled.scenes;
       console.warn(
-        `[duration] rescaled ${rescaled.beforeSec}s -> ${rescaled.afterSec}s for ${totalSec}s target (${scenes.length} scenes)`,
+        `[duration] rescaled ${rescaled.beforeSec}s -> ${rescaled.afterSec}s for ${sceneTargetSec}s scene target (${totalSec}s requested incl. ${endCardSec}s end card, ${scenes.length} scenes)`,
       );
     }
   }
@@ -1033,7 +1062,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   );
   // Steps are 'done' ONLY because this generation call actually ran and
   // produced the plan — bound to its execution id, provider, model, latency.
-  const qualityReport = scoreScenes(scenes as any, { scriptUnits: scriptUnits.length, summary: parsed.summary, skillReason: parsed.skillReason, targetDurationSec: totalSec });
+  const qualityReport = scoreScenes(scenes as any, { scriptUnits: scriptUnits.length, summary: parsed.summary, skillReason: parsed.skillReason, targetDurationSec: totalSec, endCardSec });
   const planExecutionId = newExecutionId();
   const stepRecords = bindStepsToExecution(parsed.steps ?? [], {
     ok: true,
@@ -1192,7 +1221,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
       taskId,
       topic: params.topic,
       summary: parsed.summary || params.topic,
-      estimatedDurationSec: scenes.reduce((acc, s) => acc + s.durationSec, 0),
+      estimatedDurationSec: scenes.reduce((acc, s) => acc + s.durationSec, 0) + endCardSec,
       aspectRatio: arRes.aspectRatio,
       language: langRes.language,
       theme: themeRes.theme,

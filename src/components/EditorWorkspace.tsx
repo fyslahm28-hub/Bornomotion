@@ -208,6 +208,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     blob?: Blob;
     savedPath?: string;
     report: RenderVerificationReport;
+    /** Why the export is WebM instead of MP4 (server transcode failure / timeout), if any. */
+    notice?: string | null;
   } | null>(null);
   const [copiedSrt, setCopiedSrt] = useState(false);
   // Fix 5: এক্সপোর্ট বাতিলের ফ্ল্যাগ + পাথ কপির অবস্থা।
@@ -767,79 +769,98 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         let finalMime = res.report.mimeType;
         let finalSize = res.report.fileSizeBytes;
 
-        // Transcode captured scene stream to universal H.264/AAC MP4 on backend FFmpeg
-        try {
-          // Fix 5: আপলোডের আগে সার্ভার জাগানো (/api/health) — ফ্রি সার্ভার ঘুমিয়ে থাকলে আপলোড ব্যর্থ হতো।
-          setExportStage('সার্ভার জাগানো হচ্ছে...');
+        // Transcode captured scene stream to universal H.264/AAC MP4 on backend FFmpeg.
+        // If the browser already recorded a genuine MP4 (desktop Chrome), no
+        // server transcode is needed — the file is MP4 already. Phones record
+        // WebM, so they still go through the server.
+        const localIsMp4 = res.report.mimeType.startsWith('video/mp4');
+        let mp4Notice: string | null = null;
+        if (!localIsMp4) {
           try {
-            await fetchWithRetry(resolveApiUrl('/api/health'), { cache: 'no-store' }, 2);
-          } catch {
-            // সার্ভার না জাগলেও চেষ্টা চালিয়ে যাও — ট্রান্সকোড ব্যর্থ হলে WebM ফলব্যাক আছে।
-          }
-          if (exportCancelRef.current) return;
-          setExportStage(copy.mobile.mp4EncodingStage);
-          const uploadId = await uploadBlobInChunks({
-            blob: res.blob,
-            fileName: res.fileName,
-            mimeType: res.report.mimeType,
-            onProgress: (upPct) => setExportProgress(45 + Math.round(upPct * 0.45)),
-          });
-
-          const startRes = await fetchWithRetry(resolveApiUrl('/api/render/mp4'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              projectId: project.id,
-              title: `${project.name}_${exportQuality}`,
-              uploadId,
-              audioBase64: project.audio.voiceoverDataUrl || undefined,
-              srtText: project.scenes.length > 0 ? generateSrtFromScenes(project.scenes) : undefined,
-              width: res.report.width,
-              height: res.report.height,
-              fps: res.report.fps,
-              durationSec: res.report.durationSec,
-            }),
-          });
-          if (startRes.ok) {
-            const startData = await startRes.json();
-            const jobId = startData.job?.jobId as string | undefined;
-            if (jobId) {
-              for (let poll = 0; poll < 90; poll++) {
-                if (exportCancelRef.current) return;
-                await new Promise((r) => setTimeout(r, 700));
-                const pollRes = await fetch(resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`));
-                if (!pollRes.ok) break;
-                const pollData = await pollRes.json();
-                const job = pollData.job;
-                if (typeof job?.progress === 'number') {
-                  setExportProgress(Math.max(65, Math.min(98, 65 + Math.round(job.progress * 0.33))));
-                }
-                if (job?.status === 'completed' && job.downloadUrl) {
-                  const mp4Res = await fetchWithRetry(resolveApiUrl(job.downloadUrl));
-                  if (mp4Res.ok) {
-                    const mp4Blob = await mp4Res.blob();
-                    if (mp4Blob.size > 1024) {
-                      finalBlob = mp4Blob;
-                      finalFileName = job.outputFileName || `${res.fileName.replace(/\.webm$/i, '')}.mp4`;
-                      finalMime = 'video/mp4';
-                      finalSize = mp4Blob.size;
-                    }
-                  }
-                  break;
-                }
-                if (job?.status === 'failed') {
-                  throw new Error(job.error || 'Server FFmpeg transcode failed.');
-                }
-              }
+            // Fix 5: আপলোডের আগে সার্ভার জাগানো (/api/health) — ফ্রি সার্ভার ঘুমিয়ে থাকলে আপলোড ব্যর্থ হতো।
+            setExportStage('সার্ভার জাগানো হচ্ছে...');
+            try {
+              await fetchWithRetry(resolveApiUrl('/api/health'), { cache: 'no-store' }, 2);
+            } catch {
+              // সার্ভার না জাগলেও চেষ্টা চালিয়ে যাও — ট্রান্সকোড ব্যর্থ হলে WebM ফলব্যাক আছে।
             }
+            if (exportCancelRef.current) return;
+            setExportStage(copy.mobile.mp4EncodingStage);
+            const uploadId = await uploadBlobInChunks({
+              blob: res.blob,
+              fileName: res.fileName,
+              mimeType: res.report.mimeType,
+              onProgress: (upPct) => setExportProgress(45 + Math.round(upPct * 0.45)),
+            });
+
+            const startRes = await fetchWithRetry(resolveApiUrl('/api/render/mp4'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                projectId: project.id,
+                title: `${project.name}_${exportQuality}`,
+                uploadId,
+                audioBase64: project.audio.voiceoverDataUrl || undefined,
+                srtText: project.scenes.length > 0 ? generateSrtFromScenes(project.scenes) : undefined,
+                width: res.report.width,
+                height: res.report.height,
+                fps: res.report.fps,
+                durationSec: res.report.durationSec,
+              }),
+            });
+            if (startRes.ok) {
+              const startData = await startRes.json();
+              const jobId = startData.job?.jobId as string | undefined;
+              if (jobId) {
+                // Same 300-poll budget as CreateView (~3.5 min): a 1080p
+                // transcode on the free tier outlasts the old 90-poll (~63s) wait.
+                let mp4Done = false;
+                for (let poll = 0; poll < 300; poll++) {
+                  if (exportCancelRef.current) return;
+                  await new Promise((r) => setTimeout(r, 700));
+                  const pollRes = await fetch(resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`));
+                  if (!pollRes.ok) break;
+                  const pollData = await pollRes.json();
+                  const job = pollData.job;
+                  if (typeof job?.progress === 'number') {
+                    setExportProgress(Math.max(65, Math.min(98, 65 + Math.round(job.progress * 0.33))));
+                  }
+                  if (job?.status === 'completed' && job.downloadUrl) {
+                    const mp4Res = await fetchWithRetry(resolveApiUrl(job.downloadUrl));
+                    if (mp4Res.ok) {
+                      const mp4Blob = await mp4Res.blob();
+                      if (mp4Blob.size > 1024) {
+                        finalBlob = mp4Blob;
+                        finalFileName = job.outputFileName || `${res.fileName.replace(/\.webm$/i, '')}.mp4`;
+                        finalMime = 'video/mp4';
+                        finalSize = mp4Blob.size;
+                        mp4Done = true;
+                      }
+                    }
+                    break;
+                  }
+                  if (job?.status === 'failed') {
+                    throw new Error(job.error || 'Server FFmpeg transcode failed.');
+                  }
+                }
+                if (!mp4Done) {
+                  mp4Notice = 'সার্ভার MP4 দিতে পারেনি — তাই WebM দেওয়া হয়েছে।';
+                }
+              } else {
+                mp4Notice = 'সার্ভার MP4 শুরু করতে পারেনি — তাই WebM দেওয়া হয়েছে।';
+              }
+            } else {
+              mp4Notice = 'সার্ভার MP4 শুরু করতে পারেনি — তাই WebM দেওয়া হয়েছে।';
+            }
+          } catch (mp4Err) {
+            if (exportCancelRef.current) return;
+            // Surface the real transcode reason in the UI instead of only
+            // logging it — otherwise the next failure is undiagnosable.
+            mp4Notice =
+              mp4Notice ||
+              (mp4Err instanceof Error ? mp4Err.message : 'MP4 server fallback to WebM');
+            logClientDiagnostic('warn', 'export.mp4_fallback', mp4Notice);
           }
-        } catch (mp4Err) {
-          if (exportCancelRef.current) return;
-          logClientDiagnostic(
-            'warn',
-            'export.mp4_fallback',
-            mp4Err instanceof Error ? mp4Err.message : 'MP4 server fallback to WebM',
-          );
         }
 
         if (exportCancelRef.current) return;
@@ -859,6 +880,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           fileName: finalFileName,
           blob: finalBlob,
           savedPath,
+          notice: mp4Notice,
           report: {
             ...res.report,
             fileSizeBytes: finalSize,
@@ -1431,11 +1453,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       {(exportResult.report.fileSizeBytes / 1024).toFixed(1)} KB · {exportResult.report.durationSec.toFixed(1)}s
                     </div>
                     {/* Fix 5: WebM না MP4 — বাংলায় পরিষ্কার নোটিশ */}
-                    {exportResult.report.mimeType === 'video/mp4' ? (
+                    {exportResult.report.mimeType.startsWith('video/mp4') ? (
                       <p className="text-emerald-300">MP4 হিসেবে সেভ হয়েছে — সাউন্ডসহ।</p>
                     ) : exportResult.report.mimeType.startsWith('video/') ? (
                       <p className="text-[#FDE68A]">
                         WebM হিসেবে সেভ হয়েছে — সার্ভার MP4 বানাতে পারেনি, তাই WebM দেওয়া হয়েছে।
+                        {exportResult.notice ? ` (${exportResult.notice})` : ''}
                       </p>
                     ) : null}
                     {exportResult.report.mimeType.startsWith('video/') && (
