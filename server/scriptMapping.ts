@@ -637,3 +637,51 @@ export function splitScenesPerLine<S extends Record<string, any>>(
   report.scenesAfter = out.length;
   return { scenes: out, addedUnits, report };
 }
+
+/**
+ * Deterministic duration enforcement (Fix: video came out ~2x the requested
+ * length). The model is only *asked* in the prompt to make scene durations
+ * sum to the requested total, and splitScenesPerLine then gives every split
+ * part its own full speech-time duration — so 10 scenes of ~6s total ~60s
+ * for a 30s request. This shrinks scene durations proportionally so the
+ * sum fits the requested total. Narration text is never touched (no line
+ * is dropped or truncated); only display time shrinks. Only shrinks —
+ * a too-short video is left alone (stretching would add dead air).
+ * A scene never goes below MIN_SCENE_SEC; if the target is smaller than
+ * that floor times the scene count, scenes stay at the floor.
+ */
+export const MIN_RESCALED_SCENE_SEC = 2;
+
+export function rescaleScenesToTargetDuration<S extends Record<string, any>>(
+  scenes: S[],
+  targetSec: number,
+): { scenes: S[]; rescaled: boolean; beforeSec: number; afterSec: number } {
+  const durations = scenes.map((s) => Math.max(0, Number(s.durationSec) || 0));
+  const beforeSec = durations.reduce((a, b) => a + b, 0);
+  if (scenes.length === 0 || !(targetSec > 0) || beforeSec <= targetSec + 1) {
+    return { scenes: [...scenes], rescaled: false, beforeSec, afterSec: beforeSec };
+  }
+  const scale = targetSec / beforeSec;
+  const floorTotal = MIN_RESCALED_SCENE_SEC * scenes.length;
+  const effectiveTarget = Math.max(targetSec, floorTotal);
+  const scaled = durations.map((d) =>
+    Math.max(MIN_RESCALED_SCENE_SEC, Math.round(d * scale * 10) / 10),
+  );
+  // Fix rounding drift on the longest scene so the sum lands on target.
+  let afterSec = scaled.reduce((a, b) => a + b, 0);
+  const drift = Math.round((effectiveTarget - afterSec) * 10) / 10;
+  if (Math.abs(drift) >= 0.1) {
+    let longest = 0;
+    scaled.forEach((d, i) => {
+      if (d > scaled[longest]) longest = i;
+    });
+    const adjusted = Math.max(
+      MIN_RESCALED_SCENE_SEC,
+      Math.round((scaled[longest] + drift) * 10) / 10,
+    );
+    afterSec += adjusted - scaled[longest];
+    scaled[longest] = adjusted;
+  }
+  const out = scenes.map((s, i) => ({ ...s, durationSec: scaled[i] }));
+  return { scenes: out, rescaled: true, beforeSec, afterSec: Math.round(afterSec * 10) / 10 };
+}

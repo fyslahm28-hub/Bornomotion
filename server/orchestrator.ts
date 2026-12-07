@@ -60,6 +60,7 @@ import {
   checkScriptCoverage,
   enforceOneScenePerLine,
   matchSceneToUnit,
+  rescaleScenesToTargetDuration,
   splitScenesPerLine,
   type ScriptUnit,
 } from './scriptMapping.ts';
@@ -997,6 +998,29 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
     };
   });
 
+  // Duration enforcement (deterministic, after every duration-mutating step):
+  // the model is only asked to fit the requested total, and per-line
+  // splitting multiplies scene time — without this a 30s request could come
+  // out ~60s. SRT mode is excluded: cue times are the source of truth there.
+  if (!isSrtMode) {
+    const rescaled = rescaleScenesToTargetDuration(scenes, totalSec);
+    if (rescaled.rescaled) {
+      const factor = rescaled.afterSec / Math.max(1, rescaled.beforeSec);
+      const newDurByUnit = new Map<string, number>();
+      rescaled.scenes.forEach((s) => {
+        if (s.sourceUnitId) newDurByUnit.set(s.sourceUnitId, Number(s.durationSec) || 0);
+      });
+      scriptUnits = scriptUnits.map((u) => {
+        const d = newDurByUnit.get(u.id);
+        return d !== undefined ? { ...u, durationSec: d } : { ...u, durationSec: Math.max(2, Math.round((u.durationSec || 0) * factor * 10) / 10) };
+      });
+      scenes = rescaled.scenes;
+      console.warn(
+        `[duration] rescaled ${rescaled.beforeSec}s -> ${rescaled.afterSec}s for ${totalSec}s target (${scenes.length} scenes)`,
+      );
+    }
+  }
+
   // Coverage + QA (pure, always run) — reported truthfully, never faked.
   const scriptCoverage = checkScriptCoverage(
     scriptUnits,
@@ -1009,7 +1033,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   );
   // Steps are 'done' ONLY because this generation call actually ran and
   // produced the plan — bound to its execution id, provider, model, latency.
-  const qualityReport = scoreScenes(scenes as any, { scriptUnits: scriptUnits.length, summary: parsed.summary, skillReason: parsed.skillReason });
+  const qualityReport = scoreScenes(scenes as any, { scriptUnits: scriptUnits.length, summary: parsed.summary, skillReason: parsed.skillReason, targetDurationSec: totalSec });
   const planExecutionId = newExecutionId();
   const stepRecords = bindStepsToExecution(parsed.steps ?? [], {
     ok: true,
