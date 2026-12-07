@@ -79,6 +79,10 @@ export function applyRecipes<S extends Record<string, any>>(scenes: S[]): S[] {
     const out = r.build(slots, Number(sc.durationSec) || 5);
     const merged: any = { ...sc, ...out, recipe: id };
     if (!out.onScreenText && sc.onScreenText) merged.onScreenText = sc.onScreenText;
+    // Recipe motion/sound may override, but NEVER the picture: a scene that
+    // already has elements keeps them. The old code replaced them with the
+    // recipe's — scene 1 always became a lone question_mark.
+    if (Array.isArray(sc.elements) && sc.elements.length > 0) merged.elements = sc.elements;
     return merged as S;
   });
 }

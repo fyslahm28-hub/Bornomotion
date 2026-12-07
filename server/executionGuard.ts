@@ -10,7 +10,7 @@ You are not a chatbot and not a consultant. You are the production engine of a v
 - "summary" = 1–2 sentences describing THIS video (what happens in it). "skillReason" = a short internal reason, not advice.
 - The skill rules below are INTERNAL production rules. Apply them silently. Do not quote, list or teach them in any field.`;
 
-export const RETRY_NOTE = `YOUR PREVIOUS OUTPUT WAS ADVICE/EXPLANATION INSTEAD OF A VIDEO. Regenerate. Write the actual finished video: real narration lines, real on-screen text, a summary of THIS video. Do not address the user, do not list requirements, do not explain how to make videos.`;
+export const RETRY_NOTE = `YOUR PREVIOUS OUTPUT WAS ADVICE/EXPLANATION INSTEAD OF A VIDEO. Regenerate. Write the actual finished video: real narration lines, real on-screen text, a summary of THIS video. Do not address the user, do not list requirements, do not explain how to make videos. One scene per sentence: if the story has N sentences, return N scenes — one sentence per scene, never two sentences in one scene.`;
 
 const PATTERNS: Array<[string, RegExp]> = [
   ['addresses_user', /(তুমি|আপনি|তোমার|আপনার)[^।\n]{0,60}(চাইলে|চান\b|চাও\b|বানাতে|তৈরি করতে|করতে চা)/],
@@ -36,6 +36,14 @@ export function findAdviceMode(inp: GuardInput): string[] {
   const narrations = inp.scenes.map((s) => s.narration || '').join(' ');
   // scenes that are meta-description rather than content
   if (inp.scenes.length > 0 && inp.scenes.length <= 2 && narrations.length > 0 && /(ভিডিও|video)[^।.]{0,30}(বানাতে|make|create)/i.test(narrations)) hits.add('too_few_scenes_meta');
+  // ONE scene carrying a whole multi-sentence story: the phone shows one
+  // static frame for the full video. One scene per sentence is mandatory.
+  const sentenceCount = narrations
+    .split(/[।.!?…]+/)
+    .map((x) => x.trim())
+    .filter((x) => x.length > 3).length;
+  if (inp.scenes.length === 1 && sentenceCount >= 3) hits.add('single_scene_multi_sentence');
+  if (inp.scenes.length === 2 && sentenceCount >= 6) hits.add('single_scene_multi_sentence');
   return [...hits];
 }
 

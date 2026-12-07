@@ -55,7 +55,9 @@ import { getNarrationCredentialsState, loadStore } from './storage.ts';
 import {
   buildScriptUnits,
   checkScriptCoverage,
+  enforceOneScenePerLine,
   matchSceneToUnit,
+  splitScenesPerLine,
   type ScriptUnit,
 } from './scriptMapping.ts';
 import {
@@ -68,6 +70,7 @@ import { runFullQa } from './qaChecks.ts';
 import { diversifyScenes, extractVisualConcept, profileFor } from './designDirector.ts';
 import { recipePromptBlock, enforceRhythm, beatSync } from './sceneRecipes.ts';
 import { ILLUSTRATION_PROMPT } from './illustrationPrompt.ts';
+import { assignSceneVisuals } from './subjectVisuals.ts';
 import { sanitizeSvg } from '../src/utils/sceneImages.ts';
 import { EXECUTION_CONTRACT, guardAdvice } from './executionGuard.ts';
 
@@ -444,7 +447,7 @@ export async function runMasterOrchestratorPlan(params: {
 
   // Deterministic script units: one per SRT cue, else one per sentence.
   // The model must map EVERY unit to exactly one scene (checked after).
-  const scriptUnits: ScriptUnit[] = buildScriptUnits({
+  let scriptUnits: ScriptUnit[] = buildScriptUnits({
     srtOrNotes: params.srtOrNotes,
     topic: params.topic,
   });
@@ -574,7 +577,7 @@ Return strictly valid JSON matching this schema:
     {
       "id": "sc-1",
       "recipe": "one id from SCENE RECIPES",
-      "illustrationSvg": "<svg viewBox='0 0 100 100'>…</svg> (optional hero picture of this scene, see ILLUSTRATIONS)",
+      "illustrationSvg": "<svg viewBox='0 0 100 100'>…</svg> (REQUIRED hero picture of this scene — draw what the narration is about, see ILLUSTRATIONS)",
       "slots": { "headline": "real on-screen copy for this scene" },
       "title": "Scene title",
       "durationSec": 5,
@@ -618,6 +621,8 @@ DESIGN DIRECTOR RULES (mandatory):
 - sfx: max 2 per scene, timed to the text entrance (at 0.1–0.6s) and the key word.
 - Output ONLY compact JSON. visualPrompt: 250-500 characters per scene — subject, action, environment, props, composition, shot size, camera movement, lighting, visual style, character appearance, expression, animation, layer relationships, continuity. No filler words just to add length.
 - SCRIPT-TO-SCENE (mandatory): every script unit in the brief gets exactly one scene, in order, with matching "sourceUnitId" and verbatim "sourceText". Never drop, reorder, paraphrase away or invent narration. Long units are already split at natural visual beats.
+- ONE SENTENCE PER SCENE (mandatory): each scene's "narration" is exactly ONE sentence. Never put two sentences in one scene. A story with 8 sentences needs 8 scenes — a whole story in one scene shows one static frame for the full video.
+- EVERY scene needs a subject visual: "elements" must include at least one element matching the scene's subject (banana scene → banana picture, mosque scene → mosque). Never use "question_mark" as filler — a "?" is not a picture.
 - MULTI-SKILL: primary skill "${activeSkill.id}". Supporting skills: ${multiSkill.supporting.length > 0 ? multiSkill.supporting.map((s) => s.id).join(', ') : 'none'}. Set each scene's "requiredSkill" to the skill that fits that scene; use a supporting skill only where its capability is genuinely needed. One skill's work must never break another skill's rules.
 - SEMANTIC DIVERSITY: each scene must show its narration through a DIFFERENT visual concept (different subject, action, location or metaphor — see "visualConcept"). Changing only colour, zoom, camera or SFX does not make a new scene.
 - CONTEXT & CONTINUITY: keep character appearance and outfit from characterBible identical in every scene; keep locations consistent; respect user corrections in the brief (e.g. "keep previous style", "use stickman for this section") on the right scenes only, without rebuilding unrelated scenes.
@@ -813,6 +818,49 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
     };
   });
 
+  // PER-LINE SCENES (mandatory, in code — not just prompt words): the model
+  // often packs a whole multi-sentence story into ONE scene's narration, and
+  // the phone then shows one static "?" for the full 45 seconds. Enforce it:
+  //   1. enforceOneScenePerLine — ONLY when the user supplied script
+  //      material (SRT/notes): a scene carrying several brief units is
+  //      split; a brief unit with no scene gets one auto-created. The
+  //      topic alone is NOT script — enforcing topic units would rewrite
+  //      the model's invented story with the user's one-line command.
+  //   2. splitScenesPerLine — in generated mode the model's own narration is
+  //      split into one scene per sentence (the brief is one short command,
+  //      so unit coverage alone cannot catch a 1-scene story).
+  //   3. in generated mode the final scenes ARE the script — rebuild the
+  //      units one-per-scene so coverage/QA measure the real story.
+  const isSrtMode = scriptUnits.length > 0 && scriptUnits[0].kind === 'srt';
+  const hasUserScript = !!(params.srtOrNotes && params.srtOrNotes.trim());
+  if (hasUserScript) {
+    const enforced = enforceOneScenePerLine(scenes, scriptUnits, {
+      skillId: finalSkill.id,
+      skillStyleName: styleRes.style,
+      generatedMode: !isSrtMode,
+    });
+    scenes = enforced.scenes;
+    scriptUnits = [...scriptUnits, ...enforced.addedUnits];
+  }
+  const split = splitScenesPerLine(scenes, { generatedMode: !isSrtMode });
+  scenes = split.scenes;
+  scriptUnits = [...scriptUnits, ...split.addedUnits];
+  if (!isSrtMode) {
+    scriptUnits = scenes.map((s, i) => ({
+      id: s.sourceUnitId || `sen-line-${i + 1}`,
+      kind: 'sentence' as const,
+      text: s.narration || s.subtitleText || '',
+      startSec: 0,
+      endSec: 0,
+      durationSec: Math.max(2, s.durationSec || 5),
+    }));
+    scenes = scenes.map((s, i) => ({
+      ...s,
+      sourceUnitId: scriptUnits[i].id,
+      sourceText: scriptUnits[i].text,
+    }));
+  }
+
   // Design director: diversify per skill + keep elements out of the text band + dedupe screen text
   const seed = Array.from(params.topic).reduce((a, c) => a + c.charCodeAt(0), 0) % 7;
   scenes = diversifyScenes(scenes, {
@@ -835,6 +883,12 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   // Scene recipes: apply recipe layout/motion/sound, enforce rhythm, sync cuts+SFX to the beat.
   scenes = enforceRhythm(scenes);
   scenes = beatSync(scenes, 100);
+
+  // Subject visuals (deterministic, last): every scene gets a real picture
+  // (model's valid illustrationSvg, else a subject SVG template), a
+  // subject-matched element, and a rotating background style. Runs last so
+  // no recipe/diversify step can overwrite the picture with a "?" again.
+  scenes = assignSceneVisuals(scenes);
 
   // Script-to-scene post-pass: bind every scene to its script unit.
   // Model-provided sourceUnitId wins when valid; otherwise match by text.

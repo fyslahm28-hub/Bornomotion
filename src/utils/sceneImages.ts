@@ -26,6 +26,10 @@ export function sanitizeSvg(raw: string): string {
        .replace(/javascript:/gi, '').replace(/url\(\s*(?!#)[^)]*\)/gi, 'none');
   if (!/viewBox\s*=/i.test(s)) s = s.replace(/<svg/i, '<svg viewBox="0 0 100 100"');
   if (!/xmlns\s*=/i.test(s)) s = s.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  // Square intrinsic size: without width/height a browser decodes a
+  // viewBox-only SVG as 300x150, and the hero picture then renders
+  // stretched 2x tall in the square hero box. Always pin 100x100.
+  if (!/\swidth\s*=/i.test(s)) s = s.replace(/<svg/i, '<svg width="100" height="100"');
   return s;
 }
 
