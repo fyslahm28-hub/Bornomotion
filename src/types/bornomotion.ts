@@ -377,6 +377,8 @@ export interface BornoProject {
   importMeta?: ImportMetadata;
   isUserTemplate?: boolean;
   skillId?: string;
+  /** Deterministic quality score (server/qualityGate.ts), carried from the plan so it survives project creation. */
+  qualityReport?: unknown;
 }
 
 export interface ProjectTemplate {
