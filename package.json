@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:legacy": "tsx --test tests/legacy-license.test.mjs"
+    "test:legacy": "tsx --test tests/legacy-license.test.mjs",
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@capacitor/android": "7",
