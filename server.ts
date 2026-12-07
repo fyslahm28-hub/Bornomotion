@@ -320,6 +320,7 @@ async function startServer() {
         ],
         importMeta: body.importMeta,
         isUserTemplate: Boolean(body.isUserTemplate),
+        qualityReport: body.qualityReport,
         ...(body.skillId ? { skillId: body.skillId } : {}),
       };
       const project =

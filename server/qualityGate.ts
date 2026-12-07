@@ -2,7 +2,7 @@
 import { findAdviceMode } from './executionGuard.ts';
 
 export interface GateScene {
-  id?: string; narration?: string; onScreenText?: string; subtitleText?: string; durationSec?: number;
+  id?: string; title?: string; narration?: string; onScreenText?: string; subtitleText?: string; durationSec?: number;
   illustrationSvg?: string; imageDataUrl?: string; elements?: Array<{ type?: string }>;
   textAnimation?: string; camera?: string; transition?: string; backgroundStyle?: string; artSource?: string;
 }
@@ -39,6 +39,21 @@ export function scoreScenes(scenes: GateScene[], opts: { scriptUnits?: number; s
   if (n > 2 && dupText / n > 0.6) add('text_repeats_caption', 'medium', 'On-screen text repeats the caption in most scenes (text appears twice).', 8);
   if (empty > 0) add('empty_scenes', 'high', `${empty} scene(s) have no picture and no icon.`, Math.min(20, empty * 10));
   if (n > 0 && Math.min(...durs) < 1.5) add('too_short_scene', 'low', 'Some scenes are shorter than 1.5s.', 5);
+  const normTitle = (t = '') => t.trim().replace(/\s+/g, ' ').toLowerCase();
+  const titleCounts = new Map<string, number>();
+  for (const s of scenes) {
+    const t = normTitle(s.title || '');
+    if (t) titleCounts.set(t, (titleCounts.get(t) || 0) + 1);
+  }
+  const repeatedTitles = [...titleCounts.entries()].filter(([, c]) => c > 1);
+  if (repeatedTitles.length) {
+    add(
+      'repeated_titles',
+      'medium',
+      `${repeatedTitles.length} title(s) repeat across the video (e.g. "${repeatedTitles[0][0]}" × ${repeatedTitles[0][1]}).`,
+      Math.min(20, repeatedTitles.length * 6),
+    );
+  }
   const advice = findAdviceMode({ summary: opts.summary, skillReason: opts.skillReason, scenes: scenes as any });
   if (advice.length) add('advice_mode', 'high', `Agent wrote advice instead of video content (${advice.slice(0, 3).join(', ')}).`, 40);
 

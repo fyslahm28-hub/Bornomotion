@@ -825,6 +825,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           visual: baseVisual,
           audio: baseAudio,
           scenes: plan.proposedScenes,
+          qualityReport: plan.qualityReport,
           files: [],
         }),
       });
@@ -1533,6 +1534,15 @@ export const CreateView: React.FC<CreateViewProps> = ({
                   <p className="text-xs text-[#93B8AA] mt-0.5 font-mono-tabular">
                     {activePlan.providerId} · {activePlan.modelId} · {activePlan.plan.proposedScenes.length} scenes · {activePlan.plan.estimatedDurationSec}s · {activePlan.plan.aspectRatio}
                   </p>
+                  {(() => {
+                    const q = activePlan.plan.qualityReport as { score?: number; grade?: string } | undefined;
+                    if (!q || typeof q.score !== 'number') return null;
+                    return (
+                      <p className="text-xs mt-0.5 font-mono-tabular text-[#E5B84B]">
+                        Quality: {q.score}/100 ({q.grade})
+                      </p>
+                    );
+                  })()}
                 </div>
                 {activePlan.plan.skillId && (
                   <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#102A21] border border-[#E5B84B]/35 text-xs font-medium text-[#E5B84B]">

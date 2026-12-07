@@ -280,6 +280,14 @@ function shortHook(text: string): string {
   return (text || '').trim().split(/\s+/).slice(0, 6).join(' ');
 }
 
+/** Shared by buildAutoScene AND splitScenesPerLine so every per-line scene
+ *  (gap-filled or split from a multi-sentence narration) gets a real,
+ *  line-specific prompt instead of inheriting a stale/shared one. Keeps
+ *  qaChecks.ts's "visual relevance" check (>=100 chars) passing. */
+function buildLineVisualPrompt(text: string, style: string): string {
+  return `One clear scene for this exact spoken line: "${text}". ${style} composition with a single subject in frame, gentle camera movement, warm focused lighting, the visual action shows exactly what the line says, phone-first vertical framing, clean background, no extra text on screen.`;
+}
+
 function buildAutoScene(
   unit: ScriptUnit,
   unitIndex: number,
@@ -288,8 +296,7 @@ function buildAutoScene(
 ): Record<string, any> {
   const text = unit.text;
   const style = opts.skillStyleName || 'cinematic';
-  const visualPrompt =
-    `One clear scene for this exact spoken line: "${text}". ${style} composition with a single subject in frame, gentle camera movement, warm focused lighting, the visual action shows exactly what the line says, phone-first vertical framing, clean background, no extra text on screen.`;
+  const visualPrompt = buildLineVisualPrompt(text, style);
   return {
     id: `sc-gap-${unit.id}`,
     title: shortHook(text) || `Scene ${unitIndex + 1}`,
@@ -566,7 +573,7 @@ export interface SplitLineReport {
  */
 export function splitScenesPerLine<S extends Record<string, any>>(
   scenes: S[],
-  opts: { generatedMode: boolean },
+  opts: { generatedMode: boolean; skillStyleName?: string },
 ): { scenes: S[]; addedUnits: ScriptUnit[]; report: SplitLineReport } {
   const report: SplitLineReport = {
     scenesBefore: scenes.length,
@@ -575,6 +582,7 @@ export function splitScenesPerLine<S extends Record<string, any>>(
     lines: 0,
   };
   if (!opts.generatedMode) return { scenes: [...scenes], addedUnits: [], report };
+  const style = opts.skillStyleName || 'cinematic';
   const addedUnits: ScriptUnit[] = [];
   const out: S[] = [];
   let autoCounter = 0;
@@ -613,6 +621,14 @@ export function splitScenesPerLine<S extends Record<string, any>>(
       part.sourceUnitId = unit.id;
       part.onScreenText = shortHook(sentence);
       part.durationSec = Math.max(2, unit.durationSec);
+      // Every split part is now a DIFFERENT sentence — give it its own
+      // visual prompt instead of inheriting the parent's (which described
+      // the whole multi-sentence narration and was identical on every
+      // part). visualConcept is deleted, not rebuilt here, so the existing
+      // extractVisualConcept() fallback at orchestrator.ts:935 derives it
+      // fresh from THIS part's new prompt/narration.
+      part.visualPrompt = buildLineVisualPrompt(sentence, style);
+      delete part.visualConcept;
       delete part.srtStartSec;
       delete part.srtEndSec;
       out.push(part as S);
