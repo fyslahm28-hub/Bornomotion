@@ -71,6 +71,7 @@ import { diversifyScenes, extractVisualConcept, profileFor } from './designDirec
 import { recipePromptBlock, enforceRhythm, beatSync } from './sceneRecipes.ts';
 import { ILLUSTRATION_PROMPT } from './illustrationPrompt.ts';
 import { assignSceneVisuals, enforceGlobalTitleUniqueness } from './subjectVisuals.ts';
+import { uniquifyScreenText } from './screenText.ts';
 import { paintScenes } from './sceneArtist.ts';
 import { scoreScenes } from './qualityGate.ts';
 import { sanitizeSvg } from '../src/utils/sceneImages.ts';
@@ -620,6 +621,7 @@ DESIGN DIRECTOR RULES (mandatory):
 - DISTINCT TITLES: every scene's "title" and "onScreenText" must be DIFFERENT from the previous scene's — derive each headline from that scene's own sentence. Never repeat a headline across scenes: a repeated headline makes two scenes look like one frozen frame.
 - Each scene uses a different background/accent palette that fits the theme; final scene transition = fade.
 - onScreenText is a SHORT hook (max 6 words) and must NOT repeat the subtitle: add the key term, a number, a question, or the reference. subtitleText = the full narration sentence.
+- NO REPEATS ANYWHERE: across the WHOLE video no two scenes may share the same title or the same onScreenText (an end-card line appears ONCE, on the last scene only). A title must not simply be the first words of subtitleText.
 - elements: max 2 per scene, small (size ≤ 0.15), never in the middle text band (the app places them in top/bottom slots).
 - sfx: max 2 per scene, timed to the text entrance (at 0.1–0.6s) and the key word.
 - Output ONLY compact JSON. visualPrompt: 250-500 characters per scene — subject, action, environment, props, composition, shot size, camera movement, lighting, visual style, character appearance, expression, animation, layer relationships, continuity. No filler words just to add length.
@@ -898,6 +900,8 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   // no recipe/diversify step can overwrite the picture with a "?" again.
   scenes = assignSceneVisuals(scenes);
   scenes = enforceGlobalTitleUniqueness(scenes);
+  // Big on-screen text must not copy the caption and must not repeat anywhere in the video.
+  scenes = uniquifyScreenText(scenes);
 
   // Stage 2: one small focused model call per scene draws a picture of what the
   // line says (artSource:'ai'); any failure keeps the deterministic template.

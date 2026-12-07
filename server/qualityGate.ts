@@ -1,5 +1,6 @@
 // server/qualityGate.ts — deterministic quality score for a finished scene list. No model calls. Attach to the plan, show it, gate CI on it.
 import { findAdviceMode } from './executionGuard.ts';
+import { echoesCaption } from './screenText.ts';
 
 export interface GateScene {
   id?: string; title?: string; narration?: string; onScreenText?: string; subtitleText?: string; durationSec?: number;
@@ -9,7 +10,7 @@ export interface GateScene {
 export interface GateIssue { code: string; severity: 'high' | 'medium' | 'low'; message: string; penalty: number; }
 export interface QualityReport {
   score: number; grade: 'A' | 'B' | 'C' | 'D'; issues: GateIssue[];
-  metrics: { scenes: number; avgDurationSec: number; maxDurationSec: number; uniquePictures: number; uniqueElements: number; uniqueTextAnims: number; uniqueCameras: number; textRepeatsCaption: number; emptyScenes: number; aiPictures: number };
+  metrics: { scenes: number; avgDurationSec: number; maxDurationSec: number; uniquePictures: number; uniqueElements: number; uniqueTextAnims: number; uniqueCameras: number; textRepeatsCaption: number; titleRepeatsCaption: number; repeatedOnScreen: number; emptyScenes: number; aiPictures: number };
 }
 
 const norm = (s = '') => s.toLowerCase().replace(/[\s\p{P}]+/gu, ' ').trim();
@@ -26,7 +27,10 @@ export function scoreScenes(scenes: GateScene[], opts: { scriptUnits?: number; s
   const pics = scenes.map((s) => (s.illustrationSvg ? hash(s.illustrationSvg) : s.imageDataUrl ? hash(s.imageDataUrl.slice(-200)) : ''));
   const els = scenes.map((s) => s.elements?.[0]?.type || '');
   const empty = scenes.filter((s) => !s.illustrationSvg && !s.imageDataUrl && !(s.elements && s.elements.length)).length;
-  const dupText = scenes.filter((s) => s.onScreenText && (s.subtitleText || s.narration) && overlap(s.onScreenText, s.subtitleText || s.narration || '') >= 0.8).length;
+  // "Repeats the caption" = a contiguous copy of it (see screenText.echoesCaption).
+  // A short key phrase picked out of the sentence is deliberate emphasis, not a repeat.
+  const dupText = scenes.filter((s) => s.onScreenText && (s.subtitleText || s.narration) && echoesCaption(s.onScreenText, s.subtitleText || s.narration || '')).length;
+  const titleEchoes = scenes.filter((s) => s.title && (s.subtitleText || s.narration) && echoesCaption(s.title, s.subtitleText || s.narration || '')).length;
 
   if (n === 0) add('no_scenes', 'high', 'No scenes were produced.', 100);
   if (opts.scriptUnits && n < Math.ceil(opts.scriptUnits * 0.8)) add('collapsed', 'high', `Only ${n} scenes for ${opts.scriptUnits} script lines (story was squeezed into too few scenes).`, 25);
@@ -54,10 +58,22 @@ export function scoreScenes(scenes: GateScene[], opts: { scriptUnits?: number; s
       Math.min(20, repeatedTitles.length * 6),
     );
   }
+  // Same big on-screen text on more than one scene (live: end card repeated on scenes 18-21).
+  const screenCounts = new Map<string, number>();
+  for (const s of scenes) {
+    const k = norm(s.onScreenText || '');
+    if (k) screenCounts.set(k, (screenCounts.get(k) || 0) + 1);
+  }
+  const repeatedScreen = [...screenCounts.entries()].filter(([, c]) => c > 1);
+  if (repeatedScreen.length) {
+    const extra = repeatedScreen.reduce((a, [, c]) => a + (c - 1), 0);
+    add('repeated_onscreen_text', 'medium', `${extra} scene(s) show the same big on-screen text as an earlier scene (e.g. "${repeatedScreen[0][0].slice(0, 40)}" × ${repeatedScreen[0][1]}).`, Math.min(20, extra * 5));
+  }
+  if (n > 3 && titleEchoes / n > 0.4) add('title_repeats_caption', 'medium', `Scene title is a copy of the caption in ${titleEchoes} of ${n} scenes (same words twice).`, 8);
   const advice = findAdviceMode({ summary: opts.summary, skillReason: opts.skillReason, scenes: scenes as any });
   if (advice.length) add('advice_mode', 'high', `Agent wrote advice instead of video content (${advice.slice(0, 3).join(', ')}).`, 40);
 
   const score = Math.max(0, 100 - issues.reduce((a, i) => a + i.penalty, 0));
   return { score, grade: score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : 'D', issues,
-    metrics: { scenes: n, avgDurationSec: +avg.toFixed(2), maxDurationSec: +max.toFixed(2), uniquePictures: uniq(pics), uniqueElements: uniq(els), uniqueTextAnims: uniq(scenes.map((s) => s.textAnimation || '')), uniqueCameras: uniq(scenes.map((s) => s.camera || '')), textRepeatsCaption: dupText, emptyScenes: empty, aiPictures: scenes.filter((s) => s.artSource === 'ai').length } };
+    metrics: { scenes: n, avgDurationSec: +avg.toFixed(2), maxDurationSec: +max.toFixed(2), uniquePictures: uniq(pics), uniqueElements: uniq(els), uniqueTextAnims: uniq(scenes.map((s) => s.textAnimation || '')), uniqueCameras: uniq(scenes.map((s) => s.camera || '')), textRepeatsCaption: dupText, titleRepeatsCaption: titleEchoes, repeatedOnScreen: repeatedScreen.length, emptyScenes: empty, aiPictures: scenes.filter((s) => s.artSource === 'ai').length } };
 }
