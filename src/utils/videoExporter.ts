@@ -921,11 +921,18 @@ function drawCatalogCaptions(
   const cleanText = stripVoiceTags(rawSource);
   if (!cleanText) return;
   // captionDuplicatesOnScreen: the same words must not be shown twice (big title + caption).
+  // Checked BOTH directions: a short caption fully inside a long title (original check),
+  // and a short title fully inside a long caption (title-is-prefix-of-subtitle case —
+  // e.g. scene with title "...পথ বন্ধ মনে" and subtitle "...পথ বন্ধ মনে হয়, হয়তো...").
   {
     const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
-    const on = new Set(norm(scene.onScreenText || ''));
+    const onWords = norm(scene.onScreenText || '');
+    const on = new Set(onWords);
     const cw = norm(cleanText);
-    if (on.size > 0 && cw.length > 0 && cw.filter((w) => on.has(w)).length / cw.length >= 0.8) return;
+    const cwSet = new Set(cw);
+    const captionWordsInTitle = on.size > 0 && cw.length > 0 && cw.filter((w) => on.has(w)).length / cw.length >= 0.8;
+    const titleWordsInCaption = onWords.length > 0 && cwSet.size > 0 && onWords.filter((w) => cwSet.has(w)).length / onWords.length >= 0.8;
+    if (captionWordsInTitle || titleWordsInCaption) return;
   }
 
   const u = Math.min(W, H) / 1080;
