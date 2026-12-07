@@ -504,6 +504,12 @@ export function enforceOneScenePerLine<S extends Record<string, any>>(
             part.autoCreated = true;
             part.onScreenText = shortHook(sentence);
             report.split++;
+            // Only the first split keeps the model's picture; the rest get
+            // their subject picture from assignSceneVisuals (same rule as
+            // splitScenesPerLine — one picture on every sentence would be
+            // as wrong as no picture).
+            delete part.illustrationSvg;
+            delete part.imageDataUrl;
           }
           part.narration = sentence;
           part.subtitleText = sentence;

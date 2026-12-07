@@ -11,6 +11,7 @@ import type {
   SceneItem,
 } from '../types/bornomotion';
 import { layoutElements, dedupeScreenText } from './sceneLayout.ts';
+import { sanitizeSvg } from './sceneImages.ts';
 
 export const SFX_TYPES = [
   'whoosh', 'whoosh_soft', 'ding', 'chime', 'bell', 'drop', 'water', 'wind', 'birds', 'rain',
@@ -898,6 +899,24 @@ export function normalizeImportedSceneItem(scRaw: Record<string, any>, idx: numb
     ),
     accentColor: String(sc.accentColor ?? sc.accent_color ?? sc.accent ?? '#34D399'),
     ...(sc.mediaDataUrl ? { mediaDataUrl: String(sc.mediaDataUrl) } : {}),
+    // PICTURE FIELDS — never drop these. normalizeImportedSceneItem rebuilds
+    // the scene from a field list, and until round 2 it omitted the picture:
+    // every project save/load (POST /api/projects, PUT restore, Editor load,
+    // export) ran hydrateBornoSceneProjectIfNeeded, which stripped the
+    // illustration the model or assignSceneVisuals had provided — while the
+    // "Initial Save" checkpoint snapshot (a raw clone taken before hydration)
+    // still had it. The preview then showed only a gradient + accent.
+    // Keep a valid sanitized SVG (or the raw raster data URL) so the picture
+    // survives the save/load round-trip and actually draws.
+    ...(typeof sc.illustrationSvg === 'string' && sanitizeSvg(sc.illustrationSvg)
+      ? { illustrationSvg: sanitizeSvg(sc.illustrationSvg) }
+      : {}),
+    ...(typeof sc.imageDataUrl === 'string' && sc.imageDataUrl.trim()
+      ? { imageDataUrl: sc.imageDataUrl }
+      : {}),
+    ...(typeof sc.backgroundStyle === 'string' && sc.backgroundStyle.trim()
+      ? { backgroundStyle: sc.backgroundStyle }
+      : {}),
     transition: typeof rawTransition === 'string' ? rawTransition : 'fade',
     textAnimation: String(resolvedTextAnim),
     ...(resolvedCaptionAnim ? { captionAnimation: String(resolvedCaptionAnim) } : {}),

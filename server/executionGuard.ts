@@ -10,7 +10,7 @@ You are not a chatbot and not a consultant. You are the production engine of a v
 - "summary" = 1–2 sentences describing THIS video (what happens in it). "skillReason" = a short internal reason, not advice.
 - The skill rules below are INTERNAL production rules. Apply them silently. Do not quote, list or teach them in any field.`;
 
-export const RETRY_NOTE = `YOUR PREVIOUS OUTPUT WAS ADVICE/EXPLANATION INSTEAD OF A VIDEO. Regenerate. Write the actual finished video: real narration lines, real on-screen text, a summary of THIS video. Do not address the user, do not list requirements, do not explain how to make videos. One scene per sentence: if the story has N sentences, return N scenes — one sentence per scene, never two sentences in one scene.`;
+export const RETRY_NOTE = `YOUR PREVIOUS OUTPUT WAS ADVICE/EXPLANATION INSTEAD OF A VIDEO. Regenerate. Write the actual finished video: real narration lines, real on-screen text, a summary of THIS video. Do not address the user, do not list requirements, do not explain how to make videos. One scene per sentence: if the story has N sentences, return N scenes — one sentence per scene, never two sentences in one scene. The story is TOO SHORT: expand a vague topic into a full multi-sentence story — at least 5 sentences (at least 5 scenes) with a beginning, middle and end. Never return a 1–2 sentence story; a 1-sentence video is one static frame and counts as a failure.`;
 
 const PATTERNS: Array<[string, RegExp]> = [
   ['addresses_user', /(তুমি|আপনি|তোমার|আপনার)[^।\n]{0,60}(চাইলে|চান\b|চাও\b|বানাতে|তৈরি করতে|করতে চা)/],
@@ -22,7 +22,7 @@ const PATTERNS: Array<[string, RegExp]> = [
   ['en_ask', /\b(please (provide|tell|share|specify)|could you (please )?(provide|tell|share))\b/i],
 ];
 
-export interface GuardInput { summary?: string; skillReason?: string; scenes: Array<{ narration?: string; onScreenText?: string; subtitleText?: string; title?: string }>; stepDescriptions?: string[]; }
+export interface GuardInput { summary?: string; skillReason?: string; scenes: Array<{ narration?: string; onScreenText?: string; subtitleText?: string; title?: string }>; stepDescriptions?: string[]; generatedMode?: boolean; }
 
 export function findAdviceMode(inp: GuardInput): string[] {
   const hits = new Set<string>();
@@ -44,6 +44,13 @@ export function findAdviceMode(inp: GuardInput): string[] {
     .filter((x) => x.length > 3).length;
   if (inp.scenes.length === 1 && sentenceCount >= 3) hits.add('single_scene_multi_sentence');
   if (inp.scenes.length === 2 && sentenceCount >= 6) hits.add('single_scene_multi_sentence');
+  // TOO SHORT A STORY (generated mode only — a user-supplied script/SRT is
+  // never expanded): the model may write a 1-sentence story, and one scene
+  // per sentence then correctly yields 1 scene — one static frame for the
+  // whole video. Generated videos need at least 5 sentences / 5 scenes.
+  if (inp.generatedMode === true && (inp.scenes.length < 3 || sentenceCount < 3)) {
+    hits.add('too_short_story');
+  }
   return [...hits];
 }
 
