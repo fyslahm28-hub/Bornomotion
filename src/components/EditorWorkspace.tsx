@@ -1014,6 +1014,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             </h1>
             <div className="flex items-center gap-1.5 text-[11px] font-mono-tabular text-[#7FA697]">
               <span className="truncate max-w-[140px]">{project.id}</span>
+              {(() => {
+                const q = (project as { qualityReport?: { score?: number; grade?: string } }).qualityReport;
+                if (!q || typeof q.score !== 'number') return null;
+                return <span className="text-[#E5B84B]">· Quality: {q.score}/100 ({q.grade})</span>;
+              })()}
               <button
                 type="button"
                 onClick={() => {
