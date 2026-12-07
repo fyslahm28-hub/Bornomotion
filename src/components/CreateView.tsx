@@ -137,6 +137,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
   const [lastPromptForRetry, setLastPromptForRetry] = useState<string | null>(null);
   // Plan currently being confirmed (confirm button disabled while saving).
   const [confirmingPlanMsgId, setConfirmingPlanMsgId] = useState<string | null>(null);
+  // Unified Agent voice turn in flight (record-then-send via /api/agent/chat).
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const activeAbortRef = useRef<AbortController | null>(null);
 
   // Video & Studio Parameters (default Auto, expandable below)
@@ -1002,6 +1004,73 @@ export const CreateView: React.FC<CreateViewProps> = ({
     );
   };
 
+  // Unified Agent push-to-talk: a recorded clip is sent to /api/agent/chat
+  // as a voice turn (server transcribes it, then runs a normal turn). The
+  // reply is appended like any chat message — a video_plan attachment shows
+  // the existing Approve button, which uses handleConfirmPlan as usual.
+  // Text turns stay on /api/agent/studio-stream (SSE stages + idempotency);
+  // voice turns accumulate in one persisted conversation via localStorage.
+  const handleSendVoiceClip = async (mimeType: string, base64: string) => {
+    if (voiceBusy) return;
+    setVoiceBusy(true);
+    try {
+      const storedId = localStorage.getItem('bornomotion-conversation-id') || undefined;
+      const res = await fetch(resolveApiUrl('/api/agent/chat'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: storedId,
+          audioBase64: { mimeType, data: base64 },
+          language: lang === 'en' ? 'English' : 'Bengali',
+          uiLanguage: lang === 'en' ? 'en' : 'bn',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Voice turn failed.');
+      localStorage.setItem('bornomotion-conversation-id', data.conversationId as string);
+      const heard =
+        (data.transcript as string | undefined) ||
+        (isBn ? '🎤 ভয়েস মেসেজ' : '🎤 Voice message');
+      const reply = data.reply as {
+        content: string;
+        attachment?: { type: string; plan?: AgentTaskPlan };
+      };
+      const stamp = Date.now().toString(36);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-vu-${stamp}`,
+          role: 'user',
+          text: heard,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          id: `msg-va-${stamp}`,
+          role: 'assistant',
+          text: reply.content,
+          timestamp: new Date().toISOString(),
+          intent: reply.attachment?.type === 'video_plan' ? 'plan' : 'chat',
+          plan:
+            reply.attachment?.type === 'video_plan' ? reply.attachment.plan : undefined,
+        },
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Voice turn failed.';
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-ve-${Date.now().toString(36)}`,
+          role: 'assistant',
+          text: msg,
+          timestamp: new Date().toISOString(),
+          error: msg,
+        },
+      ]);
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
   // --- QUICK TEMPLATE LOADING ---
   const handleSelectTemplate = async (tpl: ProjectTemplate) => {
     setGenerationState('generating');
@@ -1659,7 +1728,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
             messages={messages}
             composerText={composerText}
             setComposerText={setComposerText}
-            isGenerating={chatStreaming || generationState === 'generating'}
+            isGenerating={chatStreaming || generationState === 'generating' || voiceBusy}
             aiVoiceReplyEnabled={aiVoiceReplyEnabled}
             setAiVoiceReplyEnabled={(v) => {
               setAiVoiceReplyEnabled(v);
@@ -1668,6 +1737,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
             speakingMessageId={speakingMessageId}
             onToggleSpeakMessage={handleToggleSpeakMessage}
             onSendMessage={(override, forceIntent) => void handleSendMessage(override, forceIntent)}
+            onSendVoiceClip={(mimeType, base64) => void handleSendVoiceClip(mimeType, base64)}
             onCancelGeneration={handleCancelGeneration}
             onResetChat={handleResetChat}
             onConfirmPlan={(msgId, plan) => void handleConfirmPlan(msgId, plan)}
