@@ -106,6 +106,13 @@ interface CreateStudioChatProps {
   speakingMessageId: string | null;
   onToggleSpeakMessage: (msg: StudioChatMessage) => void;
   onSendMessage: (overrideText?: string, forceIntent?: 'chat' | 'create' | 'edit') => void;
+  /**
+   * Push-to-talk voice turn (Unified Agent): when provided, the MediaRecorder
+   * fallback sends the recorded clip straight to /api/agent/chat as a voice
+   * turn instead of transcribing it into the composer. When absent, the old
+   * transcribe-into-composer behaviour is kept.
+   */
+  onSendVoiceClip?: (mimeType: string, base64: string) => Promise<void> | void;
   onCancelGeneration: () => void;
   onResetChat: () => void;
   onConfirmPlan: (msgId: string, plan: AgentTaskPlan) => void;
@@ -175,6 +182,7 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
   speakingMessageId,
   onToggleSpeakMessage,
   onSendMessage,
+  onSendVoiceClip,
   onCancelGeneration,
   onResetChat,
   onConfirmPlan,
@@ -299,6 +307,12 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
         reader.onload = async () => {
           try {
             const b64 = String(reader.result || '').split(',')[1] || '';
+            // Unified Agent voice turn: send the clip straight to
+            // /api/agent/chat (record-then-send) when the parent wires it.
+            if (onSendVoiceClip) {
+              await onSendVoiceClip(blob.type || 'audio/webm', b64);
+              return;
+            }
             const res = await fetch(resolveApiUrl('/api/agent/audio-analyze'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },

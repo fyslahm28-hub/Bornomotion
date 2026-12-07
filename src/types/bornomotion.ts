@@ -690,6 +690,50 @@ export interface AgentTaskPlan {
   };
 }
 
+/**
+ * Unified Conversational Agent — intents for the persisted chat engine
+ * (server/conversationAgent.ts). 'conversation' is the fail-safe: the chat
+ * never blocks because classification failed.
+ */
+export type AgentIntent =
+  | 'conversation'
+  | 'question'
+  | 'brainstorm'
+  | 'explanation'
+  | 'video_create'
+  | 'video_edit'
+  | 'video_status'
+  | 'voice_conversation';
+
+export interface ConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: number;
+  /** Set only on assistant messages that carried a plan/approval/progress payload. */
+  attachment?:
+    | { type: 'video_plan'; plan: AgentTaskPlan }
+    | { type: 'approval_request'; planSnapshotId: string }
+    | { type: 'video_result'; projectId: string }
+    | { type: 'error'; message: string };
+  /** A ready-to-produce prompt the assistant suggested for this turn. */
+  suggestedVideoPrompt?: string;
+}
+
+export interface ConversationState {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ConversationMessage[];
+  currentIntent: AgentIntent;
+  /** Set once a plan exists for this conversation and is awaiting the user's one approval. */
+  pendingPlan?: AgentTaskPlan;
+  pendingPlanSnapshotId?: string;
+  awaitingApproval: boolean;
+  /** Set once approved + a project has been created from the plan. */
+  activeProjectId?: string;
+}
+
 export interface SkillCharacterBibleEntry {
   name: string;
   role: string;
