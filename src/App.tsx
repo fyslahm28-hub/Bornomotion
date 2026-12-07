@@ -184,7 +184,7 @@ export default function App() {
   const [bootWaking, setBootWaking] = useState(false);
   const [bootFailed, setBootFailed] = useState<string | null>(null);
   const [bootRetryTick, setBootRetryTick] = useState(0);
-  const [createInitialMode, setCreateInitialMode] = useState<'code' | 'prompt'>('code');
+  const [createInitialMode, setCreateInitialMode] = useState<'code' | 'prompt'>('prompt');
   const [editorState, setEditorState] = useState<{
     project: BornoProject;
     bundle?: BundledPreviewResult | null;
@@ -448,10 +448,13 @@ export default function App() {
     }
   };
 
-  const navigateTo = (dest: MainDestination) => {
+  const navigateTo = (dest: MainDestination, mode?: 'code' | 'prompt') => {
     if (dest === 'tools' && !hasFeaturePermission(licenseState, 'premiumTools')) {
       setPermissionNotice(copy.common.permissionDeniedTools);
       return;
+    }
+    if (dest === 'create') {
+      setCreateInitialMode(mode ?? 'prompt');
     }
     setPermissionNotice(null);
     try {
@@ -767,7 +770,7 @@ export default function App() {
       )}
 
       {/* Main Content Container */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-10">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 pt-2.5 sm:pt-6 pb-20 md:pb-10 overflow-x-hidden">
         {activeNav === 'home' && (
           <HomeView
             lang={lang}
@@ -775,10 +778,7 @@ export default function App() {
             templates={templates}
             loading={!bootLoaded}
             onQuickCodeImport={handleQuickCodeImport}
-            onNavigateCreate={(mode) => {
-              setCreateInitialMode(mode);
-              navigateTo('create');
-            }}
+            onNavigateCreate={(mode) => navigateTo('create', mode)}
             onNavigateProjects={() => navigateTo('projects')}
             onOpenProject={(proj, tab) => openEditor(proj, tab || 'preview')}
             onUseTemplate={handleUseTemplate}
@@ -804,9 +804,14 @@ export default function App() {
             initialMode={createInitialMode}
             providers={providers}
             skills={skills}
+            templates={templates}
             primaryProviderId={settings.primaryProviderId}
             autoRepairEnabled={settings.autoRepairOnImportError}
             licenseState={licenseState}
+            narrationCredentials={narrationCredentials}
+            onProjectSaved={(proj) =>
+              setProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)])
+            }
             onProjectCreatedAndPreview={handleProjectCreatedAndPreview}
             onNavigateSettings={() => navigateTo('settings')}
           />

@@ -15,7 +15,7 @@ installHtmlJsonGuard();
 // once, then reload so the fresh bundle from the APK takes over.
 async function setupServiceWorker(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
-  if (Capacitor.isNativePlatform()) {
+  if (Capacitor.isNativePlatform() || import.meta.env.DEV) {
     try {
       const registrations = await navigator.serviceWorker.getRegistrations();
       const hadController = Boolean(navigator.serviceWorker.controller);
