@@ -1,0 +1,27 @@
+// tests/quality-gate.test.mjs — চালাও: node --experimental-strip-types tests/quality-gate.test.mjs
+import { scoreScenes } from '../server/qualityGate.ts';
+import { validateIllustration, paintScenes } from '../server/sceneArtist.ts';
+let bad = 0; const ok = (c, m) => { if (!c) { bad++; console.log('FAIL', m); } };
+const svgGood = '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><circle cx="50" cy="40" r="20" fill="#FFD166"/><rect x="30" y="60" width="40" height="25" rx="4" fill="#06D6A0"/><rect x="42" y="68" width="16" height="17" fill="#118AB2"/><polygon points="25,60 50,35 75,60" fill="#EF476F"/><circle cx="50" cy="40" r="8" fill="#ffffff"/><line x1="10" y1="90" x2="90" y2="90" stroke="#fff" stroke-width="2"/></svg>';
+const svgPadded = svgGood.replace('</svg>', '<!--' + 'x'.repeat(60) + '--></svg>');
+ok(validateIllustration(svgPadded) !== '', 'good svg accepted');
+ok(validateIllustration('<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#222"/><circle r="5" fill="#333"/></svg>') === '', 'tiny/dark rejected');
+ok(validateIllustration(svgPadded.replace('</svg>', '<text>hi</text></svg>')) === '', 'text rejected');
+ok(validateIllustration('<svg viewBox="0 0 100 100"><script>x</script></svg>') === '', 'script rejected');
+const S = (o) => ({ id: 'a', narration: 'রাহাত রিকশায় উঠল', onScreenText: 'রিকশা', durationSec: 4, illustrationSvg: svgGood + Math.random(), elements: [{ type: 'heart' }], textAnimation: 'fade_up', camera: 'zoom_in', ...o });
+const collapsed = [S({ durationSec: 45, illustrationSvg: '', elements: [{ type: 'question_mark' }] })];
+const r1 = scoreScenes(collapsed, { scriptUnits: 5 }); ok(r1.score < 70 && r1.issues.some((i) => i.code === 'collapsed'), 'collapsed story scored low: ' + r1.score);
+const good = Array.from({ length: 6 }, (_, i) => S({ id: 's' + i, narration: 'দৃশ্য নম্বর ' + i + ' এখানে অন্য কথা', illustrationSvg: svgGood + i, elements: [{ type: ['heart', 'star', 'clock', 'gear', 'sun', 'tree'][i] }], textAnimation: ['fade_up', 'word_by_word', 'mask_reveal', 'blur_in', 'stagger_lines', 'fade_scale'][i], camera: ['zoom_in', 'drift', 'ken_burns', 'punch_in', 'pan_left_to_right', 'slow_mo_push'][i], onScreenText: 'কী' + i }));
+const r2 = scoreScenes(good, { scriptUnits: 6 }); ok(r2.score >= 85, 'varied story scores A: ' + r2.score + JSON.stringify(r2.issues.map((i) => i.code)));
+const same = good.map((s) => ({ ...s, illustrationSvg: svgGood, elements: [{ type: 'heart' }], textAnimation: 'fade_up', camera: 'zoom_in' }));
+const r3 = scoreScenes(same); ok(r3.score < 80 && r3.issues.some((i) => i.code === 'repeated_pictures'), 'identical scenes penalised: ' + r3.score);
+const adv = scoreScenes([S({ narration: 'তুমি যদি ফানি ভিডিও বানাতে চাও তাহলে তোমার ৩টি বিষয় লাগবে' })]); ok(adv.issues.some((i) => i.code === 'advice_mode'), 'advice caught');
+let k = 0;
+const painted = await paintScenes([{ id: '1', narration: 'এক' }, { id: '2', narration: 'দুই' }, { id: '3', narration: 'তিন' }], { call: async () => { k++; if (k === 1) return 'Here: ' + svgPadded; if (k === 2) return 'sorry'; throw new Error('429'); }, concurrency: 1 });
+ok(painted[0].artSource === 'ai' && painted[0].illustrationSvg.startsWith('<svg'), 'ai picture used'); ok(painted[1].artSource === 'template' && painted[2].artSource === 'template', 'fallback on junk/error');
+import { sanitizeSvg } from '../src/utils/sceneImages.ts';
+import { GENERIC_PICTURES, pickGenericSvg } from '../server/genericPictures.ts';
+GENERIC_PICTURES.forEach((g, i) => ok(sanitizeSvg(g) !== '', 'generic picture ' + i + ' passes sanitizer'));
+ok(new Set(GENERIC_PICTURES).size === 8, '8 distinct generic pictures');
+for (let i = 0; i < 20; i++) ok(pickGenericSvg(i, 'abc') !== pickGenericSvg(i + 1, 'abc'), 'neighbours differ ' + i);
+console.log(bad ? 'FAILED ' + bad : 'ALL PASS'); if (bad) process.exitCode = 1;
