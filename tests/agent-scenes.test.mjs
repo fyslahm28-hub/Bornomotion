@@ -4,7 +4,7 @@
 // whole multi-sentence story into ONE scene (one "?" for 45s) is split into
 // one scene per sentence, and every scene gets a real picture + element.
 import { splitScenesPerLine, enforceOneScenePerLine, buildScriptUnits, checkScriptCoverage } from '../server/scriptMapping.ts';
-import { assignSceneVisuals, matchSubject, subjectSvg } from '../server/subjectVisuals.ts';
+import { assignSceneVisuals, matchSubject, matchAllSubjects, subjectSvg, diversifyAdjacentScenes } from '../server/subjectVisuals.ts';
 import { findAdviceMode, guardAdvice, RETRY_NOTE } from '../server/executionGuard.ts';
 import { applyRecipes } from '../server/sceneRecipes.ts';
 import { sanitizeSvg } from '../src/utils/sceneImages.ts';
@@ -221,5 +221,66 @@ const op1 = orphanEnf.scenes.find((s) => s.narration === 'রাহাত কল
 const op2 = orphanEnf.scenes.find((s) => s.narration === 'করিম আম খেল।');
 ok(op1 && typeof op1.illustrationSvg === 'string', 'orphan split part 1 keeps the picture');
 ok(op2 && !op2.illustrationSvg, 'orphan split part 2 does not copy the picture');
+
+// 15. ROUND 3 — the exact live ending (Foysal's phone video): 3 tasbih/prayer
+// scenes with the SAME model title must come out pairwise different —
+// picture, headline and background. Otherwise the cut between them is
+// invisible and the ending reads as one frozen frame.
+const REPEAT_TITLE = 'মন শান্ত থাকুক, সব সহজ হোক আল্লাহ আমাদের সহায় হোন';
+const tasbihConcept = 'তাসবিহ হাতে দোয়া, রাতের শান্তি';
+const ending = assignSceneVisuals([
+  S({ id: 'sc-1', title: REPEAT_TITLE, onScreenText: REPEAT_TITLE, narration: 'সেই ঘুম না আসা রাতটির কথা ভাবুন।', visualConcept: tasbihConcept }),
+  S({ id: 'sc-2', title: REPEAT_TITLE, onScreenText: REPEAT_TITLE, narration: 'বিছানায় যাওয়ার আগে আয়াতুল কুরসি পড়ার কথা হাদীসে বর্ণিত আছে, এবং অনেকে এটিকে রাতের আশ্রয় হিসেবে পড়েন।', visualConcept: tasbihConcept }),
+  S({ id: 'sc-3', title: REPEAT_TITLE, onScreenText: REPEAT_TITLE, narration: 'হয়তো আজ রাতে চিন্তাগুলো থামবে না, তবু মন শান্ত থাকে।', visualConcept: tasbihConcept }),
+]);
+ok(ending.length === 3, 'ending stays 3 scenes');
+ok(new Set(ending.map((s) => s.illustrationSvg)).size === 3, 'ending pictures pairwise different');
+ok(new Set(ending.map((s) => s.title)).size === 3, 'ending titles pairwise different: ' + ending.map((s) => s.title).join(' | '));
+ok(new Set(ending.map((s) => s.onScreenText)).size === 3, 'ending headlines pairwise different');
+ok(new Set(ending.map((s) => s.backgroundStyle)).size === 3, 'ending backgrounds pairwise different: ' + ending.map((s) => s.backgroundStyle).join(','));
+ok(ending[0].illustrationSvg === subjectSvg('prayer'), 'first scene keeps the plain tasbih picture');
+ok(ending[1].illustrationSvg === subjectSvg('bed'), 'second scene falls back to its secondary subject (bed)');
+ok(ending[2].illustrationSvg.includes('#F7C948') && ending[2].illustrationSvg.includes('<g transform='), 'third scene is a gold, shifted tasbih variant, got: ' + ending[2].illustrationSvg.slice(0, 140));
+ok(ending.every((s) => !s.elements.some((e) => e.type === 'question_mark')), 'ending has no question_mark');
+ok(ending.every((s) => sanitizeSvg(s.illustrationSvg).length > 0), 'ending pictures all valid');
+ok(sanitizeSvg(ending[2].illustrationSvg).includes('#F7C948'), 'variant picture survives sanitizeSvg');
+const endingHydrated = hydrateBornoSceneProjectIfNeeded({ id: 'p1', scenes: ending });
+ok(endingHydrated.scenes[2].illustrationSvg.includes('#F7C948'), 'variant picture survives hydrate round-trip');
+ok(endingHydrated.scenes[1].illustrationSvg === subjectSvg('bed'), 'bed picture survives hydrate round-trip');
+
+// 16. ROUND 3 — pure same-subject chain (no secondary subject anywhere):
+// 3 prayer sentences -> plain tasbih, gold variant, teal variant.
+const purePrayer = assignSceneVisuals([
+  S({ id: 'sc-1', title: 'দোয়ার রাত', onScreenText: 'দোয়ার রাত', narration: 'দোয়া করলে মন শান্ত হয়।', visualConcept: '' }),
+  S({ id: 'sc-2', title: 'দোয়ার রাত', onScreenText: 'দোয়ার রাত', narration: 'তাসবিহ পড়তে পড়তে রাত কাটে।', visualConcept: '' }),
+  S({ id: 'sc-3', title: 'দোয়ার রাত', onScreenText: 'দোয়ার রাত', narration: 'নামাজের পর মন হালকা লাগে।', visualConcept: '' }),
+]);
+ok(new Set(purePrayer.map((s) => s.illustrationSvg)).size === 3, 'pure-prayer pictures pairwise different');
+ok(purePrayer[0].illustrationSvg === subjectSvg('prayer'), 'pure-prayer first is plain tasbih');
+ok(purePrayer[1].illustrationSvg.includes('#F7C948'), 'pure-prayer second is the gold variant');
+ok(purePrayer[2].illustrationSvg.includes('#34D399'), 'pure-prayer third is the teal variant, got: ' + purePrayer[2].illustrationSvg.slice(0, 120));
+ok(new Set(purePrayer.map((s) => s.title)).size === 3, 'pure-prayer titles pairwise different: ' + purePrayer.map((s) => s.title).join(' | '));
+ok(purePrayer.every((s) => !s.elements.some((e) => e.type === 'question_mark')), 'pure-prayer has no question_mark');
+
+// 17. ROUND 3 — matchAllSubjects + the model's own picture is varied, never replaced.
+ok(JSON.stringify(matchAllSubjects('বিছানায় যাওয়ার আগে তাসবিহ পড়ল।')) === JSON.stringify(['prayer', 'bed']), 'matchAllSubjects returns rule order: ' + JSON.stringify(matchAllSubjects('বিছানায় যাওয়ার আগে তাসবিহ পড়ল।')));
+ok(matchSubject('বিছানায় যাওয়ার আগে তাসবিহ পড়ল।') === 'prayer', 'matchSubject still returns the first (primary) subject');
+const modelSvg = '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="20" fill="#123456"/></svg>';
+const modelRepeat = assignSceneVisuals([
+  S({ id: 'sc-1', title: 'এক', onScreenText: 'এক', narration: 'আকাশ নীল।', illustrationSvg: modelSvg }),
+  S({ id: 'sc-2', title: 'এক', onScreenText: 'এক', narration: 'আকাশ নীল।', illustrationSvg: modelSvg }),
+]);
+ok(modelRepeat[0].illustrationSvg.includes('#123456'), 'model picture kept on first scene');
+ok(modelRepeat[1].illustrationSvg.includes('circle cx="50" cy="50" r="20"') && modelRepeat[1].illustrationSvg.includes('<g transform=') && modelRepeat[1].illustrationSvg !== modelRepeat[0].illustrationSvg, 'repeated model picture is varied in-SVG, not replaced by a template');
+ok(modelRepeat[0].title !== modelRepeat[1].title, 'repeated model titles rewritten from their sentences');
+
+// 18. ROUND 3 — background insurance + single-scene no-op.
+const bgSame = diversifyAdjacentScenes([
+  { ...S({ id: 'sc-1', narration: 'কলা খেল।' }), backgroundStyle: 'rays', illustrationSvg: subjectSvg('banana') },
+  { ...S({ id: 'sc-2', narration: 'আম খেল।' }), backgroundStyle: 'rays', illustrationSvg: subjectSvg('mango') },
+]);
+ok(bgSame[0].backgroundStyle !== bgSame[1].backgroundStyle, 'forced background differs: ' + bgSame.map((s) => s.backgroundStyle).join(','));
+const single = diversifyAdjacentScenes([{ ...S({ id: 'sc-1', narration: 'কলা খেল।' }), illustrationSvg: subjectSvg('banana') }]);
+ok(single.length === 1 && single[0].illustrationSvg === subjectSvg('banana') && single[0].title === 'Scene 1', 'single scene untouched by the post-pass');
 
 console.log(bad ? 'FAILED ' + bad : 'ALL PASS');
