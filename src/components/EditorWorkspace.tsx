@@ -105,6 +105,8 @@ import { CopyBtn, PasteBtn } from './ui/CopyPasteButtons';
 import { copyText } from '../utils/clip';
 import { PreviewEditOverlay } from './PreviewEditOverlay';
 import { ProviderSelector } from './ui/ProviderSelector';
+import { preloadSceneImages } from '../utils/sceneImages.ts';
+import { browserSyncedVoice } from '../utils/syncedVoice.ts';
 import { AgentErrorBanner } from './ui/AgentErrorBanner';
 
 export type EditorTabId =
@@ -411,6 +413,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       audioControllerRef.current?.stop();
     };
   }, []);
+
+  useEffect(() => { void preloadSceneImages(project.scenes as any); }, [project.scenes]);
 
   const syncPlayStateToAudioAndSandbox = (shouldPlay: boolean) => {
     setPlaying(shouldPlay);
@@ -914,36 +918,46 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       setAudioMsg('Select ElevenLabs or Cartesia first.');
       return;
     }
-    const scriptText = project.scenes.map((s) => s.narration).filter(Boolean).join(' ');
-    if (!scriptText.trim()) {
-      setAudioMsg('Add narration text in Scenes first.');
+    if (!project.scenes.some((s) => s.narration?.trim())) {
+      setAudioMsg('আগে দৃশ্যে narration লিখুন।');
       return;
     }
     setTtsBusy(true);
     setAudioMsg(null);
     try {
-      const res = await fetch(resolveApiUrl('/api/narration/tts'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: project.audio.narrationProvider,
-          text: scriptText,
-          voiceId: project.audio.voiceId || undefined,
-          modelId: project.audio.voiceModel || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'TTS failed.');
+      const synced = await browserSyncedVoice(
+        project.scenes.map((s) => ({ id: s.id, narration: s.narration, durationSec: s.durationSec })),
+        async (text) => {
+          const res = await fetch(resolveApiUrl('/api/narration/tts'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: project.audio.narrationProvider,
+              text,
+              voiceId: project.audio.voiceId || undefined,
+              modelId: project.audio.voiceModel || undefined,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'TTS failed.');
+          return data.dataUrl as string;
+        },
+        (d, t) => setAudioMsg(`ভয়েস তৈরি হচ্ছে ${d}/${t}`),
+      );
       const nextProj: BornoProject = {
         ...project,
+        scenes: project.scenes.map((s) => ({
+          ...s,
+          durationSec: synced.scenes.find((x) => x.id === s.id)?.durationSec ?? s.durationSec,
+        })),
         audio: {
           ...project.audio,
-          voiceoverDataUrl: data.dataUrl,
-          voiceoverFileName: `${project.audio.narrationProvider}_narration`,
+          voiceoverDataUrl: synced.voiceoverDataUrl,
+          voiceoverFileName: `${project.audio.narrationProvider}_narration_synced.wav`,
         },
       };
       await persistProject(nextProj, 'Narration audio generated');
-      setAudioMsg('Voiceover synthesized and attached.');
+      setAudioMsg('দৃশ্যভিত্তিক ভয়েসওভার তৈরি ও সময় মেলানো হয়েছে।');
     } catch (err) {
       setAudioMsg(err instanceof Error ? err.message : 'Narration failed.');
     } finally {
