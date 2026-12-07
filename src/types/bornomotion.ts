@@ -219,6 +219,10 @@ export interface SceneSfxItem {
 }
 
 export interface SceneItem {
+  illustrationSvg?: string;
+  imageDataUrl?: string;
+  imagePrompt?: string;
+  backgroundStyle?: string;
   id: string;
   title: string;
   durationSec: number;
