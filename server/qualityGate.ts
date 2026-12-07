@@ -19,7 +19,7 @@ function overlap(a: string, b: string) { const A = wset(a), B = wset(b); if (!A.
 const hash = (s = '') => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
 const uniq = (xs: string[]) => new Set(xs.filter(Boolean)).size;
 
-export function scoreScenes(scenes: GateScene[], opts: { scriptUnits?: number; summary?: string; skillReason?: string } = {}): QualityReport {
+export function scoreScenes(scenes: GateScene[], opts: { scriptUnits?: number; summary?: string; skillReason?: string; targetDurationSec?: number } = {}): QualityReport {
   const n = scenes.length, issues: GateIssue[] = [];
   const add = (code: string, severity: GateIssue['severity'], message: string, penalty: number) => issues.push({ code, severity, message, penalty });
   const durs = scenes.map((s) => Number(s.durationSec) || 0), total = durs.reduce((a, b) => a + b, 0);
@@ -43,6 +43,20 @@ export function scoreScenes(scenes: GateScene[], opts: { scriptUnits?: number; s
   if (n > 2 && dupText / n > 0.6) add('text_repeats_caption', 'medium', 'On-screen text repeats the caption in most scenes (text appears twice).', 8);
   if (empty > 0) add('empty_scenes', 'high', `${empty} scene(s) have no picture and no icon.`, Math.min(20, empty * 10));
   if (n > 0 && Math.min(...durs) < 1.5) add('too_short_scene', 'low', 'Some scenes are shorter than 1.5s.', 5);
+  // Total length vs requested length: without this, a 60s video for a 30s
+  // request scored 100/100. Tolerance matches the QA timing check.
+  if (opts.targetDurationSec && opts.targetDurationSec > 0 && n > 0) {
+    const gap = Math.abs(total - opts.targetDurationSec);
+    const tolerance = Math.max(3, opts.targetDurationSec * 0.15);
+    if (gap > tolerance) {
+      add(
+        'duration_mismatch',
+        'medium',
+        `Video is ${total.toFixed(0)}s but the requested length is ${opts.targetDurationSec}s.`,
+        12,
+      );
+    }
+  }
   const normTitle = (t = '') => t.trim().replace(/\s+/g, ' ').toLowerCase();
   const titleCounts = new Map<string, number>();
   for (const s of scenes) {

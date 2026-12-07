@@ -188,6 +188,12 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const rawCodeTextareaRef = useRef<HTMLTextAreaElement>(null);
+  // Bengali IME (e.g. Gboard) composes one syllable across several key events.
+  // A plain controlled textarea lets React write the intermediate value back
+  // into the DOM mid-composition, which cancels the composition and throws the
+  // just-typed text away — typing looks like it auto-erases. While composing,
+  // leave the DOM alone; commit the text once composition ends.
+  const composerComposingRef = useRef(false);
 
   const [listening, setListening] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
@@ -789,7 +795,16 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
 
               <textarea
                 value={composerText}
-                onChange={(e) => setComposerText(e.target.value)}
+                onCompositionStart={() => {
+                  composerComposingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  composerComposingRef.current = false;
+                  setComposerText(e.currentTarget.value);
+                }}
+                onChange={(e) => {
+                  if (!composerComposingRef.current) setComposerText(e.target.value);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
