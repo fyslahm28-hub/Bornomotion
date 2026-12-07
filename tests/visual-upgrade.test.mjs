@@ -16,6 +16,13 @@ ok(sanitizeSvg('hello')==='' ,'no svg'); ok(sanitizeSvg('<svg>'+'<circle/>'.repe
 LIBRARY_ICON_IDS.forEach(i=>ok(EL_TYPES.includes(i),'icon id not in catalog: '+i));
 LIBRARY_FX_IDS.forEach(i=>ok(FX_TYPES.includes(i),'fx id not in catalog: '+i));
 // every element a recipe uses must now have a real drawing (built-in or library)
-const BUILTIN=['circle','ring','percentage_ring','countdown_ring','star','star5','burst','rub_el_hizb','crescent','hilal_phase','heart','mosque','dome','madinah_dome_silhouette','mihrab_arch','check','counter','big_number_reveal'];
+const BUILTIN=['circle','ring','percentage_ring','countdown_ring','star','star5','burst','rub_el_hizb','crescent','hilal_phase','heart','mosque','dome','madinah_dome_silhouette','mihrab_arch','check','green_tick_badge','counter','big_number_reveal','stick_figure','hand_open','hands_dua','book','hammer','pen','sparkle','arrow_up','ripple_rings','text'];
 for(const r of RECIPES){ for(const e of r.build({headline:'x',items:['a','b'],value:5,left:'a',right:'b',quote:'q'},5).elements) ok(BUILTIN.includes(e.type)||LIBRARY_ICON_IDS.includes(e.type),'recipe '+r.id+' uses undrawn element '+e.type); }
+// FULL COVERAGE: every catalog element id has a real drawing (built-in branch or library painter)
+for(const id of EL_TYPES) ok(BUILTIN.includes(id)||LIBRARY_ICON_IDS.includes(id),'catalog element with no real drawing: '+id);
+ok(new Set([...BUILTIN,...LIBRARY_ICON_IDS]).size===EL_TYPES.length,'icon coverage set size '+new Set([...BUILTIN,...LIBRARY_ICON_IDS]).size+' vs catalog '+EL_TYPES.length);
+// FULL COVERAGE: every catalog FX id has a real drawing (explicit drawProceduralFx branch or library effect)
+const BUILTIN_FX=['rain','digital_rain','snow','snow_storm','rays','god_rays','light_beams_window','spotlight_sweep','neon_grid','retro_sun_grid','hud_overlay','waves','wave_lines','flowing_lines','confetti','confetti_cannon','petals','falling_leaves','stars','ripples'];
+for(const id of FX_TYPES) ok(BUILTIN_FX.includes(id)||LIBRARY_FX_IDS.includes(id),'catalog FX with no real drawing: '+id);
+ok(new Set([...BUILTIN_FX,...LIBRARY_FX_IDS]).size===FX_TYPES.length,'fx coverage set size '+new Set([...BUILTIN_FX,...LIBRARY_FX_IDS]).size+' vs catalog '+FX_TYPES.length);
 console.log(bad?'FAILED '+bad:'ALL PASS');
