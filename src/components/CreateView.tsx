@@ -1,33 +1,23 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  Code2,
-  FileArchive,
-  Globe,
-  GitBranch,
-  Loader2,
-  Play,
-  RotateCcw,
-  SlidersHorizontal,
-  Sparkles,
-  Upload,
-  Wrench,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import type {
   AgentErrorDiagnostics,
   AgentTaskPlan,
   AspectRatio,
   AutoAspectRatio,
+  BengaliFontFamily,
   BornoProject,
   BundledPreviewResult,
+  CaptionAlign,
+  CaptionStyle,
   ClientLicenseState,
   ContentLanguage,
   DurationPreset,
   MusicSfxMode,
+  NarrationCredentialsState,
+  NarrationProviderId,
   ProjectFile,
+  ProjectTemplate,
   ProjectTheme,
   ProjectVisualSettings,
   ProviderConfig,
@@ -43,161 +33,160 @@ import { t } from '../i18n/translations';
 import { BUILTIN_TEMPLATES } from '../../server/defaults';
 import { hasFeaturePermission } from '../utils/licenseClient';
 import {
-  extractReadableTextFromPdfBytes,
   fetchWithRetry,
   isNativeAndroid,
-  pickStudioFilesViaNativeSaf,
+  logClientDiagnostic,
   resolveApiUrl,
+  saveExportedFileToDevice,
+  setKeepScreenOn,
+  uploadBlobInChunks,
 } from '../utils/androidBridge';
-import { SelectDropdown, type SelectOptionItem } from './ui/SelectDropdown';
-import { ProviderSelector } from './ui/ProviderSelector';
-import { SecretInput } from './ui/SecretInput';
-import { AgentErrorBanner } from './ui/AgentErrorBanner';
-import { CopyBtn, PasteBtn } from './ui/CopyPasteButtons';
 import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
   normalizeImportedBornoSceneProject,
 } from '../utils/bornoCatalog';
+import { generateSrtFromScenes } from '../utils/audioEngine';
+import {
+  exportProjectBundleZip,
+  exportScenesVideoFile,
+  type RenderVerificationReport,
+} from '../utils/videoExporter';
+import { CreateStudioChat, type StudioChatMessage } from './CreateStudioChat';
+import { LiveVideoPreviewPlayer, type StudioStageStatusItem } from './LiveVideoPreviewPlayer';
+import { CreateStudioSettings } from './CreateStudioSettings';
 
 interface CreateViewProps {
   lang: UILanguage;
   initialMode: 'code' | 'prompt';
   providers: ProviderConfig[];
   skills?: PublicSkillSummary[];
+  templates?: ProjectTemplate[];
   primaryProviderId: string;
   autoRepairEnabled: boolean;
   licenseState: ClientLicenseState;
+  narrationCredentials?: NarrationCredentialsState;
   onProjectCreatedAndPreview: (project: BornoProject, bundle?: BundledPreviewResult) => void;
+  onProjectSaved?: (project: BornoProject) => void;
   onNavigateSettings?: () => void;
 }
 
-const SAMPLE_HTML_SNIPPET = `<!DOCTYPE html>
-<html lang="bn">
-<head>
-<style>
-  body { margin: 0; height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at 30% 30%, #0E3A2B, #05120D); color: #ECFDF5; font-family: 'Noto Sans Bengali', sans-serif; overflow: hidden; }
-  .card { text-align: center; animation: floatIn 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-  h1 { font-size: clamp(32px, 6vw, 72px); margin: 0; color: #E5B84B; }
-  p { font-size: 22px; color: #A7F3D0; margin-top: 12px; }
-  @keyframes floatIn { from { opacity: 0; transform: translateY(30px) scale(0.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>বর্ণমোশন স্টুডিও</h1>
-    <p>কোনো প্রম্পট ছাড়াই সরাসরি কোড থেকে ভিডিও প্রিভিউ</p>
-  </div>
-</body>
-</html>`;
+function getSpeechLocaleForLang(lang: UILanguage): string {
+  if (lang === 'bn') return 'bn-BD';
+  if (lang === 'hi') return 'hi-IN';
+  if (lang === 'ur') return 'ur-PK';
+  if (lang === 'ne') return 'ne-NP';
+  return 'en-US';
+}
 
-const SAMPLE_REMOTION_SNIPPET = `import React from 'react';
-import { AbsoluteFill, useCurrentFrame, useVideoConfig, interpolate, spring } from 'remotion';
-
-export const VideoConfig = { id: 'QuickDemo', width: 1280, height: 720, fps: 30, durationInFrames: 150 };
-
-export default function QuickDemo() {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const pop = spring({ frame, fps, config: { damping: 12 } });
-  const x = interpolate(frame, [0, 150], [-40, 40]);
-
-  return (
-    <AbsoluteFill style={{ background: '#06140F', color: '#ECFDF5', justifyContent: 'center', alignItems: 'center', fontFamily: "'Noto Sans Bengali', sans-serif" }}>
-      <div style={{ transform: \`scale(\${pop}) translateX(\${x}px)\`, textAlign: 'center' }}>
-        <div style={{ color: '#E5B84B', fontSize: 20, letterSpacing: 3 }}>REMOTION SANDBOX</div>
-        <h1 style={{ fontSize: 62, margin: '12px 0' }}>স্বাধীন কোড অ্যানিমেশন</h1>
-        <div style={{ color: '#34D399', fontSize: 24 }}>Frame {frame} / 150</div>
-      </div>
-    </AbsoluteFill>
-  );
-}`;
-
-const DURATIONS: DurationPreset[] = [
-  'Auto',
-  '15s',
-  '30s',
-  '45s',
-  '60s',
-  '90s',
-  '2m',
-  '3m',
-  '5m',
-  '10m',
-];
-const ASPECTS: AutoAspectRatio[] = ['Auto', '9:16', '16:9', '1:1', '4:5'];
-const LANGUAGES: ContentLanguage[] = [
-  'Auto',
-  'Bengali',
-  'English',
-  'Bengali+English',
-  'Hindi',
-  'Urdu',
-  'Nepali',
-];
-const VISUAL_STYLES: VisualStylePreset[] = [
-  'Auto',
-  'Cinematic',
-  'Motion Graphics',
-  'Documentary',
-  '2D/3D Cartoon',
-  'Explainer',
-  'Typography Storytelling',
-  'Stickman Story',
-];
-const THEMES: ProjectTheme[] = [
-  'Auto',
-  'Religious',
-  'Tech',
-  'Motivational',
-  'Creative',
-  'Emotional',
-  'Food',
-  'Education',
-  'Story',
-  'Health',
-  'Advertisement',
-];
-const VOICE_MODES: VoiceSelectionMode[] = ['Auto', 'none', 'elevenlabs', 'cartesia'];
-const ASSET_MODES: VisualAssetsMode[] = [
-  'Auto',
-  'Vector & Kinetic',
-  'Gradient & Typography',
-  'Character & Scene',
-];
-const MUSIC_MODES: MusicSfxMode[] = [
-  'Auto',
-  'ambient-pad',
-  'cinematic-drone',
-  'calm-strings-pad',
-  'nature',
-  'rain',
-  'ocean',
-  'deep-space',
-  'soft-hum',
-  'none',
-];
-const SUBTITLE_MODES: SubtitlesMode[] = ['Auto', 'enabled', 'disabled'];
-const TRANSITION_MODES: TransitionsMode[] = ['Auto', 'fade', 'slide', 'cut', 'zoom'];
+function makeWelcomeMessage(lang: UILanguage): StudioChatMessage {
+  return {
+    id: 'msg-welcome',
+    role: 'assistant',
+    intent: 'chat',
+    timestamp: new Date().toISOString(),
+    text:
+      lang === 'bn'
+        ? 'হ্যালো! আমি BornoMotion AI।\nআপনি কেমন ধরনের ভিডিও বানাতে চান — মজার গল্প, ইসলামিক বাণী, ডকুমেন্টারি, নাকি টেক এক্সপ্লেইনার? আইডিয়া নিয়ে কথা বলুন অথবা সরাসরি বলুন কী ভিডিও বানাবো!'
+        : 'Hello! I am BornoMotion AI.\nTell me what kind of video you want to create — comedy, story, documentary, or explainer. We can brainstorm first or jump straight into creating your video!',
+  };
+}
 
 export const CreateView: React.FC<CreateViewProps> = ({
   lang,
   initialMode,
   providers,
   skills = [],
-  primaryProviderId,
+  templates = BUILTIN_TEMPLATES,
   autoRepairEnabled,
   licenseState,
+  narrationCredentials,
   onProjectCreatedAndPreview,
+  onProjectSaved,
   onNavigateSettings,
 }) => {
+  const isBn = lang === 'bn';
+  const copy = t(lang);
   const canCodeImport = hasFeaturePermission(licenseState, 'codeImportAutoPreview');
   const canAiStudio = hasFeaturePermission(licenseState, 'aiVideoStudio');
-  const copy = t(lang);
-  const [mode, setMode] = useState<'code' | 'prompt'>(initialMode);
-  const [importTab, setImportTab] = useState<'paste' | 'files' | 'github' | 'url'>('paste');
+  const canHighResExport = hasFeaturePermission(licenseState, 'exportQuality');
 
-  // Code Import states
+  // Top-level studio tabs inside the Left panel
+  const [leftTab, setLeftTab] = useState<'chat' | 'templates' | 'code'>(
+    initialMode === 'code' ? 'code' : 'chat',
+  );
+
+  useEffect(() => {
+    setLeftTab(initialMode === 'code' ? 'code' : 'chat');
+  }, [initialMode]);
+
+  // Conversational Chat States
+  const [messages, setMessages] = useState<StudioChatMessage[]>(() => [makeWelcomeMessage(lang)]);
+  const [composerText, setComposerText] = useState('');
+  const [aiVoiceReplyEnabled, setAiVoiceReplyEnabled] = useState(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const ttsAudioPlayerRef = useRef<HTMLAudioElement | null>(null);
+
+  // Live Preview & Generation States
+  const [activeProject, setActiveProject] = useState<BornoProject | null>(null);
+  const [activeBundle, setActiveBundle] = useState<BundledPreviewResult | null>(null);
+  const [generationState, setGenerationState] = useState<'idle' | 'generating' | 'ready' | 'error'>('idle');
+  const [activeStages, setActiveStages] = useState<StudioStageStatusItem[]>([]);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewDiagnostics, setPreviewDiagnostics] = useState<AgentErrorDiagnostics | null>(null);
+  const [lastPromptForRetry, setLastPromptForRetry] = useState<string | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  // Video & Studio Parameters (default Auto, expandable below)
+  const [duration, setDuration] = useState<DurationPreset>('Auto');
+  const [aspectRatio, setAspectRatio] = useState<AutoAspectRatio>('Auto');
+  const [fps, setFps] = useState<24 | 30>(30);
+  const [visualStyle, setVisualStyle] = useState<VisualStylePreset>('Auto');
+  const [contentLanguage, setContentLanguage] = useState<ContentLanguage>('Auto');
+  const [theme, setTheme] = useState<ProjectTheme>('Auto');
+  const [voiceMode, setVoiceMode] = useState<VoiceSelectionMode>('Auto');
+  const [visualAssetsMode, setVisualAssetsMode] = useState<VisualAssetsMode>('Auto');
+  const [musicSfxMode, setMusicSfxMode] = useState<MusicSfxMode>('Auto');
+  const [subtitlesMode, setSubtitlesMode] = useState<SubtitlesMode>('Auto');
+  const [transitionsMode, setTransitionsMode] = useState<TransitionsMode>('Auto');
+  const [selectedSkillId, setSelectedSkillId] = useState<string>('auto');
+  const [fallbackSkills, setFallbackSkills] = useState<PublicSkillSummary[]>([]);
+  const [selectedProviderId, setSelectedProviderId] = useState<string>('auto');
+  const [selectedModelId, setSelectedModelId] = useState<string>('auto');
+  const [srtNotes, setSrtNotes] = useState<string>('');
+  const [planFirst, setPlanFirst] = useState<boolean>(false);
+
+  // Fine-grained visual & audio settings
+  const [fontFamily, setFontFamily] = useState<BengaliFontFamily>('Noto Sans Bengali');
+  const [endCardEnabled, setEndCardEnabled] = useState<boolean>(true);
+  const [endCardText, setEndCardText] = useState<string>('BornoMotion Studio');
+  const [autoColorPalette, setAutoColorPalette] = useState<boolean>(true);
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyle>('word_highlight');
+  const [captionAlign, setCaptionAlign] = useState<CaptionAlign>('center');
+  const [captionSize, setCaptionSize] = useState<number>(22);
+  const [musicVolume, setMusicVolume] = useState<number>(0.25);
+  const [sfxVolume, setSfxVolume] = useState<number>(0.75);
+  const [autoSfx, setAutoSfx] = useState<boolean>(true);
+  const [fadeOutEnabled, setFadeOutEnabled] = useState<boolean>(true);
+  const [synthesizingTts, setSynthesizingTts] = useState(false);
+  const [ttsStatusMessage, setTtsStatusMessage] = useState<string | null>(null);
+
+  // Export states
+  const [exportQuality, setExportQuality] = useState<'720p' | '1080p' | '4K'>('720p');
+  const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
+  const [exportStage, setExportStage] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<{
+    url: string;
+    fileName: string;
+    blob?: Blob;
+    savedPath?: string;
+    report: RenderVerificationReport;
+  } | null>(null);
+  const exportCancelRef = useRef(false);
+
+  // Code Import States (preserved completely inside Code tab)
+  const [importTab, setImportTab] = useState<'paste' | 'files' | 'github' | 'url'>('paste');
   const [rawCode, setRawCode] = useState('');
   const [projectName, setProjectName] = useState('');
   const [uploadedFiles, setUploadedFiles] = useState<ProjectFile[]>([]);
@@ -214,133 +203,9 @@ export const CreateView: React.FC<CreateViewProps> = ({
     diagnostics: string;
   } | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const rawCodeTextareaRef = useRef<HTMLTextAreaElement>(null);
-
-  // Prompt-to-Video states (ALL default to Intelligent AUTO)
-  const [topic, setTopic] = useState('');
-  const [srtNotes, setSrtNotes] = useState('');
-  const [duration, setDuration] = useState<DurationPreset>('Auto');
-  const [aspectRatio, setAspectRatio] = useState<AutoAspectRatio>('Auto');
-  const [visualStyle, setVisualStyle] = useState<VisualStylePreset>('Auto');
-  const [contentLanguage, setContentLanguage] = useState<ContentLanguage>('Auto');
-  const [theme, setTheme] = useState<ProjectTheme>('Auto');
-  const [voiceMode, setVoiceMode] = useState<VoiceSelectionMode>('Auto');
-  const [visualAssetsMode, setVisualAssetsMode] = useState<VisualAssetsMode>('Auto');
-  const [musicSfxMode, setMusicSfxMode] = useState<MusicSfxMode>('Auto');
-  const [subtitlesMode, setSubtitlesMode] = useState<SubtitlesMode>('Auto');
-  const [transitionsMode, setTransitionsMode] = useState<TransitionsMode>('Auto');
-  const [planFirst, setPlanFirst] = useState(false);
-  const [selectedSkillId, setSelectedSkillId] = useState<string>('auto');
-  const [fallbackSkills, setFallbackSkills] = useState<PublicSkillSummary[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState('auto');
-  const [showManualOverrides, setShowManualOverrides] = useState(false);
-  const [agentBusy, setAgentBusy] = useState(false);
-  const [agentError, setAgentError] = useState<string | null>(null);
-  const [agentDiagnostics, setAgentDiagnostics] = useState<AgentErrorDiagnostics | null>(null);
-  const [activePlan, setActivePlan] = useState<{
-    plan: AgentTaskPlan;
-    providerId: string;
-    modelId: string;
-  } | null>(null);
-
   const availableSkills = skills.length > 0 ? skills : fallbackSkills;
-  const selectedSkillObj =
-    selectedSkillId === 'auto'
-      ? undefined
-      : availableSkills.find((s) => s.id === selectedSkillId);
 
-  const manualOverrideCount = useMemo(() => {
-    let count = 0;
-    if (duration !== 'Auto') count++;
-    if (aspectRatio !== 'Auto') count++;
-    if (visualStyle !== 'Auto') count++;
-    if (contentLanguage !== 'Auto') count++;
-    if (theme !== 'Auto') count++;
-    if (selectedSkillId !== 'auto') count++;
-    if (selectedProviderId !== 'auto') count++;
-    if (voiceMode !== 'Auto') count++;
-    if (visualAssetsMode !== 'Auto') count++;
-    if (musicSfxMode !== 'Auto') count++;
-    if (subtitlesMode !== 'Auto') count++;
-    if (transitionsMode !== 'Auto') count++;
-    return count;
-  }, [
-    duration,
-    aspectRatio,
-    visualStyle,
-    contentLanguage,
-    theme,
-    selectedSkillId,
-    selectedProviderId,
-    voiceMode,
-    visualAssetsMode,
-    musicSfxMode,
-    subtitlesMode,
-    transitionsMode,
-  ]);
-
-  const restoreAllAuto = () => {
-    setDuration('Auto');
-    setAspectRatio('Auto');
-    setVisualStyle('Auto');
-    setContentLanguage('Auto');
-    setTheme('Auto');
-    setSelectedSkillId('auto');
-    setSelectedProviderId('auto');
-    setVoiceMode('Auto');
-    setVisualAssetsMode('Auto');
-    setMusicSfxMode('Auto');
-    setSubtitlesMode('Auto');
-    setTransitionsMode('Auto');
-  };
-
-  const primaryProviderSummary = useMemo(() => {
-    const target = providers.find((p) => p.id === primaryProviderId) || providers[0];
-    return target ? `${target.name} · ${target.modelId}` : undefined;
-  }, [providers, primaryProviderId]);
-
-  // Fix 2: বক্সের নিচে লাইভ যাচাই — বৈধ JSON হলে সবুজ সারাংশ, ভুল হলে হলুদ নোট।
-  const pasteValidation = useMemo(() => {
-    if (importTab !== 'paste' || !rawCode.trim()) return null;
-    const attempt = extractBornoSceneJsonAttempt(rawCode);
-    if (!attempt.isJsonAttempt) return null;
-    if (attempt.isSceneJsonAttempt && attempt.parsed && !attempt.errorBn) {
-      const parsed = attempt.parsed as Record<string, unknown>;
-      const rawScenes = Array.isArray(parsed.scenes)
-        ? parsed.scenes
-        : Array.isArray((parsed.project as Record<string, unknown> | undefined)?.scenes)
-          ? ((parsed.project as Record<string, unknown>).scenes as unknown[])
-          : [];
-      const totalSec = rawScenes.reduce((acc, s) => {
-        const sc = (s || {}) as Record<string, unknown>;
-        const d = Number(sc.durationSec ?? sc.duration_sec ?? sc.duration ?? 0);
-        return acc + (Number.isFinite(d) && d > 0 ? d : 0);
-      }, 0);
-      const aspect = String(
-        parsed.aspect_ratio ??
-          parsed.aspectRatio ??
-          (parsed.project as Record<string, unknown> | undefined)?.aspect_ratio ??
-          (parsed.project as Record<string, unknown> | undefined)?.aspectRatio ??
-          '9:16',
-      );
-      return {
-        ok: true as const,
-        text: `✓ ${rawScenes.length} টি দৃশ্য${totalSec > 0 ? `, ${totalSec} সেকেন্ড` : ''}, ${aspect}`,
-      };
-    }
-    if (attempt.errorBn) return { ok: false as const, text: attempt.errorBn };
-    return null;
-  }, [rawCode, importTab]);
-
-  // Fix 2: খালি বক্সে বোতাম বন্ধ — লাল এরর নয়, ধূসর নোট দেখাবে।
-  const isRunDisabled =
-    codeLoading ||
-    (importTab === 'paste' && !rawCode.trim()) ||
-    (importTab === 'files' && uploadedFiles.length === 0) ||
-    (importTab === 'github' && !githubUrl.trim()) ||
-    (importTab === 'url' && !sourceUrl.trim());
-
+  // Fetch skills fallback if not already hydrated
   useEffect(() => {
     if (skills.length > 0) return;
     let active = true;
@@ -351,112 +216,77 @@ export const CreateView: React.FC<CreateViewProps> = ({
           setFallbackSkills(data.skills);
         }
       })
-      .catch(() => {
-        // ignore if offline; bootstrap will populate when online
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, [skills.length]);
 
-  const inferLang = (name: string): ProjectFile['language'] => {
-    const l = name.toLowerCase();
-    if (l.endsWith('.tsx')) return 'tsx';
-    if (l.endsWith('.jsx')) return 'jsx';
-    if (l.endsWith('.ts')) return 'typescript';
-    if (l.endsWith('.js') || l.endsWith('.mjs')) return 'javascript';
-    if (l.endsWith('.html') || l.endsWith('.htm')) return 'html';
-    if (l.endsWith('.css')) return 'css';
-    if (l.endsWith('.json')) return 'json';
-    if (l.endsWith('.svg')) return 'svg';
-    if (l.endsWith('.srt')) return 'srt';
-    if (l.endsWith('.md') || l.endsWith('.txt')) return 'markdown';
-    return 'asset';
-  };
-
-  const handleNativeAndroidPick = async () => {
-    setCodeError(null);
-    try {
-      const picked = await pickStudioFilesViaNativeSaf();
-      if (picked && picked.length > 0) {
-        setUploadedFiles(picked);
+  // Cleanup active streams, speech, audio, and blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      activeAbortRef.current?.abort();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
       }
-    } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'ফাইল বাছাই ব্যর্থ হয়েছে।');
+      if (ttsAudioPlayerRef.current) {
+        ttsAudioPlayerRef.current.pause();
+        ttsAudioPlayerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (exportResult?.url) {
+        URL.revokeObjectURL(exportResult.url);
+      }
+    };
+  }, [exportResult?.url]);
+
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
     }
-  };
+    if (ttsAudioPlayerRef.current) {
+      ttsAudioPlayerRef.current.pause();
+      ttsAudioPlayerRef.current = null;
+    }
+    setSpeakingMessageId(null);
+  }, []);
 
-  const handleFilesSelected = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    setCodeError(null);
-    const collected: ProjectFile[] = [];
-
-    for (const file of Array.from(fileList)) {
-      if (file.name.toLowerCase().endsWith('.zip')) {
-        const zip = await JSZip.loadAsync(file);
-        const entries = Object.values(zip.files).filter((z) => !z.dir);
-        for (const entry of entries.slice(0, 60)) {
-          if (entry.name.includes('node_modules/') || entry.name.startsWith('__MACOSX')) continue;
-          const isText = /\.(tsx|ts|jsx|js|mjs|html|htm|css|json|svg|srt|md|txt)$/i.test(entry.name);
-          if (isText) {
-            const txt = await entry.async('text');
-            collected.push({
-              path: entry.name,
-              content: txt,
-              language: inferLang(entry.name),
-              sizeBytes: txt.length,
-            });
-          } else if (/\.(png|jpe?g|webp|gif|mp3|wav|woff2?)$/i.test(entry.name)) {
-            const b64 = await entry.async('base64');
-            const ext = entry.name.split('.').pop()?.toLowerCase() || 'octet-stream';
-            const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'mp3' ? 'audio/mpeg' : 'application/octet-stream';
-            collected.push({
-              path: entry.name,
-              content: `data:${mime};base64,${b64}`,
-              language: 'asset',
-              isBinaryDataUrl: true,
-              mimeType: mime,
-            });
-          }
+  const speakTextForMessage = useCallback(
+    (msgId: string, text: string) => {
+      stopSpeaking();
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          const utter = new SpeechSynthesisUtterance(cleaned);
+          utter.lang = /[\u0980-\u09FF]/.test(cleaned) ? 'bn-BD' : getSpeechLocaleForLang(lang);
+          utter.rate = 1;
+          utter.onend = () => setSpeakingMessageId((curr) => (curr === msgId ? null : curr));
+          utter.onerror = () => setSpeakingMessageId((curr) => (curr === msgId ? null : curr));
+          setSpeakingMessageId(msgId);
+          window.speechSynthesis.speak(utter);
+        } catch {
+          setSpeakingMessageId(null);
         }
-      } else if (file.name.toLowerCase().endsWith('.pdf')) {
-        const buf = new Uint8Array(await file.arrayBuffer());
-        const extracted = extractReadableTextFromPdfBytes(buf);
-        collected.push({
-          path: `${file.name}.txt`,
-          content: extracted,
-          language: 'markdown',
-          sizeBytes: extracted.length,
-        });
+      }
+    },
+    [lang, stopSpeaking],
+  );
+
+  const handleToggleSpeakMessage = useCallback(
+    (msg: StudioChatMessage) => {
+      if (speakingMessageId === msg.id) {
+        stopSpeaking();
       } else {
-        const isText = /\.(tsx|ts|jsx|js|mjs|html|htm|css|json|svg|srt|md|txt)$/i.test(file.name);
-        if (isText) {
-          const txt = await file.text();
-          const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-          collected.push({
-            path: rel,
-            content: txt,
-            language: inferLang(file.name),
-            sizeBytes: txt.length,
-          });
-        } else {
-          const dataUrl = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.readAsDataURL(file);
-          });
-          collected.push({
-            path: file.name,
-            content: dataUrl,
-            language: 'asset',
-            isBinaryDataUrl: true,
-            mimeType: file.type,
-          });
-        }
+        speakTextForMessage(msg.id, msg.text);
       }
-    }
-    setUploadedFiles(collected);
-  };
+    },
+    [speakingMessageId, speakTextForMessage, stopSpeaking],
+  );
 
   const safeParseJsonResponse = async (res: Response): Promise<Record<string, any> | null> => {
     const text = await res.text();
@@ -472,6 +302,717 @@ export const CreateView: React.FC<CreateViewProps> = ({
     }
   };
 
+  // Persist live adjustments made in bottom collapsible panels directly to activeProject
+  const persistTimerRef = useRef<number | null>(null);
+  const handleUpdateActiveProject = useCallback(
+    (updater: (prev: BornoProject) => BornoProject) => {
+      setActiveProject((prev) => {
+        if (!prev) return prev;
+        const next = { ...updater(prev), updatedAt: new Date().toISOString() };
+        onProjectSaved?.(next);
+        if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = window.setTimeout(() => {
+          fetch(resolveApiUrl(`/api/projects/${encodeURIComponent(next.id)}`), {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(next),
+          }).catch(() => {});
+        }, 350);
+        return next;
+      });
+    },
+    [onProjectSaved],
+  );
+
+  const syncSettingsFromProject = useCallback((proj: BornoProject) => {
+    setFontFamily((proj.visual.fontFamily as BengaliFontFamily) || 'Noto Sans Bengali');
+    setFps(proj.visual.fps || 30);
+    setEndCardEnabled(Boolean(proj.visual.endCardEnabled));
+    setEndCardText(proj.visual.endCardText || 'BornoMotion Studio');
+    setAutoColorPalette(Boolean(proj.visual.autoColorPalette));
+    setCaptionStyle(proj.visual.captionStyle || 'word_highlight');
+    setCaptionAlign(proj.visual.captionAlign || 'center');
+    setCaptionSize(proj.visual.captionSize || 22);
+    setMusicVolume(proj.audio.musicVolume ?? 0.25);
+    setSfxVolume(proj.audio.sfxVolume ?? 0.75);
+    setAutoSfx(proj.audio.autoSfx ?? true);
+    setFadeOutEnabled(proj.audio.fadeOutEnabled ?? true);
+  }, []);
+
+  const loadProjectIntoLivePreview = useCallback(
+    (proj: BornoProject, bundle: BundledPreviewResult | null = null) => {
+      setActiveProject(proj);
+      setActiveBundle(bundle);
+      setExportResult(null);
+      setPreviewError(null);
+      setPreviewDiagnostics(null);
+      setGenerationState('ready');
+      syncSettingsFromProject(proj);
+      onProjectSaved?.(proj);
+    },
+    [onProjectSaved, syncSettingsFromProject],
+  );
+
+  const resetAllToAuto = () => {
+    setDuration('Auto');
+    setAspectRatio('Auto');
+    setVisualStyle('Auto');
+    setContentLanguage('Auto');
+    setTheme('Auto');
+    setSelectedSkillId('auto');
+    setSelectedProviderId('auto');
+    setSelectedModelId('auto');
+    setVoiceMode('Auto');
+    setVisualAssetsMode('Auto');
+    setMusicSfxMode('Auto');
+    setSubtitlesMode('Auto');
+    setTransitionsMode('Auto');
+  };
+
+  // Track active chat stream independently from Live Video Preview generation state
+  const [chatStreaming, setChatStreaming] = useState(false);
+  const streamInFlightRef = useRef(false);
+
+  // Client-side intent classification matching server classifyStudioTurnIntent
+  // so conversational/brainstorming turns never put Live Video Preview into generating or error state
+  const classifyClientStudioIntent = (
+    message: string,
+    hasProject: boolean,
+    forced?: 'chat' | 'create' | 'edit',
+  ): 'chat' | 'create' | 'edit' => {
+    if (forced) return forced;
+    const trimmed = message.trim();
+    const lower = trimmed.toLowerCase();
+    const explicitCreateCue =
+      /(বানাও|তৈরি কর|বানিয়ে দাও|বানাতে চাই|তৈরি করে দাও|create a |make a |make an |generate a |generate video|produce a |build a video|new video|আরেকটি ভিডিও|নতুন ভিডিও)/i.test(
+        lower,
+      );
+    const explicitEditCue =
+      hasProject &&
+      !explicitCreateCue &&
+      /(বদলাও|পরিবর্তন|চেঞ্জ|যোগ কর|মুছে|ছোট কর|বড় কর|রঙ|কালার|ফন্ট|সিন |দৃশ্য |সাবটাইটেল|অডিও|মিউজিক|ভয়েস|ঠিক কর|অ্যানিমেট|change |edit |update |modify |tweak |adjust |add |remove |delete |make it |shorter|longer|faster|slower|color|palette|caption|subtitle|music|scene |animate |fix )/i.test(
+        lower,
+      );
+    if (explicitEditCue) return 'edit';
+    const questionOrAdviceCue =
+      /(\?|কিভাবে|কীভাবে|কী ধরনের|কেমন ভিডিও|আইডিয়া|পরামর্শ|সাজেশন|ব্যাখ্যা|বলো তো|হ্যালো|হাই|সালাম|কেমন আছ|ধন্যবাদ|thanks|thank you|hello|hi\b|hey\b|ideas?|brainstorm|suggest|advice|tips|how do i|how to|what kind|what should|explain|help me)/i.test(
+        lower,
+      );
+    if (questionOrAdviceCue && !explicitCreateCue) return 'chat';
+    if (
+      !explicitCreateCue &&
+      trimmed.split(/\s+/).length <= 3 &&
+      !/(video|ভিডিও|রিল|reel|short|গল্প|story)/i.test(lower)
+    ) {
+      return 'chat';
+    }
+    return 'create';
+  };
+
+  // --- CONVERSATIONAL STUDIO STREAM ---
+  const handleSendMessage = async (
+    overrideText?: string,
+    forceIntent?: 'chat' | 'create' | 'edit',
+  ) => {
+    const rawPrompt = (overrideText ?? composerText).trim();
+    if (!rawPrompt) return;
+
+    // Guard against duplicate video generation from rapid double-taps
+    if (streamInFlightRef.current) return;
+
+    if (!canAiStudio) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-err-${Date.now()}`,
+          role: 'assistant',
+          timestamp: new Date().toISOString(),
+          text: copy.common.permissionDeniedAiStudio,
+          error: copy.common.permissionDeniedAiStudio,
+        },
+      ]);
+      return;
+    }
+
+    if (!overrideText) {
+      setComposerText('');
+    }
+
+    streamInFlightRef.current = true;
+    setChatStreaming(true);
+
+    // Cancel any stale abort controller
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+
+    const hasLoadedProject = Boolean(
+      activeProject && (activeProject.scenes.length > 0 || activeProject.files.length > 0),
+    );
+    let effectiveIntent: 'chat' | 'create' | 'edit' | 'plan' = classifyClientStudioIntent(
+      rawPrompt,
+      hasLoadedProject,
+      forceIntent,
+    );
+    const isVideoProductionTurn = () =>
+      effectiveIntent === 'create' || effectiveIntent === 'edit';
+
+    const requestId = `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+    const userMsg: StudioChatMessage = {
+      id: `msg-u-${Date.now().toString(36)}`,
+      role: 'user',
+      text: rawPrompt,
+      timestamp: new Date().toISOString(),
+    };
+
+    const assistantId = `msg-a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const initialStages: StudioStageStatusItem[] = [
+      effectiveIntent === 'chat'
+        ? {
+            stage: 'thinking',
+            status: 'running',
+            labelBn: 'আপনার কথা বুঝে উত্তর তৈরি হচ্ছে...',
+            labelEn: 'Thinking through your request...',
+          }
+        : {
+            stage: 'understanding',
+            status: 'running',
+            labelBn: 'নির্দেশনা বিশ্লেষণ হচ্ছে...',
+            labelEn: 'Understanding your request...',
+          },
+    ];
+
+    const historySnapshot = messages
+      .filter((m) => m.id !== 'msg-welcome' && !m.error)
+      .slice(-6)
+      .map((m) => ({ role: m.role, text: m.text }));
+
+    setMessages((prev) => [
+      ...prev,
+      userMsg,
+      {
+        id: assistantId,
+        role: 'assistant',
+        timestamp: new Date().toISOString(),
+        text: isBn ? 'অনুরোধ গ্রহণ করা হয়েছে...' : 'Working on your request...',
+        stages: initialStages,
+      },
+    ]);
+
+    // Decoupled state update: ONLY update LiveVideoPreviewPlayer when the turn is a video creation/edit task!
+    if (isVideoProductionTurn()) {
+      setLastPromptForRetry(rawPrompt);
+      setGenerationState('generating');
+      setActiveStages(initialStages);
+      setPreviewError(null);
+      setPreviewDiagnostics(null);
+    }
+
+    const updateStages = (ev: {
+      stage: string;
+      status: 'running' | 'done';
+      labelBn: string;
+      labelEn: string;
+    }) => {
+      const applyToList = (list: StudioStageStatusItem[]): StudioStageStatusItem[] => {
+        const idx = list.findIndex((s) => s.stage === ev.stage);
+        const nextItem: StudioStageStatusItem = {
+          stage: ev.stage,
+          status: ev.status,
+          labelBn: ev.labelBn,
+          labelEn: ev.labelEn,
+        };
+        if (idx === -1) {
+          return [...list.map((s) => ({ ...s, status: 'done' as const })), nextItem];
+        }
+        return list.map((s, i) => (i === idx ? nextItem : s));
+      };
+
+      if (isVideoProductionTurn()) {
+        setActiveStages((prev) => applyToList(prev));
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId ? { ...m, stages: applyToList(m.stages || []) } : m,
+        ),
+      );
+    };
+
+    const applyTerminalFailure = (errMsg: string, diag: AgentErrorDiagnostics | null) => {
+      // Only update Live Video Preview error state if this was an actual video production/edit request
+      if (isVideoProductionTurn()) {
+        setPreviewError(errMsg);
+        setPreviewDiagnostics(diag);
+        setGenerationState('error');
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                text: errMsg,
+                error: errMsg,
+                diagnostics: diag,
+                retryPrompt: rawPrompt,
+                stages: (m.stages || []).map((s) =>
+                  s.status === 'running' ? { ...s, status: 'done' } : s,
+                ),
+              }
+            : m,
+        ),
+      );
+    };
+
+    try {
+      const res = await fetch(resolveApiUrl('/api/agent/studio-stream'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Request-Id': requestId,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          requestId,
+          message: rawPrompt,
+          history: historySnapshot,
+          activeProject,
+          forceIntent,
+          duration,
+          aspectRatio,
+          visualStyle,
+          language: contentLanguage,
+          uiLanguage: lang,
+          theme,
+          voiceMode,
+          visualAssetsMode,
+          musicSfxMode,
+          subtitlesMode,
+          transitionsMode,
+          srtOrNotes: srtNotes.trim() || undefined,
+          providerId: selectedProviderId,
+          modelId: selectedModelId === 'auto' ? undefined : selectedModelId,
+          skillId: selectedSkillId,
+          planFirst,
+        }),
+      });
+
+      if (!res.ok && !res.body) {
+        const errData = await safeParseJsonResponse(res);
+        throw new Error(errData?.error || `HTTP ${res.status}`);
+      }
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.body || contentType.includes('application/json')) {
+        const data = await safeParseJsonResponse(res);
+        if (!data || !res.ok) {
+          const err = new Error(data?.error || `HTTP ${res.status}`) as Error & {
+            diagnostics?: AgentErrorDiagnostics;
+          };
+          if (data?.diagnostics) err.diagnostics = data.diagnostics;
+          throw err;
+        }
+        if (data.project) {
+          loadProjectIntoLivePreview(data.project as BornoProject, null);
+        } else if (isVideoProductionTurn()) {
+          setGenerationState(activeProject ? 'ready' : 'idle');
+        }
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text: data.reply || 'Done.',
+                  intent: data.intent,
+                  suggestedVideoPrompt: data.suggestedVideoPrompt,
+                  plan: data.plan,
+                  stages: undefined,
+                }
+              : m,
+          ),
+        );
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let streamSettled = false;
+
+      const handleEvent = (ev: Record<string, any>) => {
+        if (!ev || typeof ev.type !== 'string') return;
+
+        if (ev.type === 'open') {
+          if (ev.intent === 'chat' || ev.intent === 'create' || ev.intent === 'edit') {
+            effectiveIntent = ev.intent;
+            if (effectiveIntent === 'chat') {
+              // Ensure Live Preview is untouched if server classified turn as conversational
+              setGenerationState(activeProject ? 'ready' : 'idle');
+            }
+          }
+          return;
+        }
+
+        if (ev.type === 'heartbeat') {
+          return;
+        }
+
+        if (ev.type === 'stage') {
+          updateStages({
+            stage: String(ev.stage || 'working'),
+            status: ev.status === 'done' ? 'done' : 'running',
+            labelBn: String(ev.labelBn || ''),
+            labelEn: String(ev.labelEn || ''),
+          });
+          return;
+        }
+
+        if (ev.type === 'error') {
+          streamSettled = true;
+          const errMsg = String(ev.error || 'Agent execution failed.');
+          const diag = (ev.diagnostics as AgentErrorDiagnostics | undefined) || null;
+          applyTerminalFailure(errMsg, diag);
+          return;
+        }
+
+        if (ev.type === 'result') {
+          streamSettled = true;
+          const intent = (ev.intent as 'chat' | 'plan' | 'create' | 'edit') || effectiveIntent;
+          effectiveIntent = intent;
+          const replyText = String(ev.reply || '');
+
+          if (intent === 'chat') {
+            // Keep existing preview state untouched
+            setGenerationState((curr) =>
+              curr === 'generating' ? (activeProject ? 'ready' : 'idle') : curr,
+            );
+          } else if (intent === 'plan' && ev.plan) {
+            setGenerationState(activeProject ? 'ready' : 'idle');
+          } else if (ev.project) {
+            let resultProj = ev.project as BornoProject;
+            resultProj = {
+              ...resultProj,
+              visual: {
+                ...resultProj.visual,
+                fps,
+                captionStyle,
+                captionAlign,
+                captionSize,
+                fontFamily,
+                endCardEnabled,
+                endCardText,
+                autoColorPalette,
+              },
+              audio: {
+                ...resultProj.audio,
+                musicVolume,
+                sfxVolume,
+                autoSfx,
+                fadeOutEnabled,
+              },
+            };
+            loadProjectIntoLivePreview(resultProj, null);
+          } else {
+            setGenerationState(activeProject ? 'ready' : 'idle');
+          }
+
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    text: replyText,
+                    intent,
+                    suggestedVideoPrompt: ev.suggestedVideoPrompt || undefined,
+                    plan: ev.plan || undefined,
+                    diffSummary: ev.diffSummary || undefined,
+                    stages:
+                      intent === 'chat'
+                        ? undefined
+                        : (m.stages || []).map((s) => ({ ...s, status: 'done' as const })),
+                  }
+                : m,
+            ),
+          );
+
+          if (aiVoiceReplyEnabled && replyText) {
+            speakTextForMessage(assistantId, replyText);
+          }
+        }
+      };
+
+      const parseNdjsonLine = (rawLine: string) => {
+        let trimmed = rawLine.trim();
+        if (!trimmed) return;
+        if (trimmed.startsWith('data:')) {
+          trimmed = trimmed.slice(5).trim();
+        }
+        if (!trimmed || !trimmed.startsWith('{')) return;
+        try {
+          handleEvent(JSON.parse(trimmed));
+        } catch {
+          // ignore partial or non-JSON frame
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          parseNdjsonLine(line);
+        }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const line of buffer.split('\n')) {
+          parseNdjsonLine(line);
+        }
+      }
+
+      // If stream connection dropped before terminal event (e.g. mobile network blip or reverse-proxy cut),
+      // recover the in-flight or completed job via idempotency store without duplicating generation
+      if (!streamSettled) {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          if (controller.signal.aborted) break;
+          try {
+            const jobRes = await fetch(
+              resolveApiUrl(`/api/agent/studio-job/${encodeURIComponent(requestId)}`),
+              { signal: controller.signal },
+            );
+            if (jobRes.ok) {
+              const jobData = await jobRes.json();
+              if (Array.isArray(jobData?.stages)) {
+                for (const st of jobData.stages) {
+                  updateStages(st);
+                }
+              }
+              if (jobData?.status === 'completed' && (jobData.result || jobData.resultEvent)) {
+                handleEvent({ type: 'result', ...(jobData.result || jobData.resultEvent) });
+                break;
+              }
+              if (jobData?.status === 'failed' && (jobData.error || jobData.errorEvent)) {
+                handleEvent({ type: 'error', ...(jobData.error || jobData.errorEvent) });
+                break;
+              }
+            } else if (jobRes.status === 404) {
+              break;
+            }
+          } catch {
+            // network blip during recovery poll; retry
+          }
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+
+      if (!streamSettled) {
+        throw new Error(
+          isBn
+            ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+            : 'Connection to server was interrupted before completion. Please retry.',
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        if (isVideoProductionTurn()) {
+          setGenerationState(activeProject ? 'ready' : 'idle');
+        }
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text: isBn ? 'অনুরোধ বাতিল করা হয়েছে।' : 'Generation cancelled.',
+                  stages: undefined,
+                }
+              : m,
+          ),
+        );
+        return;
+      }
+
+      const msgText = err instanceof Error ? err.message : 'Agent failed.';
+      const diag = (err as { diagnostics?: AgentErrorDiagnostics }).diagnostics || null;
+      applyTerminalFailure(msgText, diag);
+    } finally {
+      streamInFlightRef.current = false;
+      setChatStreaming(false);
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
+    }
+  };
+
+  const handleCancelGeneration = () => {
+    activeAbortRef.current?.abort();
+  };
+
+  const handleResetChat = () => {
+    stopSpeaking();
+    setMessages([makeWelcomeMessage(lang)]);
+    setComposerText('');
+  };
+
+  const handleConfirmPlan = async (msgId: string, plan: AgentTaskPlan) => {
+    setGenerationState('generating');
+    setActiveStages([
+      {
+        stage: 'saving',
+        status: 'running',
+        labelBn: 'দৃশ্য ও প্রজেক্ট প্রিভিউয়ে প্রস্তুত হচ্ছে...',
+        labelEn: 'Finalizing scenes for live preview...',
+      },
+    ]);
+    try {
+      const baseVisual = structuredClone(BUILTIN_TEMPLATES[0].visual);
+      baseVisual.title = plan.topic.slice(0, 60);
+      baseVisual.topic = plan.topic;
+      baseVisual.aspectRatio = plan.aspectRatio as AspectRatio;
+      baseVisual.fps = fps;
+      baseVisual.captionStyle = captionStyle;
+      baseVisual.captionAlign = captionAlign;
+      baseVisual.captionSize = captionSize;
+      baseVisual.fontFamily = fontFamily;
+      baseVisual.endCardEnabled = endCardEnabled;
+      baseVisual.endCardText = endCardText;
+      baseVisual.autoColorPalette = autoColorPalette;
+      if (typeof plan.resolvedSubtitlesEnabled === 'boolean') {
+        baseVisual.captionEnabled = plan.resolvedSubtitlesEnabled;
+      }
+
+      const appliedSkill = availableSkills.find((s) => s.id === plan.skillId);
+      if (appliedSkill?.styleDefaults) {
+        const defaults = appliedSkill.styleDefaults;
+        if (defaults.fps === 24 || defaults.fps === 30) baseVisual.fps = defaults.fps;
+        if (defaults.fontFamily) {
+          baseVisual.fontFamily = defaults.fontFamily as ProjectVisualSettings['fontFamily'];
+        }
+        if (defaults.backgroundColor) baseVisual.backgroundColor = defaults.backgroundColor;
+        if (defaults.accentColor) baseVisual.accentColor = defaults.accentColor;
+        if (defaults.brandBoxText) baseVisual.endCardText = defaults.brandBoxText;
+        if (defaults.captionStyle) baseVisual.captionStyle = defaults.captionStyle;
+      }
+
+      const baseAudio = structuredClone(BUILTIN_TEMPLATES[0].audio);
+      if (plan.resolvedMusicStyle) baseAudio.musicStyle = plan.resolvedMusicStyle;
+      if (plan.resolvedNarrationProvider) {
+        baseAudio.narrationProvider = plan.resolvedNarrationProvider;
+      }
+      baseAudio.musicVolume = musicVolume;
+      baseAudio.sfxVolume = sfxVolume;
+      baseAudio.autoSfx = autoSfx;
+      baseAudio.fadeOutEnabled = fadeOutEnabled;
+
+      const res = await fetch(resolveApiUrl('/api/projects'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: plan.topic.slice(0, 60),
+          description: plan.summary,
+          projectType: 'bornomotion-scenes',
+          entryFile: 'project.json',
+          theme: plan.theme,
+          language: plan.language,
+          skillId: plan.skillId,
+          visual: baseVisual,
+          audio: baseAudio,
+          scenes: plan.proposedScenes,
+          qualityReport: plan.qualityReport,
+          files: [],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save generated project.');
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, planAccepted: true } : m)),
+      );
+      loadProjectIntoLivePreview(data.project as BornoProject, null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create project.';
+      setPreviewError(msg);
+      setGenerationState('error');
+    }
+  };
+
+  const handleRejectPlan = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, planAccepted: true } : m)),
+    );
+  };
+
+  // --- QUICK TEMPLATE LOADING ---
+  const handleSelectTemplate = async (tpl: ProjectTemplate) => {
+    setGenerationState('generating');
+    setActiveStages([
+      {
+        stage: 'saving',
+        status: 'running',
+        labelBn: 'টেমপ্লেট লোড হচ্ছে...',
+        labelEn: 'Loading template into Live Preview...',
+      },
+    ]);
+    try {
+      const res = await fetch(resolveApiUrl('/api/projects'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: isBn ? tpl.nameBn : tpl.name,
+          description: isBn ? tpl.descriptionBn : tpl.description,
+          projectType: tpl.projectType,
+          entryFile: tpl.entryFile,
+          theme: tpl.theme,
+          language: lang === 'bn' ? 'Bengali' : 'English',
+          visual: tpl.visual,
+          audio: tpl.audio,
+          scenes: tpl.scenes,
+          files: tpl.files,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.project) throw new Error(data?.error || 'Template load failed');
+      const createdProj = data.project as BornoProject;
+
+      let bundle: BundledPreviewResult | null = null;
+      if (createdProj.projectType !== 'bornomotion-scenes') {
+        const bRes = await fetch(resolveApiUrl('/api/code/bundle'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            files: createdProj.files,
+            fps: createdProj.visual.fps,
+          }),
+        });
+        if (bRes.ok) {
+          const bData = await bRes.json();
+          bundle = bData.bundle || null;
+        }
+      }
+      loadProjectIntoLivePreview(createdProj, bundle);
+    } catch {
+      const localProj: BornoProject = {
+        id: `bm-tpl-${Date.now().toString(36)}`,
+        name: isBn ? tpl.nameBn : tpl.name,
+        description: isBn ? tpl.descriptionBn : tpl.description,
+        projectType: tpl.projectType,
+        entryFile: tpl.entryFile,
+        theme: tpl.theme,
+        language: isBn ? 'Bengali' : 'English',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        visual: structuredClone(tpl.visual),
+        audio: structuredClone(tpl.audio),
+        scenes: structuredClone(tpl.scenes),
+        files: structuredClone(tpl.files),
+        checkpoints: [],
+      };
+      loadProjectIntoLivePreview(localProj, null);
+    }
+  };
+
+  // --- CODE IMPORT (Preserved 100%, loads directly into Live Preview!) ---
   const handleRunCodeImport = async () => {
     if (!canCodeImport) {
       setCodeError(copy.common.permissionDeniedCodeImport);
@@ -481,11 +1022,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
     setCodeError(null);
     setFailedBundleInfo(null);
     try {
-      const effectiveRawCode = (rawCode || rawCodeTextareaRef.current?.value || '').trim();
-      if (effectiveRawCode && !rawCode) {
-        setRawCode(rawCodeTextareaRef.current?.value || effectiveRawCode);
-      }
-
+      const effectiveRawCode = rawCode.trim();
       let res: Response;
       let validatedSceneAttempt: ReturnType<typeof extractBornoSceneJsonAttempt> | null = null;
 
@@ -524,7 +1061,11 @@ export const CreateView: React.FC<CreateViewProps> = ({
           }
         } else if (isFiles) {
           for (const f of uploadedFiles) {
-            if (!f.isBinaryDataUrl && f.path.toLowerCase().endsWith('.json') && !f.path.toLowerCase().endsWith('package.json')) {
+            if (
+              !f.isBinaryDataUrl &&
+              f.path.toLowerCase().endsWith('.json') &&
+              !f.path.toLowerCase().endsWith('package.json')
+            ) {
               const attempt = extractBornoSceneJsonAttempt(f.content);
               if (attempt.isSceneJsonAttempt && attempt.errorBn) {
                 throw new Error(`${f.path}: ${attempt.errorBn}`);
@@ -553,24 +1094,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
               overrideName: projectName.trim() || undefined,
               sourceType: isFiles ? 'zip' : 'paste',
             }) as BornoProject;
-            const totalDur = localProject.scenes.reduce((acc, s) => acc + s.durationSec, 0);
-            const ar = localProject.visual.aspectRatio;
-            const localBundle: BundledPreviewResult = {
-              ok: true,
-              projectType: 'bornomotion-scenes',
-              entryFile: 'project.json',
-              detectedFramework: 'BornoMotion Scene JSON',
-              isStaticContent: false,
-              dependencies: {},
-              durationSec: Math.max(1, totalDur),
-              fps: localProject.visual.fps,
-              width: ar === '9:16' ? 720 : ar === '1:1' ? 1080 : ar === '4:5' ? 1080 : 1280,
-              height: ar === '9:16' ? 1280 : ar === '1:1' ? 1080 : ar === '4:5' ? 1350 : 720,
-              sandboxHtml: '',
-              diagnostics: [],
-              warnings: [],
-            };
-            onProjectCreatedAndPreview(localProject, localBundle);
+            loadProjectIntoLivePreview(localProject, null);
             return;
           }
           throw netErr;
@@ -584,24 +1108,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
             overrideName: projectName.trim() || undefined,
             sourceType: importTab === 'files' ? 'zip' : 'paste',
           }) as BornoProject;
-          const totalDur = localProject.scenes.reduce((acc, s) => acc + s.durationSec, 0);
-          const ar = localProject.visual.aspectRatio;
-          const localBundle: BundledPreviewResult = {
-            ok: true,
-            projectType: 'bornomotion-scenes',
-            entryFile: 'project.json',
-            detectedFramework: 'BornoMotion Scene JSON',
-            isStaticContent: false,
-            dependencies: {},
-            durationSec: Math.max(1, totalDur),
-            fps: localProject.visual.fps,
-            width: ar === '9:16' ? 720 : ar === '1:1' ? 1080 : ar === '4:5' ? 1080 : 1280,
-            height: ar === '9:16' ? 1280 : ar === '1:1' ? 1080 : ar === '4:5' ? 1350 : 720,
-            sandboxHtml: '',
-            diagnostics: [],
-            warnings: [],
-          };
-          onProjectCreatedAndPreview(localProject, localBundle);
+          loadProjectIntoLivePreview(localProject, null);
           return;
         }
         throw new Error(
@@ -621,9 +1128,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           : rawProject;
 
       if (project?.projectType === 'bornomotion-scenes' && project.scenes.length === 0) {
-        throw new Error(
-          'বর্ণমোশন JSON ফাইলে কোনো সিন (scenes) পাওয়া যায়নি। অন্তত ১টি সিন যোগ করুন।',
-        );
+        throw new Error('বর্ণমোশন JSON ফাইলে কোনো সিন (scenes) পাওয়া যায়নি। অন্তত ১টি সিন যোগ করুন।');
       }
 
       if (!bundle.ok && bundle.diagnostics.length > 0) {
@@ -645,7 +1150,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           if (repRes.ok) {
             const repData = await safeParseJsonResponse(repRes);
             if (repData?.bundle?.ok && repData?.project) {
-              onProjectCreatedAndPreview(repData.project, repData.bundle);
+              loadProjectIntoLivePreview(repData.project as BornoProject, repData.bundle);
               return;
             }
           }
@@ -658,12 +1163,12 @@ export const CreateView: React.FC<CreateViewProps> = ({
         });
         setCodeError(errText);
         if (project && project.projectType !== 'bornomotion-scenes') {
-          onProjectCreatedAndPreview(project, bundle);
+          loadProjectIntoLivePreview(project, bundle);
         }
         return;
       }
 
-      onProjectCreatedAndPreview(project, bundle);
+      loadProjectIntoLivePreview(project, bundle);
     } catch (err) {
       setCodeError(err instanceof Error ? err.message : 'কোড ইমপোর্ট ব্যর্থ হয়েছে।');
     } finally {
@@ -686,15 +1191,16 @@ export const CreateView: React.FC<CreateViewProps> = ({
       });
       const data = await safeParseJsonResponse(repRes);
       if (!repRes.ok || !data) {
-        throw new Error(
-          data?.error || `মেরামত ব্যর্থ হয়েছে (HTTP ${repRes.status})। সেটিংসে ব্যাকএন্ড সংযোগ দেখুন।`,
-        );
+        throw new Error(data?.error || `মেরামত ব্যর্থ হয়েছে (HTTP ${repRes.status})`);
       }
       if (data.files) {
         setUploadedFiles(data.files);
         setImportTab('files');
         setCodeError(null);
         setFailedBundleInfo(null);
+      }
+      if (data.project && data.bundle) {
+        loadProjectIntoLivePreview(data.project as BornoProject, data.bundle);
       }
     } catch (err) {
       setCodeError(err instanceof Error ? err.message : 'মেরামত ব্যর্থ হয়েছে।');
@@ -703,1032 +1209,497 @@ export const CreateView: React.FC<CreateViewProps> = ({
     }
   };
 
-  const handleRunAgentOrchestrator = async () => {
-    if (!canAiStudio) {
-      setAgentError(copy.common.permissionDeniedAiStudio);
-      setAgentDiagnostics(null);
-      return;
-    }
-    if (!topic.trim()) {
-      setAgentError(copy.create.enterTopicError);
-      setAgentDiagnostics(null);
-      return;
-    }
-    setAgentBusy(true);
-    setAgentError(null);
-    setAgentDiagnostics(null);
-    setActivePlan(null);
+  const handleRepairActiveSandbox = async () => {
+    if (!activeProject || activeProject.projectType === 'bornomotion-scenes') return;
+    setCodeLoading(true);
     try {
-      const res = await fetch(resolveApiUrl('/api/agent/plan'), {
+      const repRes = await fetch(resolveApiUrl('/api/agent/repair'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          topic: topic.trim(),
-          duration,
-          aspectRatio,
-          visualStyle,
-          language: contentLanguage,
-          uiLanguage: lang,
-          theme,
-          voiceMode,
-          visualAssetsMode,
-          musicSfxMode,
-          subtitlesMode,
-          transitionsMode,
-          srtOrNotes: srtNotes.trim() || undefined,
-          providerId: selectedProviderId,
-          skillId: selectedSkillId,
+          projectId: activeProject.id,
+          files: activeProject.files,
+          entryFile: activeProject.entryFile,
+          errorLogs: 'Sandbox runtime error requested repair from Live Preview',
         }),
+      });
+      const data = await safeParseJsonResponse(repRes);
+      if (repRes.ok && data?.project && data?.bundle) {
+        loadProjectIntoLivePreview(data.project as BornoProject, data.bundle);
+      }
+    } catch {
+      // keep preview intact
+    } finally {
+      setCodeLoading(false);
+    }
+  };
+
+  // --- VOICEOVER SYNTHESIS & CUSTOM AUDIO UPLOAD ---
+  const handleSynthesizeProjectNarration = async () => {
+    if (!activeProject || activeProject.scenes.length === 0) return;
+    const provider: 'elevenlabs' | 'cartesia' =
+      voiceMode === 'cartesia' ||
+      (voiceMode !== 'elevenlabs' && narrationCredentials?.cartesia.configured && !narrationCredentials?.elevenlabs.configured)
+        ? 'cartesia'
+        : 'elevenlabs';
+
+    const script = activeProject.scenes
+      .map((s) => s.narration?.trim())
+      .filter(Boolean)
+      .join(' ');
+    if (!script) {
+      setTtsStatusMessage(isBn ? 'দৃশ্যে কোনো ন্যারেশন টেক্সট নেই।' : 'No narration script found in scenes.');
+      return;
+    }
+
+    setSynthesizingTts(true);
+    setTtsStatusMessage(null);
+    try {
+      const res = await fetch(resolveApiUrl('/api/narration/tts'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, text: script }),
       });
       const data = await safeParseJsonResponse(res);
-      if (!data) {
-        throw new Error(
-          `Backend server returned HTML instead of JSON (HTTP ${res.status}). Check Settings → Global → Server URL.`,
-        );
+      if (!res.ok || !data?.dataUrl) {
+        throw new Error(data?.error || 'TTS generation failed.');
       }
-      if (!res.ok) {
-        if (data.diagnostics) {
-          setAgentDiagnostics(data.diagnostics as AgentErrorDiagnostics);
-        }
-        throw new Error(data.error || 'Agent orchestration failed.');
-      }
+      handleUpdateActiveProject((p) => ({
+        ...p,
+        audio: {
+          ...p.audio,
+          narrationProvider: provider as NarrationProviderId,
+          voiceoverDataUrl: data.dataUrl,
+          voiceoverFileName: `${provider}_narration.${provider === 'elevenlabs' ? 'mp3' : 'wav'}`,
+        },
+      }));
+      setTtsStatusMessage(
+        isBn
+          ? `✓ ${provider} ভয়েস ন্যারেশন প্রিভিউয়ে যুক্ত হয়েছে`
+          : `✓ ${provider} voiceover attached to preview`,
+      );
+    } catch (err) {
+      setTtsStatusMessage(
+        err instanceof Error
+          ? err.message
+          : isBn
+            ? 'TTS ভয়েস তৈরি করা যায়নি। Settings → Voiceover দেখুন।'
+            : 'TTS synthesis failed. Check Settings → Voiceover.',
+      );
+    } finally {
+      setSynthesizingTts(false);
+    }
+  };
 
-      if (planFirst) {
-        setActivePlan({
-          plan: data.plan,
-          providerId: data.providerId,
-          modelId: data.modelId,
+  const handleUploadCustomAudio = (kind: 'voice' | 'music', file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      handleUpdateActiveProject((p) =>
+        kind === 'voice'
+          ? {
+              ...p,
+              audio: { ...p.audio, voiceoverDataUrl: dataUrl, voiceoverFileName: file.name },
+            }
+          : {
+              ...p,
+              audio: { ...p.audio, musicDataUrl: dataUrl, musicFileName: file.name },
+            },
+      );
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // --- REAL VIDEO / BUNDLE EXPORT ---
+  const handleExportVideo = async () => {
+    if (!activeProject) return;
+    exportCancelRef.current = false;
+    setExporting(true);
+    setExportProgress(0);
+    setExportStage(copy.editor.renderingPct);
+    setExportResult(null);
+    await setKeepScreenOn(true);
+
+    try {
+      const isCodeRuntime = activeProject.projectType !== 'bornomotion-scenes';
+      if (!isCodeRuntime) {
+        const res = await exportScenesVideoFile(activeProject, exportQuality, (p) =>
+          setExportProgress(Math.round(p * 0.45)),
+        );
+
+        let finalBlob = res.blob;
+        let finalFileName = res.fileName;
+        let finalMime = res.report.mimeType;
+        let finalSize = res.report.fileSizeBytes;
+
+        try {
+          setExportStage(isBn ? 'সার্ভার প্রস্তুত করা হচ্ছে...' : 'Waking export service...');
+          try {
+            await fetchWithRetry(resolveApiUrl('/api/health'), { cache: 'no-store' }, 2);
+          } catch {
+            // fallback to WebM if backend transcode is unreachable
+          }
+          if (exportCancelRef.current) return;
+
+          setExportStage(copy.mobile.mp4EncodingStage);
+          const uploadId = await uploadBlobInChunks({
+            blob: res.blob,
+            fileName: res.fileName,
+            mimeType: res.report.mimeType,
+            onProgress: (upPct) => setExportProgress(45 + Math.round(upPct * 0.45)),
+          });
+
+          const startRes = await fetchWithRetry(resolveApiUrl('/api/render/mp4'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: activeProject.id,
+              title: `${activeProject.name}_${exportQuality}`,
+              uploadId,
+              audioBase64: activeProject.audio.voiceoverDataUrl || undefined,
+              srtText:
+                activeProject.scenes.length > 0
+                  ? generateSrtFromScenes(activeProject.scenes)
+                  : undefined,
+              width: res.report.width,
+              height: res.report.height,
+              fps: res.report.fps,
+              durationSec: res.report.durationSec,
+            }),
+          });
+
+          if (startRes.ok) {
+            const startData = await startRes.json();
+            const jobId = startData.job?.jobId as string | undefined;
+            if (jobId) {
+              for (let poll = 0; poll < 90; poll++) {
+                if (exportCancelRef.current) return;
+                await new Promise((r) => setTimeout(r, 700));
+                const pollRes = await fetch(
+                  resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`),
+                );
+                if (!pollRes.ok) break;
+                const pollData = await pollRes.json();
+                const job = pollData.job;
+                if (typeof job?.progress === 'number') {
+                  setExportProgress(
+                    Math.max(65, Math.min(98, 65 + Math.round(job.progress * 0.33))),
+                  );
+                }
+                if (job?.status === 'completed' && job.downloadUrl) {
+                  const mp4Res = await fetchWithRetry(resolveApiUrl(job.downloadUrl));
+                  if (mp4Res.ok) {
+                    const mp4Blob = await mp4Res.blob();
+                    if (mp4Blob.size > 1024) {
+                      finalBlob = mp4Blob;
+                      finalFileName =
+                        job.outputFileName || `${res.fileName.replace(/\.webm$/i, '')}.mp4`;
+                      finalMime = 'video/mp4';
+                      finalSize = mp4Blob.size;
+                    }
+                  }
+                  break;
+                }
+                if (job?.status === 'failed') {
+                  throw new Error(job.error || 'Server FFmpeg transcode failed.');
+                }
+              }
+            }
+          }
+        } catch (mp4Err) {
+          if (exportCancelRef.current) return;
+          logClientDiagnostic(
+            'warn',
+            'create.export_mp4_fallback',
+            mp4Err instanceof Error ? mp4Err.message : 'Fallback to WebM export',
+          );
+        }
+
+        if (exportCancelRef.current) return;
+        setExportProgress(100);
+        const url = URL.createObjectURL(finalBlob);
+        let savedPath: string | undefined;
+        if (isNativeAndroid()) {
+          const saved = await saveExportedFileToDevice({
+            blob: finalBlob,
+            fileName: finalFileName,
+            mimeType: finalMime,
+          });
+          savedPath = saved.displayPath;
+        }
+        setExportResult({
+          url,
+          fileName: finalFileName,
+          blob: finalBlob,
+          savedPath,
+          report: {
+            ...res.report,
+            fileSizeBytes: finalSize,
+            mimeType: finalMime,
+          },
         });
       } else {
-        await finalizePlanToProject(data.plan);
+        const zipBlob = await exportProjectBundleZip(activeProject);
+        const fileName = `${activeProject.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_code_bundle.zip`;
+        const url = URL.createObjectURL(zipBlob);
+        setExportProgress(100);
+        let savedPath: string | undefined;
+        if (isNativeAndroid()) {
+          const saved = await saveExportedFileToDevice({
+            blob: zipBlob,
+            fileName,
+            mimeType: 'application/zip',
+          });
+          savedPath = saved.displayPath;
+        }
+        const totalDur = activeBundle?.durationSec ?? 8;
+        setExportResult({
+          url,
+          fileName,
+          blob: zipBlob,
+          savedPath,
+          report: {
+            durationSec: totalDur,
+            width: activeBundle?.width ?? 1280,
+            height: activeBundle?.height ?? 720,
+            fps: activeProject.visual.fps,
+            fileSizeBytes: zipBlob.size,
+            mimeType: 'application/zip',
+            verifiedPlayable: true,
+            hasAudio: false,
+          },
+        });
       }
     } catch (err) {
-      setAgentError(err instanceof Error ? err.message : 'Agent failed.');
+      setPreviewError(err instanceof Error ? err.message : 'Export failed.');
     } finally {
-      setAgentBusy(false);
+      setExporting(false);
+      await setKeepScreenOn(false);
     }
   };
 
-  const finalizePlanToProject = async (plan: AgentTaskPlan) => {
-    setAgentBusy(true);
-    try {
-      const baseVisual = structuredClone(BUILTIN_TEMPLATES[0].visual);
-      baseVisual.title = plan.topic.slice(0, 60);
-      baseVisual.topic = plan.topic;
-      baseVisual.aspectRatio = plan.aspectRatio as AspectRatio;
-      if (typeof plan.resolvedSubtitlesEnabled === 'boolean') {
-        baseVisual.captionEnabled = plan.resolvedSubtitlesEnabled;
-      }
-
-      const appliedSkill = availableSkills.find((s) => s.id === plan.skillId);
-      if (appliedSkill?.styleDefaults) {
-        const defaults = appliedSkill.styleDefaults;
-        if (defaults.fps === 24 || defaults.fps === 30) {
-          baseVisual.fps = defaults.fps;
-        }
-        if (defaults.fontFamily) {
-          baseVisual.fontFamily = defaults.fontFamily as ProjectVisualSettings['fontFamily'];
-        }
-        if (defaults.backgroundColor) {
-          baseVisual.backgroundColor = defaults.backgroundColor;
-        }
-        if (defaults.accentColor) {
-          baseVisual.accentColor = defaults.accentColor;
-        }
-        if (defaults.brandBoxText) {
-          baseVisual.endCardText = defaults.brandBoxText;
-        }
-        if (defaults.captionStyle) {
-          baseVisual.captionStyle = defaults.captionStyle;
-        }
-      }
-
-      const baseAudio = structuredClone(BUILTIN_TEMPLATES[0].audio);
-      if (plan.resolvedMusicStyle) {
-        baseAudio.musicStyle = plan.resolvedMusicStyle;
-      }
-      if (plan.resolvedNarrationProvider) {
-        baseAudio.narrationProvider = plan.resolvedNarrationProvider;
-      }
-
-      const res = await fetch(resolveApiUrl('/api/projects'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: plan.topic.slice(0, 60),
-          description: plan.summary,
-          projectType: 'bornomotion-scenes',
-          entryFile: 'project.json',
-          theme: plan.theme,
-          language: plan.language,
-          skillId: plan.skillId,
-          visual: baseVisual,
-          audio: baseAudio,
-          scenes: plan.proposedScenes,
-          qualityReport: plan.qualityReport,
-          files: [],
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to save generated project.');
-      onProjectCreatedAndPreview(data.project);
-    } catch (err) {
-      setAgentError(err instanceof Error ? err.message : 'Failed to create project.');
-    } finally {
-      setAgentBusy(false);
-    }
+  const handleCancelExport = () => {
+    exportCancelRef.current = true;
+    setExporting(false);
+    setExportStage(null);
   };
 
-  const handleAttachSrtFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    setSrtNotes(text);
-  };
+  const summaryText = useMemo(() => {
+    const dur = activeProject
+      ? `${Math.round(activeProject.scenes.reduce((a, s) => a + s.durationSec, 0))}s`
+      : duration;
+    const ar = activeProject?.visual.aspectRatio || aspectRatio;
+    const lg = activeProject?.language || contentLanguage;
+    return `${dur} · ${ar} · ${lg} · ${theme}`;
+  }, [activeProject, duration, aspectRatio, contentLanguage, theme]);
 
   return (
-    <div className="space-y-5 sm:space-y-6 max-w-5xl mx-auto">
-      {/* Mode Switcher */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={() => setMode('code')}
-          className={`text-start p-4 rounded-2xl border transition-colors cursor-pointer ${
-            mode === 'code'
-              ? 'bg-[#102A21] border-emerald-400/50 text-[#ECFDF5]'
-              : 'bg-[#0B1F18] border-emerald-500/15 text-[#93B8AA] hover:border-emerald-500/30'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 font-semibold text-sm">
-            <Code2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{copy.create.modeCodeTitle}</span>
-          </div>
-          <p className="mt-1.5 text-xs text-[#93B8AA]">{copy.create.modeCodeDesc}</p>
-        </button>
+    <div className="max-w-7xl mx-auto space-y-3.5 sm:space-y-5">
+      {/* PRIMARY TWO SECTIONS:
+          Mobile order: 1. Live Video Preview -> 2. AI Chat
+          Desktop (lg+) 2-column order: Left = AI Chat, Right = Live Video Preview */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-stretch">
+        <div className="order-1 lg:order-2 lg:col-span-6 min-w-0">
+          <LiveVideoPreviewPlayer
+            lang={lang}
+            project={activeProject}
+            bundle={activeBundle}
+            generationState={generationState}
+            activeStages={activeStages}
+            errorMessage={previewError}
+            errorDiagnostics={previewDiagnostics}
+            exporting={exporting}
+            exportProgress={exportProgress}
+            exportStage={exportStage}
+            exportResult={exportResult}
+            onRetryLastAction={
+              lastPromptForRetry ? () => void handleSendMessage(lastPromptForRetry) : undefined
+            }
+            onExportVideo={() => void handleExportVideo()}
+            onCancelExport={handleCancelExport}
+            onOpenFullEditor={
+              activeProject
+                ? () => onProjectCreatedAndPreview(activeProject, activeBundle ?? undefined)
+                : undefined
+            }
+            onRepairSandbox={() => void handleRepairActiveSandbox()}
+            onNavigateSettings={onNavigateSettings}
+          />
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setMode('prompt')}
-          className={`text-start p-4 rounded-2xl border transition-colors cursor-pointer ${
-            mode === 'prompt'
-              ? 'bg-[#102A21] border-[#E5B84B]/50 text-[#ECFDF5]'
-              : 'bg-[#0B1F18] border-emerald-500/15 text-[#93B8AA] hover:border-emerald-500/30'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 font-semibold text-sm">
-            <Sparkles className="w-4 h-4 text-[#E5B84B] shrink-0" />
-            <span>{copy.create.modePromptTitle}</span>
-          </div>
-          <p className="mt-1.5 text-xs text-[#93B8AA]">{copy.create.modePromptDesc}</p>
-        </button>
+        <div className="order-2 lg:order-1 lg:col-span-6 min-w-0">
+          <CreateStudioChat
+            lang={lang}
+            leftTab={leftTab}
+            setLeftTab={setLeftTab}
+            messages={messages}
+            composerText={composerText}
+            setComposerText={setComposerText}
+            isGenerating={chatStreaming || generationState === 'generating'}
+            aiVoiceReplyEnabled={aiVoiceReplyEnabled}
+            setAiVoiceReplyEnabled={(v) => {
+              setAiVoiceReplyEnabled(v);
+              if (!v) stopSpeaking();
+            }}
+            speakingMessageId={speakingMessageId}
+            onToggleSpeakMessage={handleToggleSpeakMessage}
+            onSendMessage={(override, forceIntent) => void handleSendMessage(override, forceIntent)}
+            onCancelGeneration={handleCancelGeneration}
+            onResetChat={handleResetChat}
+            onConfirmPlan={(msgId, plan) => void handleConfirmPlan(msgId, plan)}
+            onRejectPlan={handleRejectPlan}
+            templates={templates}
+            onSelectTemplate={(tpl) => void handleSelectTemplate(tpl)}
+            onNavigateSettings={onNavigateSettings}
+            speechLocale={getSpeechLocaleForLang(lang)}
+            codeImport={{
+              importTab,
+              setImportTab,
+              projectName,
+              setProjectName,
+              rawCode,
+              setRawCode,
+              uploadedFiles,
+              setUploadedFiles,
+              githubUrl,
+              setGithubUrl,
+              githubBranch,
+              setGithubBranch,
+              githubSubpath,
+              setGithubSubpath,
+              githubToken,
+              setGithubToken,
+              sourceUrl,
+              setSourceUrl,
+              codeLoading,
+              codeError,
+              setCodeError,
+              failedBundleInfo,
+              onRunCodeImport: () => void handleRunCodeImport(),
+              onManualAiRepair: () => void handleManualAiRepair(),
+            }}
+          />
+        </div>
       </div>
 
-      {mode === 'code' ? (
-        <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 sm:p-6 space-y-5">
-          {/* Import Method Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#06140F] border border-emerald-500/10">
-            {[
-              { id: 'paste', label: copy.create.tabPaste, icon: Code2 },
-              { id: 'files', label: copy.create.tabFiles, icon: FileArchive },
-              { id: 'github', label: copy.create.tabGithub, icon: GitBranch },
-              { id: 'url', label: copy.create.tabUrl, icon: Globe },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setImportTab(tab.id as typeof importTab);
-                    setCodeError(null);
-                  }}
-                  className={`min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    importTab === tab.id
-                      ? 'bg-[#102A21] text-emerald-300 border border-emerald-500/30'
-                      : 'text-[#93B8AA] hover:text-[#ECFDF5]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  {tab.label}
-                </button>
-              );
-            })}
+      {/* BELOW PRIMARY SECTIONS: 8 COLLAPSIBLE SETTINGS PANELS (ALL COLLAPSED BY DEFAULT) */}
+      <CreateStudioSettings
+        lang={lang}
+        activeProject={activeProject}
+        duration={duration}
+        setDuration={setDuration}
+        aspectRatio={aspectRatio}
+        setAspectRatio={setAspectRatio}
+        fps={fps}
+        setFps={setFps}
+        visualStyle={visualStyle}
+        setVisualStyle={setVisualStyle}
+        theme={theme}
+        setTheme={setTheme}
+        selectedSkillId={selectedSkillId}
+        setSelectedSkillId={setSelectedSkillId}
+        availableSkills={availableSkills}
+        visualAssetsMode={visualAssetsMode}
+        setVisualAssetsMode={setVisualAssetsMode}
+        transitionsMode={transitionsMode}
+        setTransitionsMode={setTransitionsMode}
+        fontFamily={fontFamily}
+        setFontFamily={setFontFamily}
+        endCardEnabled={endCardEnabled}
+        setEndCardEnabled={setEndCardEnabled}
+        endCardText={endCardText}
+        setEndCardText={setEndCardText}
+        autoColorPalette={autoColorPalette}
+        setAutoColorPalette={setAutoColorPalette}
+        contentLanguage={contentLanguage}
+        setContentLanguage={setContentLanguage}
+        voiceMode={voiceMode}
+        setVoiceMode={setVoiceMode}
+        aiVoiceReplyEnabled={aiVoiceReplyEnabled}
+        setAiVoiceReplyEnabled={(v) => {
+          setAiVoiceReplyEnabled(v);
+          if (!v) stopSpeaking();
+        }}
+        narrationCredentials={narrationCredentials}
+        synthesizingTts={synthesizingTts}
+        ttsStatusMessage={ttsStatusMessage}
+        onSynthesizeProjectNarration={() => void handleSynthesizeProjectNarration()}
+        providers={providers}
+        selectedProviderId={selectedProviderId}
+        setSelectedProviderId={setSelectedProviderId}
+        selectedModelId={selectedModelId}
+        setSelectedModelId={setSelectedModelId}
+        onNavigateSettings={onNavigateSettings}
+        subtitlesMode={subtitlesMode}
+        setSubtitlesMode={setSubtitlesMode}
+        captionStyle={captionStyle}
+        setCaptionStyle={setCaptionStyle}
+        captionAlign={captionAlign}
+        setCaptionAlign={setCaptionAlign}
+        captionSize={captionSize}
+        setCaptionSize={setCaptionSize}
+        srtNotes={srtNotes}
+        setSrtNotes={setSrtNotes}
+        musicSfxMode={musicSfxMode}
+        setMusicSfxMode={setMusicSfxMode}
+        musicVolume={musicVolume}
+        setMusicVolume={setMusicVolume}
+        sfxVolume={sfxVolume}
+        setSfxVolume={setSfxVolume}
+        autoSfx={autoSfx}
+        setAutoSfx={setAutoSfx}
+        fadeOutEnabled={fadeOutEnabled}
+        setFadeOutEnabled={setFadeOutEnabled}
+        onUploadCustomAudio={handleUploadCustomAudio}
+        planFirst={planFirst}
+        setPlanFirst={setPlanFirst}
+        autoRepairEnabled={autoRepairEnabled}
+        onResetAllToAuto={resetAllToAuto}
+        onOpenFullEditor={
+          activeProject
+            ? () => onProjectCreatedAndPreview(activeProject, activeBundle ?? undefined)
+            : undefined
+        }
+        exportQuality={exportQuality}
+        setExportQuality={setExportQuality}
+        canHighResExport={canHighResExport}
+        exporting={exporting}
+        exportProgress={exportProgress}
+        onExportVideo={() => void handleExportVideo()}
+        onCancelExport={handleCancelExport}
+        onUpdateActiveProject={handleUpdateActiveProject}
+      />
+
+      {/* COMPACT BOTTOM STUDIO CTA BANNER */}
+      <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-[#102A21] border border-[#E5B84B]/30 text-[#E5B84B] flex items-center justify-center shrink-0">
+            <Sparkles className="w-5 h-5" />
           </div>
-
-          <div>
-            <label className="block text-xs text-[#93B8AA] mb-1.5">
-              {copy.create.projectNameLabel}
-            </label>
-            <input
-              type="text"
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
-              placeholder={copy.create.projectNamePlaceholder}
-              className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3.5 text-sm text-[#ECFDF5] focus:border-emerald-400 focus:outline-none"
-            />
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-[#ECFDF5] truncate">
+              BornoMotion AI Studio
+            </div>
+            <div className="text-xs text-[#93B8AA] truncate">
+              {isBn
+                ? `শুধু বলুন কী চান — বাকি কাজ আমরাই করে দেব (${summaryText})`
+                : `Just say what you want — we handle the rest (${summaryText})`}
+            </div>
           </div>
-
-          {importTab === 'paste' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-[#93B8AA]">
-                  {copy.create.pasteHelp}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRawCode(SAMPLE_HTML_SNIPPET);
-                      setCodeError(null);
-                    }}
-                    className="text-xs text-emerald-400 hover:underline whitespace-nowrap cursor-pointer"
-                  >
-                    {copy.create.sampleHtml}
-                  </button>
-                  <span className="text-[#4B6E61]">·</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRawCode(SAMPLE_REMOTION_SNIPPET);
-                      setCodeError(null);
-                    }}
-                    className="text-xs text-[#E5B84B] hover:underline whitespace-nowrap cursor-pointer"
-                  >
-                    {copy.create.sampleRemotion}
-                  </button>
-                </div>
-              </div>
-              {/* Fix 7: কোড বক্সে পেস্ট/কপি/মুছুন */}
-              <div className="flex items-center gap-2">
-                <PasteBtn
-                  onText={(text) => {
-                    setRawCode(text);
-                    setCodeError(null);
-                  }}
-                />
-                <CopyBtn value={rawCode} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRawCode('');
-                    setCodeError(null);
-                  }}
-                  className="min-h-[40px] px-3 rounded-lg bg-[#102A21] border border-emerald-500/25 text-xs text-[#ECFDF5] cursor-pointer"
-                >
-                  মুছুন
-                </button>
-              </div>
-              <textarea
-                ref={rawCodeTextareaRef}
-                value={rawCode}
-                onChange={(e) => {
-                  setRawCode(e.target.value);
-                  if (codeError) setCodeError(null);
-                }}
-                onInput={(e) => {
-                  const val = (e.currentTarget as HTMLTextAreaElement).value;
-                  if (val !== rawCode) setRawCode(val);
-                  if (codeError) setCodeError(null);
-                }}
-                onPaste={() => {
-                  if (codeError) setCodeError(null);
-                  window.setTimeout(() => {
-                    const val = rawCodeTextareaRef.current?.value;
-                    if (typeof val === 'string' && val.length > 0) {
-                      setRawCode(val);
-                    }
-                  }, 0);
-                }}
-                rows={11}
-                placeholder={copy.create.pastePlaceholder}
-                className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 focus:border-emerald-400 focus:outline-none p-4 text-xs font-mono-tabular text-emerald-100 placeholder:text-[#5B7E70]"
-              />
-              {pasteValidation && (
-                <p
-                  className={`text-xs leading-relaxed ${
-                    pasteValidation.ok ? 'text-emerald-300' : 'text-[#FDE68A]'
-                  }`}
-                >
-                  {pasteValidation.text}
-                </p>
-              )}
-            </div>
-          )}
-
-          {importTab === 'files' && (
-            <div className="space-y-4">
-              <div
-                onClick={() => {
-                  if (isNativeAndroid()) {
-                    void handleNativeAndroidPick();
-                  } else {
-                    fileInputRef.current?.click();
-                  }
-                }}
-                className="rounded-xl border border-dashed border-emerald-500/35 bg-[#06140F] hover:border-emerald-400 p-8 text-center cursor-pointer transition-colors"
-              >
-                <Upload className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
-                <p className="text-sm font-medium text-[#ECFDF5]">
-                  {isNativeAndroid() ? copy.mobile.androidImportBtn : copy.create.uploadFilesOrZip}
-                </p>
-                <p className="mt-1 text-xs text-[#93B8AA]">
-                  {copy.create.uploadHint} (.pdf, .txt)
-                </p>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept=".zip,.pdf,.txt,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.json,.svg,.srt,.png,.jpg,.jpeg,.webp,.mp3,.wav"
-                  onChange={(e) => handleFilesSelected(e.target.files)}
-                  className="hidden"
-                />
-              </div>
-              {uploadedFiles.length > 0 && (
-                <div className="rounded-xl bg-[#06140F] border border-emerald-500/15 p-3 max-h-44 overflow-y-auto">
-                  <div className="text-xs font-medium text-emerald-300 mb-2">
-                    {uploadedFiles.length} {copy.create.filesReady}
-                  </div>
-                  <div className="space-y-1 text-xs font-mono-tabular text-[#93B8AA]">
-                    {uploadedFiles.map((f) => (
-                      <div key={f.path} className="flex justify-between">
-                        <span className="truncate">{f.path}</span>
-                        <span>{f.language}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {importTab === 'github' && (
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs text-[#93B8AA] mb-1">{copy.create.githubUrlLabel}</label>
-                <input
-                  type="url"
-                  value={githubUrl}
-                  onChange={(e) => setGithubUrl(e.target.value)}
-                  placeholder="https://github.com/owner/repository"
-                  className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3.5 text-sm text-[#ECFDF5] focus:border-emerald-400 focus:outline-none"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-[#93B8AA] mb-1">
-                    {copy.create.githubBranchLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={githubBranch}
-                    onChange={(e) => setGithubBranch(e.target.value)}
-                    placeholder="main"
-                    className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3.5 text-sm text-[#ECFDF5]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-[#93B8AA] mb-1">
-                    {copy.create.githubSubpathLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={githubSubpath}
-                    onChange={(e) => setGithubSubpath(e.target.value)}
-                    placeholder="src/video"
-                    className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3.5 text-sm text-[#ECFDF5]"
-                  />
-                </div>
-              </div>
-              <div>
-                <SecretInput
-                  label={copy.create.githubTokenLabel}
-                  value={githubToken}
-                  onChange={(e) => setGithubToken(e.target.value)}
-                  placeholder="ghp_..."
-                  showLabel={copy.settings.showKeyLabel}
-                  hideLabel={copy.settings.hideKeyLabel}
-                />
-              </div>
-            </div>
-          )}
-
-          {importTab === 'url' && (
-            <div className="space-y-3">
-              <label className="block text-xs text-[#93B8AA]">{copy.create.websiteUrlLabel}</label>
-              <input
-                type="url"
-                value={sourceUrl}
-                onChange={(e) => setSourceUrl(e.target.value)}
-                placeholder="https://example.com/animation.html"
-                className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3.5 text-sm text-[#ECFDF5] focus:border-emerald-400 focus:outline-none"
-              />
-              <p className="text-xs text-[#7FA697]">
-                {copy.create.websiteNote}
-              </p>
-            </div>
-          )}
-
-          {codeError && (
-            <div className="rounded-xl bg-red-950/40 border border-red-500/30 p-4 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-red-300">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{copy.create.buildErrorTitle}</span>
-              </div>
-              <pre className="text-xs font-mono-tabular text-red-200 whitespace-pre-wrap">{codeError}</pre>
-              {/* Fix 7: এরর বক্সে "ত্রুটি কপি করুন" */}
-              <div className="flex items-center gap-2">
-                <CopyBtn value={codeError} label="ত্রুটি কপি করুন" />
-              </div>
-              {failedBundleInfo && (
-                <button
-                  type="button"
-                  onClick={handleManualAiRepair}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-200 text-xs font-medium cursor-pointer"
-                >
-                  <Wrench className="w-3.5 h-3.5" />
-                  {copy.editor.repairWithAi}
-                </button>
-              )}
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={isRunDisabled}
-            onClick={handleRunCodeImport}
-            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-semibold text-sm transition-colors cursor-pointer"
-          >
-            {codeLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 fill-current" />}
-            {codeLoading
-              ? copy.create.buildingPreview
-              : copy.create.runInstantPreview}
-          </button>
-          {isRunDisabled && !codeLoading && (
-            <p className="text-xs text-[#7FA697] text-center">কোড বা JSON পেস্ট করুন</p>
-          )}
         </div>
-      ) : (
-        <div className="rounded-2xl bg-[#0B1F18] border border-emerald-500/15 p-5 sm:p-6 space-y-5">
-          {/* Intelligent AUTO Mode Banner & Restore All AUTO Action */}
-          <div className="rounded-xl bg-[#06140F] border border-[#E5B84B]/25 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#E5B84B] shrink-0" />
-                <span className="text-xs sm:text-sm font-semibold text-[#ECFDF5]">
-                  {copy.create.autoModeBanner}
-                </span>
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
-                    manualOverrideCount === 0
-                      ? 'bg-[#E5B84B]/20 text-[#FDE68A] border border-[#E5B84B]/40'
-                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                  }`}
-                >
-                  {manualOverrideCount === 0
-                    ? copy.create.allAutoActive
-                    : `${manualOverrideCount} ${copy.create.manualOverridesCount}`}
-                </span>
-              </div>
-              <p className="text-xs text-[#93B8AA] leading-relaxed">
-                {copy.create.autoModeDesc}
-              </p>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {manualOverrideCount > 0 && (
-                <button
-                  type="button"
-                  onClick={restoreAllAuto}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-[#E5B84B]/35 text-xs font-semibold text-[#E5B84B] cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{copy.create.restoreAutoBtn}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowManualOverrides((v) => !v)}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-xl bg-[#102A21] hover:bg-[#16382C] border border-emerald-500/25 text-xs font-medium text-[#ECFDF5] cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{copy.create.customizeControlsBtn}</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 text-[#93B8AA] transition-transform ${
-                    showManualOverrides ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-[#ECFDF5] mb-2">
-              {copy.create.topicLabel}
-            </label>
-            <textarea
-              value={topic}
-              onChange={(e) => {
-                setTopic(e.target.value);
-                // আগের "বিষয় লিখুন" এরর লেখা শুরু করলেই মুছে যাবে।
-                if (agentError || agentDiagnostics) {
-                  setAgentError(null);
-                  setAgentDiagnostics(null);
-                }
-              }}
-              rows={4}
-              placeholder={copy.create.topicPlaceholder}
-              className="w-full rounded-xl bg-[#06140F] border border-emerald-500/20 focus:border-[#E5B84B] focus:outline-none p-3.5 text-sm text-[#ECFDF5] placeholder:text-[#5B7E70]"
-            />
-          </div>
-
-          {/* Core Quick Controls (AUTO by default + Instant Manual Override) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <SelectDropdown<DurationPreset>
-              label={copy.create.duration}
-              value={duration}
-              onChange={setDuration}
-              triggerBadge={duration === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-              triggerBadgeTone={duration === 'Auto' ? 'auto' : 'emerald'}
-              options={DURATIONS.map(
-                (d): SelectOptionItem<DurationPreset> => ({
-                  value: d,
-                  label: d === 'Auto' ? `${copy.create.autoTag} (Smart Pacing)` : d,
-                  badge: d === 'Auto' ? copy.create.autoTag : undefined,
-                  badgeTone: d === 'Auto' ? 'auto' : 'muted',
-                }),
-              )}
-            />
-            <SelectDropdown<AutoAspectRatio>
-              label={copy.create.aspectRatio}
-              value={aspectRatio}
-              onChange={setAspectRatio}
-              triggerBadge={aspectRatio === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-              triggerBadgeTone={aspectRatio === 'Auto' ? 'auto' : 'emerald'}
-              options={ASPECTS.map(
-                (ar): SelectOptionItem<AutoAspectRatio> => ({
-                  value: ar,
-                  label: ar === 'Auto' ? `${copy.create.autoTag} (Platform Fit)` : ar,
-                  sublabel:
-                    ar === '9:16'
-                      ? 'Reels / Shorts / TikTok'
-                      : ar === '16:9'
-                        ? 'YouTube / Widescreen'
-                        : ar === '1:1'
-                          ? 'Square'
-                          : ar === '4:5'
-                            ? 'Social Portrait'
-                            : undefined,
-                  badge: ar === 'Auto' ? copy.create.autoTag : undefined,
-                  badgeTone: ar === 'Auto' ? 'auto' : 'muted',
-                }),
-              )}
-            />
-            <SelectDropdown<ContentLanguage>
-              label={copy.create.language}
-              value={contentLanguage}
-              onChange={setContentLanguage}
-              triggerBadge={contentLanguage === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-              triggerBadgeTone={contentLanguage === 'Auto' ? 'auto' : 'emerald'}
-              options={LANGUAGES.map(
-                (l): SelectOptionItem<ContentLanguage> => ({
-                  value: l,
-                  label: l === 'Auto' ? copy.create.autoSmartLanguage : l,
-                  badge: l === 'Auto' ? copy.create.autoTag : undefined,
-                  badgeTone: l === 'Auto' ? 'auto' : 'muted',
-                }),
-              )}
-            />
-            <SelectDropdown<ProjectTheme>
-              label={copy.create.theme}
-              value={theme}
-              onChange={setTheme}
-              triggerBadge={theme === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-              triggerBadgeTone={theme === 'Auto' ? 'auto' : 'emerald'}
-              options={THEMES.map(
-                (th): SelectOptionItem<ProjectTheme> => ({
-                  value: th,
-                  label: th === 'Auto' ? `${copy.create.autoTag} (Topic Mood)` : th,
-                  badge: th === 'Auto' ? copy.create.autoTag : undefined,
-                  badgeTone: th === 'Auto' ? 'auto' : 'muted',
-                }),
-              )}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <ProviderSelector
-              label={copy.create.primaryProvider}
-              value={selectedProviderId}
-              providers={providers}
-              onChange={setSelectedProviderId}
-              includeAutoOption
-              autoTitle={copy.create.autoProviderTitle}
-              autoSubtitle={primaryProviderSummary}
-              autoBadge={copy.create.autoTag}
-              disabledLabel={copy.create.disabledTag}
-              activeLabel={copy.settings.activeTag}
-              configuredLabel={copy.settings.configuredTag}
-              setupNeededLabel={copy.settings.setupNeededTag}
-            />
-
-            <div>
-              <label className="block text-xs text-[#93B8AA] mb-1.5">
-                {copy.create.attachSrt}
-              </label>
-              <input
-                type="file"
-                accept=".srt,.txt,.md"
-                onChange={handleAttachSrtFile}
-                className="w-full min-h-[44px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 py-2 text-xs text-[#93B8AA]"
-              />
-            </div>
-          </div>
-
-          {/* Expandable Full AUTO / Manual Overrides Drawer */}
-          {showManualOverrides && (
-            <div className="rounded-xl bg-[#06140F] border border-emerald-500/20 p-4 space-y-4">
-              {/* Agent Skill Selector */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-[#93B8AA]">
-                    {copy.create.skillSelectorLabel}
-                  </label>
-                  <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[#102A21] text-[#E5B84B]">
-                    {selectedSkillId === 'auto' ? copy.create.autoTag : copy.create.manualTag}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSkillId('auto')}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                      selectedSkillId === 'auto'
-                        ? 'bg-[#E5B84B] border-[#E5B84B] text-[#06140F] font-semibold'
-                        : 'bg-[#0B1F18] border-emerald-500/20 text-[#93B8AA] hover:border-[#E5B84B]/40 hover:text-[#ECFDF5]'
-                    }`}
-                  >
-                    {copy.create.skillAutoLabel}
-                  </button>
-                  {availableSkills.map((sk) => {
-                    const active = selectedSkillId === sk.id;
-                    return (
-                      <button
-                        key={sk.id}
-                        type="button"
-                        onClick={() => setSelectedSkillId(sk.id)}
-                        className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#102A21] border-[#E5B84B] text-[#ECFDF5] font-semibold'
-                            : 'bg-[#0B1F18] border-emerald-500/20 text-[#93B8AA] hover:border-emerald-400/40 hover:text-[#ECFDF5]'
-                        }`}
-                      >
-                        {lang === 'bn' ? sk.nameBn : sk.nameEn}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="text-xs text-[#93B8AA] leading-relaxed">
-                  {selectedSkillObj ? selectedSkillObj.descriptionBn : copy.create.skillAutoHint}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-emerald-500/15">
-                <SelectDropdown<VisualStylePreset>
-                  label={copy.create.visualStyleLabel}
-                  value={visualStyle}
-                  onChange={setVisualStyle}
-                  triggerBadge={visualStyle === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-                  triggerBadgeTone={visualStyle === 'Auto' ? 'auto' : 'emerald'}
-                  options={VISUAL_STYLES.map((vs) => ({
-                    value: vs,
-                    label: vs === 'Auto' ? `${copy.create.autoTag} (Style Match)` : vs,
-                    badge: vs === 'Auto' ? copy.create.autoTag : undefined,
-                    badgeTone: vs === 'Auto' ? 'auto' : 'muted',
-                  }))}
-                />
-
-                <SelectDropdown<VoiceSelectionMode>
-                  label={copy.create.voiceNarrationLabel}
-                  value={voiceMode}
-                  onChange={setVoiceMode}
-                  triggerBadge={voiceMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-                  triggerBadgeTone={voiceMode === 'Auto' ? 'auto' : 'emerald'}
-                  options={VOICE_MODES.map((vm) => ({
-                    value: vm,
-                    label:
-                      vm === 'Auto'
-                        ? `${copy.create.autoTag} (Available Service)`
-                        : vm === 'none'
-                          ? copy.editor.manualNone
-                          : vm === 'elevenlabs'
-                            ? 'ElevenLabs'
-                            : 'Cartesia',
-                    badge: vm === 'Auto' ? copy.create.autoTag : undefined,
-                    badgeTone: vm === 'Auto' ? 'auto' : 'muted',
-                  }))}
-                />
-
-                <SelectDropdown<VisualAssetsMode>
-                  label={copy.create.visualAssetsLabel}
-                  value={visualAssetsMode}
-                  onChange={setVisualAssetsMode}
-                  triggerBadge={visualAssetsMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-                  triggerBadgeTone={visualAssetsMode === 'Auto' ? 'auto' : 'emerald'}
-                  options={ASSET_MODES.map((am) => ({
-                    value: am,
-                    label: am === 'Auto' ? `${copy.create.autoTag} (Smart Mix)` : am,
-                    badge: am === 'Auto' ? copy.create.autoTag : undefined,
-                    badgeTone: am === 'Auto' ? 'auto' : 'muted',
-                  }))}
-                />
-
-                <SelectDropdown<MusicSfxMode>
-                  label={copy.create.musicSfxLabel}
-                  value={musicSfxMode}
-                  onChange={setMusicSfxMode}
-                  triggerBadge={musicSfxMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-                  triggerBadgeTone={musicSfxMode === 'Auto' ? 'auto' : 'emerald'}
-                  options={MUSIC_MODES.map((mm) => ({
-                    value: mm,
-                    label: mm === 'Auto' ? `${copy.create.autoTag} (Mood Ambience)` : mm,
-                    badge: mm === 'Auto' ? copy.create.autoTag : undefined,
-                    badgeTone: mm === 'Auto' ? 'auto' : 'muted',
-                  }))}
-                />
-
-                <SelectDropdown<SubtitlesMode>
-                  label={copy.create.subtitlesLabel}
-                  value={subtitlesMode}
-                  onChange={setSubtitlesMode}
-                  triggerBadge={subtitlesMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-                  triggerBadgeTone={subtitlesMode === 'Auto' ? 'auto' : 'emerald'}
-                  options={SUBTITLE_MODES.map((sm) => ({
-                    value: sm,
-                    label:
-                      sm === 'Auto'
-                        ? `${copy.create.autoTag} (Synced Captions)`
-                        : sm === 'enabled'
-                          ? copy.settings.enabledLabel
-                          : copy.create.disabledTag,
-                    badge: sm === 'Auto' ? copy.create.autoTag : undefined,
-                    badgeTone: sm === 'Auto' ? 'auto' : 'muted',
-                  }))}
-                />
-
-                <SelectDropdown<TransitionsMode>
-                  label={copy.create.transitionsLabel}
-                  value={transitionsMode}
-                  onChange={setTransitionsMode}
-                  triggerBadge={transitionsMode === 'Auto' ? copy.create.autoTag : copy.create.manualTag}
-                  triggerBadgeTone={transitionsMode === 'Auto' ? 'auto' : 'emerald'}
-                  options={TRANSITION_MODES.map((tm) => ({
-                    value: tm,
-                    label: tm === 'Auto' ? `${copy.create.autoTag} (Pacing Match)` : tm,
-                    badge: tm === 'Auto' ? copy.create.autoTag : undefined,
-                    badgeTone: tm === 'Auto' ? 'auto' : 'muted',
-                  }))}
-                />
-              </div>
-            </div>
-          )}
-
-          <label className="flex items-center gap-2.5 text-sm text-[#ECFDF5] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={planFirst}
-              onChange={(e) => setPlanFirst(e.target.checked)}
-              className="w-4 h-4 accent-emerald-500"
-            />
-            <span>{copy.create.planFirst}</span>
-          </label>
-
-          {(agentError || agentDiagnostics) && (
-            <AgentErrorBanner
-              message={agentError}
-              diagnostics={agentDiagnostics}
-              onNavigateSettings={onNavigateSettings}
-            />
-          )}
-
-          <button
-            type="button"
-            disabled={agentBusy}
-            onClick={handleRunAgentOrchestrator}
-            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#E5B84B] hover:bg-[#ecc563] disabled:opacity-60 text-[#06140F] font-semibold text-sm transition-colors cursor-pointer"
-          >
-            {agentBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            {agentBusy
-              ? copy.create.orchestratorRunning
-              : planFirst
-                ? copy.create.generatePlan
-                : copy.create.directGenerate}
-          </button>
-
-          {activePlan && (
-            <div className="mt-4 rounded-xl bg-[#06140F] border border-emerald-500/25 p-4 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#ECFDF5]">
-                    {copy.create.planTitle}
-                  </h3>
-                  <p className="text-xs text-[#93B8AA] mt-0.5 font-mono-tabular">
-                    {activePlan.providerId} · {activePlan.modelId} · {activePlan.plan.proposedScenes.length} scenes · {activePlan.plan.estimatedDurationSec}s · {activePlan.plan.aspectRatio}
-                  </p>
-                  {(() => {
-                    const q = activePlan.plan.qualityReport as { score?: number; grade?: string } | undefined;
-                    if (!q || typeof q.score !== 'number') return null;
-                    return (
-                      <p className="text-xs mt-0.5 font-mono-tabular text-[#E5B84B]">
-                        Quality: {q.score}/100 ({q.grade})
-                      </p>
-                    );
-                  })()}
-                </div>
-                {activePlan.plan.skillId && (
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#102A21] border border-[#E5B84B]/35 text-xs font-medium text-[#E5B84B]">
-                    {copy.create.skillUsedLabel}: {activePlan.plan.skillName || activePlan.plan.skillId}
-                  </span>
-                )}
-              </div>
-
-              {activePlan.plan.skillReason && (
-                <div className="rounded-lg bg-[#0B1F18] border border-emerald-500/15 px-3 py-2 text-xs text-emerald-100">
-                  {activePlan.plan.skillReason}
-                </div>
-              )}
-
-              <p className="text-xs text-emerald-100">{activePlan.plan.summary}</p>
-
-              {/* Resolved AUTO vs Manual Decisions */}
-              {activePlan.plan.autoDecisions && activePlan.plan.autoDecisions.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-[#E5B84B]">
-                    {copy.create.autoDecisionsTitle}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    {activePlan.plan.autoDecisions.map((dec) => (
-                      <div
-                        key={dec.key}
-                        className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#ECFDF5] uppercase text-[11px]">
-                            {dec.key}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                              dec.mode === 'auto'
-                                ? 'bg-[#E5B84B]/20 text-[#FDE68A]'
-                                : 'bg-emerald-500/20 text-emerald-300'
-                            }`}
-                          >
-                            {dec.mode === 'auto' ? copy.create.autoTag : copy.create.manualTag}
-                          </span>
-                        </div>
-                        <div className="text-emerald-300 font-medium truncate">{dec.resolvedValue}</div>
-                        <div className="text-[11px] text-[#93B8AA] leading-snug">{dec.reason}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Skill-specific section: Character Bible (Fusion) */}
-              {activePlan.plan.characterBible && activePlan.plan.characterBible.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-[#E5B84B]">
-                    {copy.create.characterBibleTitle}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {activePlan.plan.characterBible.map((ch, idx) => (
-                      <div key={`${ch.name}-${idx}`} className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1">
-                        <div className="font-semibold text-[#ECFDF5]">
-                          {ch.name} {ch.role ? `(${ch.role})` : ''}
-                        </div>
-                        {ch.silhouette && <div className="text-[#93B8AA]">{ch.silhouette}</div>}
-                        {ch.garmentAndPalette && <div className="text-[#A7F3D0]">{ch.garmentAndPalette}</div>}
-                        {ch.signatureExpressions && ch.signatureExpressions.length > 0 && (
-                          <div className="text-[11px] text-[#7FA697]">
-                            {ch.signatureExpressions.join(' · ')}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Skill-specific section: Motion Beats (Motion Graphics) */}
-              {activePlan.plan.beats && activePlan.plan.beats.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-[#E5B84B]">
-                    {copy.create.beatsTitle}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {activePlan.plan.beats.map((bt, idx) => (
-                      <div key={`${bt.id || idx}`} className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-[#ECFDF5]">{bt.title}</span>
-                          <span className="font-mono-tabular text-emerald-400">{bt.durationSec}s</span>
-                        </div>
-                        <div className="text-emerald-200">{bt.kineticText}</div>
-                        {bt.highlightKeyword && (
-                          <div className="text-[11px] text-[#E5B84B]">Keyword: {bt.highlightKeyword}</div>
-                        )}
-                        {bt.visualConcept && <div className="text-[11px] text-[#93B8AA]">{bt.visualConcept}</div>}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Skill-specific section: Stickman Pose Plan */}
-              {activePlan.plan.posePlan && activePlan.plan.posePlan.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-[#E5B84B]">
-                    {copy.create.posePlanTitle}
-                  </div>
-                  <div className="space-y-2">
-                    {activePlan.plan.posePlan.map((pp, idx) => (
-                      <div key={`${pp.sceneId || idx}`} className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/15 text-xs space-y-1">
-                        <div className="font-semibold text-[#ECFDF5]">
-                          {pp.sceneId} — {pp.setName}
-                        </div>
-                        <div className="flex flex-wrap gap-2 text-[11px] text-[#93B8AA]">
-                          {pp.characters.map((c, cIdx) => (
-                            <span key={`${c.name}-${cIdx}`}>
-                              {c.name}: <span className="text-emerald-300">{c.pose}</span> ({c.movement})
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {activePlan.plan.steps.map((st) => (
-                  <div key={st.id} className="p-2.5 rounded-lg bg-[#0B1F18] border border-emerald-500/10 text-xs">
-                    <div className="font-semibold text-[#E5B84B]">{st.agent} · {st.title}</div>
-                    <div className="text-[#93B8AA] mt-0.5">{st.description}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-2">
-                {activePlan.plan.proposedScenes.map((sc, i) => (
-                  <div key={sc.id} className="p-3 rounded-lg bg-[#0B1F18] border border-emerald-500/10 text-xs flex justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <div className="font-semibold text-[#ECFDF5]">
-                        {i + 1}. {sc.title}
-                      </div>
-                      {sc.onScreenText && (
-                        <div className="text-emerald-200 font-medium">{sc.onScreenText}</div>
-                      )}
-                      <div className="text-[#93B8AA]">{sc.narration}</div>
-                      {(sc.highlightedKeyword || sc.pose) && (
-                        <div className="flex flex-wrap gap-2 text-[11px] text-[#E5B84B]">
-                          {sc.highlightedKeyword && <span>#{sc.highlightedKeyword}</span>}
-                          {sc.pose && <span>Pose: {sc.pose}</span>}
-                        </div>
-                      )}
-                    </div>
-                    <span className="font-mono-tabular text-emerald-400 shrink-0">{sc.durationSec}s · {sc.camera}</span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Explicit Confirmation Step before Creating Project */}
-              <div className="pt-2 border-t border-emerald-500/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-sm font-medium text-[#ECFDF5]">
-                  {copy.create.confirmProjectQuestion}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={agentBusy}
-                    onClick={() => setActivePlan(null)}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F18] hover:bg-[#102A21] border border-emerald-500/25 text-[#93B8AA] hover:text-[#ECFDF5] font-medium text-xs transition-colors cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    {copy.create.replanBtn}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={agentBusy}
-                    onClick={() => finalizePlanToProject(activePlan.plan)}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04120C] font-semibold text-xs transition-colors cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    {copy.create.confirmCreateBtn}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+        <button
+          type="button"
+          onClick={() => {
+            setLeftTab('chat');
+            handleResetChat();
+          }}
+          className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-semibold text-xs cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <span>{isBn ? 'আরেকটি ভিডিও তৈরি করুন →' : 'Create Another Video →'}</span>
+        </button>
+      </div>
     </div>
   );
 };
