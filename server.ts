@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import type {
   AppSettings,
   BornoProject,
+  ContentLanguage,
   ProjectCheckpoint,
   ProjectFile,
   ProviderConfig,
@@ -14,6 +15,7 @@ import type {
 import { BUILTIN_TEMPLATES, DEFAULT_PROVIDERS } from './server/defaults.ts';
 import {
   addEncryptedProviderKey,
+  getConversation,
   getNarrationCredentialsState,
   loadStore,
   rotateEncryptedSecretsToActiveKey,
@@ -55,6 +57,7 @@ import {
   runTargetedProjectEdit,
   runConversationalStudioTurn,
 } from './server/orchestrator.ts';
+import { approvePendingPlan, runConversationTurn } from './server/conversationAgent.ts';
 import { getPublicSkillList } from './server/skills.ts';
 import {
   OWNER_EMAIL,
@@ -1444,6 +1447,78 @@ async function startServer() {
         diagnostics,
       });
     }
+  });
+
+  // Unified conversational agent: one persisted multi-turn chat that chats
+  // naturally AND makes videos (routes into the real orchestrator / revise
+  // paths — see server/conversationAgent.ts). JSON request/response only:
+  // no SSE streaming, no background jobs; voice is record-then-send.
+  app.post('/api/agent/chat', async (req, res) => {
+    const body = (req.body || {}) as {
+      conversationId?: string;
+      message?: string;
+      audioBase64?: { mimeType: string; data: string };
+      providerId?: string;
+      modelId?: string;
+      language?: ContentLanguage;
+      uiLanguage?: 'bn' | 'en';
+    };
+    const message = (body.message || '').trim();
+    if (!message && !body.audioBase64) {
+      return res.status(400).json({ ok: false, error: 'message is required.' });
+    }
+    try {
+      const { state, reply, transcript } = await runConversationTurn({
+        conversationId: body.conversationId,
+        userMessage: message,
+        audioBase64: body.audioBase64,
+        providerId: body.providerId,
+        modelId: body.modelId,
+        language: body.language,
+        uiLanguage: body.uiLanguage,
+      });
+      res.json({
+        ok: true,
+        conversationId: state.id,
+        reply,
+        transcript,
+        awaitingApproval: state.awaitingApproval,
+        activeProjectId: state.activeProjectId,
+      });
+    } catch (err) {
+      const diagnostics = extractAgentErrorDiagnostics(err, 'orchestrator');
+      const statusCode = err instanceof AgentExecutionError ? err.statusCode : 400;
+      res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 400).json({
+        ok: false,
+        error: diagnostics.message,
+        hintBn: diagnostics.hintBn,
+      });
+    }
+  });
+
+  // Backend-enforced single approval for a pending plan (see
+  // approvePendingPlan in server/conversationAgent.ts). Re-checks
+  // awaitingApproval server-side, then creates the project for real.
+  app.post('/api/agent/chat/approve', async (req, res) => {
+    const body = (req.body || {}) as { conversationId?: string };
+    if (!body.conversationId) {
+      return res.status(400).json({ ok: false, error: 'conversationId is required.' });
+    }
+    try {
+      const result = await approvePendingPlan(body.conversationId);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  // Restore a persisted conversation (e.g. after reload) for the chat UI.
+  app.get('/api/agent/chat/:conversationId', (req, res) => {
+    const state = getConversation(req.params.conversationId);
+    if (!state) {
+      return res.status(404).json({ ok: false, error: 'Conversation not found.' });
+    }
+    res.json({ ok: true, conversation: state });
   });
 
   // Execute ONE plan step for real via its specialist agent.
