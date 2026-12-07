@@ -51,10 +51,49 @@ test('proportional shrink keeps relative lengths and never drops below 2s', () =
   assert.ok(scenes.every((s) => s.durationSec >= 2));
 });
 
-test('target below the 2s-per-scene floor stays at the floor', () => {
+// --- Short-duration overshoot (PR #25 live test): a 20s request came out
+// 24.8s because the fixed 2s-per-scene floor (11 scenes × 2s = 22s) exceeded
+// the 17.5s scene target. The floor is now adaptive: it drops toward the
+// target's per-scene share (never below the 1s absolute floor), and any
+// clamp-up excess is shaved off the longest scenes so the sum still lands
+// on the target. Per-line scenes are kept — only display time shrinks.
+
+test('short target with many scenes reaches the target instead of the floor', () => {
   const { scenes, afterSec } = rescaleScenesToTargetDuration(mkScenes([6, 6, 6, 6, 6]), 5);
-  assert.ok(scenes.every((s) => s.durationSec >= 2));
-  assert.ok(afterSec >= 10, `afterSec=${afterSec}`);
+  assert.ok(Math.abs(afterSec - 5) <= 0.5, `afterSec=${afterSec}`);
+  assert.ok(scenes.every((s) => s.durationSec >= 1), 'no scene below the 1s absolute floor');
+  assert.equal(scenes.length, 5, 'no scene is dropped');
+});
+
+test('live case: 20s request, 11 scenes summing 45s rescale to a 17.5s scene target', () => {
+  const { scenes, rescaled, afterSec } = rescaleScenesToTargetDuration(
+    mkScenes([3.5, 4.8, 5.3, 4.4, 2, 6.5, 4.8, 3.5, 3.5, 2.2, 4.5]),
+    17.5,
+  );
+  assert.equal(rescaled, true);
+  assert.ok(Math.abs(afterSec - 17.5) <= 0.5, `afterSec=${afterSec}`);
+  assert.ok(scenes.every((s) => s.durationSec >= 1), 'no scene below the 1s absolute floor');
+  assert.equal(scenes.length, 11, 'no scene is dropped or merged');
+});
+
+test('live case: rescaled 20s video passes the gate (scenes + 2.5s end card)', () => {
+  const { scenes, afterSec } = rescaleScenesToTargetDuration(
+    mkScenes([3.5, 4.8, 5.3, 4.4, 2, 6.5, 4.8, 3.5, 3.5, 2.2, 4.5]),
+    17.5,
+  );
+  const rep = scoreScenes(scenes as never, { targetDurationSec: 20, endCardSec: 2.5 });
+  assert.ok(!rep.issues.some((i) => i.code === 'duration_mismatch'), 'no mismatch');
+  assert.ok(Math.abs(afterSec + 2.5 - 20) <= 0.5, `total=${afterSec + 2.5}`);
+});
+
+test('extreme scene counts bottom out at the 1s absolute floor (documented bound)', () => {
+  const { scenes, afterSec } = rescaleScenesToTargetDuration(
+    mkScenes(Array.from({ length: 25 }, () => 3)),
+    17.5,
+  );
+  assert.ok(scenes.every((s) => s.durationSec >= 1), 'no scene below the 1s absolute floor');
+  assert.ok(Math.abs(afterSec - 25) <= 0.5, `afterSec=${afterSec}`);
+  assert.equal(scenes.length, 25, 'no scene is dropped');
 });
 
 test('scoreScenes flags a 60s video for a 30s request', () => {

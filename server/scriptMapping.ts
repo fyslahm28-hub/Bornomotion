@@ -647,10 +647,16 @@ export function splitScenesPerLine<S extends Record<string, any>>(
  * sum fits the requested total. Narration text is never touched (no line
  * is dropped or truncated); only display time shrinks. Only shrinks —
  * a too-short video is left alone (stretching would add dead air).
- * A scene never goes below MIN_SCENE_SEC; if the target is smaller than
- * that floor times the scene count, scenes stay at the floor.
+ * A scene never goes below the adaptive floor: the fixed 2s floor can
+ * exceed the target when the plan has many scenes (per-line splitting
+ * multiplies the count — 11 scenes × 2s = 22s for a 17.5s scene target,
+ * so a 20s request came out 24.8s). The floor then drops toward the
+ * target's per-scene share, never below MIN_RESCALED_SCENE_SEC_ABSOLUTE
+ * (1s) — a scene shorter than that is not a readable cut. Per-line
+ * scenes are kept; only display time shrinks.
  */
 export const MIN_RESCALED_SCENE_SEC = 2;
+export const MIN_RESCALED_SCENE_SEC_ABSOLUTE = 1;
 
 export function rescaleScenesToTargetDuration<S extends Record<string, any>>(
   scenes: S[],
@@ -662,25 +668,44 @@ export function rescaleScenesToTargetDuration<S extends Record<string, any>>(
     return { scenes: [...scenes], rescaled: false, beforeSec, afterSec: beforeSec };
   }
   const scale = targetSec / beforeSec;
-  const floorTotal = MIN_RESCALED_SCENE_SEC * scenes.length;
-  const effectiveTarget = Math.max(targetSec, floorTotal);
-  const scaled = durations.map((d) =>
-    Math.max(MIN_RESCALED_SCENE_SEC, Math.round(d * scale * 10) / 10),
+  // Adaptive floor: the fixed 2s floor alone can exceed the target when
+  // the plan has many scenes, and the rescale would bottom out above the
+  // requested total. Drop the floor toward the target's per-scene share
+  // so the rescale can still reach the target — never below the absolute
+  // 1s floor. The scene count is never reduced (per-line rule).
+  const floorPerScene = Math.max(
+    MIN_RESCALED_SCENE_SEC_ABSOLUTE,
+    Math.min(MIN_RESCALED_SCENE_SEC, targetSec / scenes.length),
   );
-  // Fix rounding drift on the longest scene so the sum lands on target.
-  let afterSec = scaled.reduce((a, b) => a + b, 0);
-  const drift = Math.round((effectiveTarget - afterSec) * 10) / 10;
-  if (Math.abs(drift) >= 0.1) {
+  const scaled = durations.map((d) =>
+    Math.max(floorPerScene, Math.round(d * scale * 10) / 10),
+  );
+  // Fix rounding/clamp drift so the sum lands on the target. Clamping
+  // small scenes up to the floor inflates the sum, so shave the excess
+  // off the longest scenes (never below the floor), re-picking the
+  // longest each round so the cut spreads instead of gutting one scene.
+  // If rounding left the sum short, grow the longest scene instead.
+  // When every scene is already at the floor the loop stops — the sum
+  // then stays at the floor total (absolute-floor bound, documented).
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  let afterSec = round1(scaled.reduce((a, b) => a + b, 0));
+  let drift = round1(targetSec - afterSec);
+  while (Math.abs(drift) >= 0.1) {
     let longest = 0;
     scaled.forEach((d, i) => {
       if (d > scaled[longest]) longest = i;
     });
-    const adjusted = Math.max(
-      MIN_RESCALED_SCENE_SEC,
-      Math.round((scaled[longest] + drift) * 10) / 10,
-    );
-    afterSec += adjusted - scaled[longest];
-    scaled[longest] = adjusted;
+    if (drift < 0) {
+      const headroom = round1(scaled[longest] - floorPerScene);
+      if (headroom < 0.1) break;
+      const shave = Math.min(-drift, headroom);
+      scaled[longest] = round1(scaled[longest] - shave);
+      afterSec = round1(afterSec - shave);
+    } else {
+      scaled[longest] = round1(scaled[longest] + drift);
+      afterSec = round1(afterSec + drift);
+    }
+    drift = round1(targetSec - afterSec);
   }
   const out = scenes.map((s, i) => ({ ...s, durationSec: scaled[i] }));
   return { scenes: out, rescaled: true, beforeSec, afterSec: Math.round(afterSec * 10) / 10 };
