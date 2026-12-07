@@ -216,7 +216,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range, X-File-Name, X-Firebase-AppCheck');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range, X-File-Name, X-Firebase-AppCheck, X-Request-Id');
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length, X-Content-Sha256');
     }
     if (req.method === 'OPTIONS') {
