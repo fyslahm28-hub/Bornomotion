@@ -11,6 +11,15 @@ import type {
 } from '../src/types/bornomotion.ts';
 import { hydrateBornoSceneProjectIfNeeded } from '../src/utils/bornoCatalog.ts';
 import { redactSecretsFromText } from './cryptoVault.ts';
+import {
+  buildCaptionAssDialogue,
+  buildCaptionAssStyleLines,
+  captionAnchorY,
+  captionDuplicatesOnScreen,
+  captionMood,
+  cleanCaptionText,
+  resolveCaptionStyles,
+} from '../src/utils/captionEngine.ts';
 
 const RENDER_ROOT = path.join(os.tmpdir(), 'bornomotion-renders');
 const UPLOAD_ROOT = path.join(os.tmpdir(), 'bornomotion-uploads');
@@ -751,7 +760,13 @@ function generateProjectAssScript(
 ): string {
   const isPortrait = height > width;
   const titleFontSize = isPortrait ? 46 : 44;
-  const captionFontSize = isPortrait ? 34 : 32;
+  // Same formula as the canvas renderer (videoExporter.drawCatalogCaptions) so preview == MP4.
+  const captionFontSize = Math.round((project.visual.captionSize || 34) * (width / 720));
+  const captionMarginV = isPortrait ? 140 : 65;
+  const accentAssColor = hexToAssColor(
+    project.visual.highlightColor || project.visual.secondaryGoldColor || '#FDE68A',
+    '00',
+  );
   const headerFontSize = isPortrait ? 24 : 22;
   const badgeFontSize = isPortrait ? 26 : 24;
 
@@ -776,7 +791,17 @@ function generateProjectAssScript(
     `Style: SceneHeader,Noto Sans Bengali,${headerFontSize},${goldAssColor},${goldAssColor},&H00081610,${darkBoxAssColor},1,0,0,0,100,100,1,0,1,2,1,8,40,40,75,1`,
     `Style: MainTitle,Noto Sans Bengali,${titleFontSize},${primaryTextColor},${goldAssColor},&H00081610,&H60000000,1,0,0,0,100,100,0,0,1,3,2,5,60,60,30,1`,
     `Style: ElementBadge,Noto Sans Bengali,${badgeFontSize},&H00101808,${goldAssColor},&H00FFFFFF,&H00000000,1,0,0,0,100,100,0,0,1,2,0,5,30,30,20,1`,
-    `Style: CaptionBar,Noto Sans Bengali,${captionFontSize},${captionTextAssColor},${goldAssColor},&H0008140E,&H5506120D,1,0,0,0,100,100,0,0,3,14,0,2,55,55,${isPortrait ? 140 : 65},1`,
+    `Style: CaptionBar,Noto Sans Bengali,${captionFontSize},${captionTextAssColor},${goldAssColor},&H0008140E,&H5506120D,1,0,0,0,100,100,0,0,3,14,0,2,55,55,${captionMarginV},1`,
+    ...buildCaptionAssStyleLines({
+      fontName: 'Noto Sans Bengali',
+      fontSize: captionFontSize,
+      mainColor: captionTextAssColor,
+      accentColor: accentAssColor,
+      outlineColor: '&H00101010',
+      backColor: '&H80000000',
+      marginH: 55,
+      marginV: captionMarginV,
+    }),
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -784,6 +809,8 @@ function generateProjectAssScript(
 
   let cursorSec = 0;
   const scenes = project.scenes ?? [];
+  const captionStyles = resolveCaptionStyles(scenes, project.visual);
+  const captionOn = project.visual.captionEnabled !== false;
 
   scenes.forEach((scene, idx) => {
     const dur = Math.max(1, Number(scene.durationSec) || 4);
@@ -801,8 +828,10 @@ function generateProjectAssScript(
     );
 
     // 2. Main on-screen text with motion animation
+    // When captions are on, the narration is already shown as the caption — don't print it twice.
     const mainText = escapeAssText(
-      scene.onScreenText || scene.narration || scene.subtitleText || scene.title || '',
+      scene.onScreenText ||
+        (captionOn ? '' : scene.narration || scene.subtitleText || scene.title || ''),
     );
     if (mainText) {
       const centerX = Math.round(width / 2);
@@ -841,12 +870,22 @@ function generateProjectAssScript(
     }
 
     // 4. Subtitle / Caption text
-    if (project.visual.captionEnabled !== false) {
-      const subText = escapeAssText(scene.subtitleText || scene.narration || '');
-      if (subText) {
-        lines.push(
-          `Dialogue: 5,${tStart},${tEnd},CaptionBar,,0,0,0,,{\\fad(180,180)}${subText}`,
-        );
+    if (captionOn) {
+      const capSource = scene.subtitleText || scene.narration || '';
+      if (!captionDuplicatesOnScreen(scene.onScreenText, cleanCaptionText(capSource))) {
+        const capLine = buildCaptionAssDialogue({
+          start: tStart,
+          end: tEnd,
+          style: captionStyles[idx],
+          text: capSource,
+          durSec: dur,
+          width,
+          height,
+          marginV: captionMarginV,
+          anchorY: (scene as { captionY?: number }).captionY ? captionAnchorY(scene as { captionY?: number }) : undefined,
+          mood: captionMood(scene.narration || scene.subtitleText),
+        });
+        if (capLine) lines.push(capLine);
       }
     }
   });
