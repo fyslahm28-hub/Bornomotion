@@ -75,7 +75,7 @@ export function layoutElements(
         i === 0
           ? { x: 0.2 + (seed % 2) * 0.6, y: topY }
           : { x: 0.8 - (seed % 2) * 0.6, y: botY };
-    const size = clamp(Number(el.size) || 0.12, 0.07, info ? 0.2 : 0.15);
+    const size = clamp(Number(el.size) || 0.12, 0.07, info ? 0.3 : 0.24);
     return { ...el, x: slot.x, y: slot.y, size };
   });
 }

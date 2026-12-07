@@ -12,6 +12,10 @@ import {
 import { isKineticAnim, drawKineticLine } from './kineticText.ts';
 import { drawDepthLayers, drawVignetteGrain } from './depthLayers.ts';
 import { idleDrift } from './motionKit.ts';
+import { drawLibraryIcon } from './iconLibrary.ts';
+import { drawLibraryFx } from './fxLibrary.ts';
+import { drawSceneBackground, pickBgStyle } from './backgrounds.ts';
+import { drawSceneImage, preloadSceneImages } from './sceneImages.ts';
 
 export interface RenderVerificationReport {
   durationSec: number;
@@ -327,6 +331,7 @@ function drawProceduralFx(
   seed = 1,
 ) {
   if (!fxName) return;
+  if (drawLibraryFx(ctx, fxName, W, H, t, accent, intensity, seed)) return;
   const u = Math.min(W, H) / 1080;
   const rnd = mulberry32(seed);
   ctx.save();
@@ -698,6 +703,8 @@ function drawSceneElements(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(el.text || el.label || ''), 0, 0);
+    } else if (drawLibraryIcon(ctx, ty, r, e, String(el.text || el.label || ''))) {
+      // drawn by iconLibrary.ts
     } else {
       // Universal vector badge for all 127 catalog elements
       ctx.beginPath();
@@ -771,7 +778,7 @@ function drawAnimatedSceneText(
   const hasArabic = Boolean(scene.arabicText && scene.arabicText.trim());
   // Fix 6: এডিট ওভারলে থেকে বসানো textY থাকলে লেখা সেখানেই বসবে।
   const textY = typeof scene.textY === 'number' ? Math.min(0.95, Math.max(0.05, scene.textY)) : null;
-  const centerY = textY !== null ? H * textY : visual.captionEnabled ? H * 0.44 : H * 0.5;
+  const centerY = textY !== null ? H * textY : (scene as any).illustrationSvg ? H * 0.6 : visual.captionEnabled ? H * 0.44 : H * 0.5;
 
   if (hasArabic && scene.arabicText) {
     const arSize = Math.round(Math.min(W, H) * 0.062);
@@ -780,11 +787,13 @@ function drawAnimatedSceneText(
     wrapAndDrawText(ctx, scene.arabicText, W / 2 + dx, centerY - arSize * 1.2 + dy, W * 0.84, arSize * 1.35);
   }
 
-  const fontSize = Math.round(
-    Math.min(W, H) * (hasArabic ? 0.052 : 0.066) * (scene.fontScale ?? 1),
-  );
+  const mainLen = String(scene.onScreenText || scene.title || '').replace(/\s+/g, ' ').length;
+  const sizeK = hasArabic ? 0.052 : mainLen <= 14 ? 0.118 : mainLen <= 30 ? 0.092 : mainLen <= 60 ? 0.072 : 0.058;
+  const fontSize = Math.round(Math.min(W, H) * sizeK * (scene.fontScale ?? 1));
   ctx.font = `700 ${fontSize}px "${visual.fontFamily}", "Noto Sans Bengali", "Amiri", sans-serif`;
   ctx.fillStyle = visual.textColor || '#ECFDF5';
+  ctx.shadowColor = 'rgba(0,0,0,0.5)';
+  ctx.shadowBlur = 18 * u;
 
   const mainText = scene.onScreenText || scene.title;
   const lines = wrapLines(ctx, mainText, W * 0.84);
@@ -1090,25 +1099,9 @@ function drawSingleScene(
   // Scene atmospheric gradient
   const bg = scene.backgroundColor || visual.backgroundColor || '#062018';
   const accent = scene.accentColor || visual.accentColor || '#34D399';
-  const grad = ctx.createLinearGradient(0, 0, width, height);
-  grad.addColorStop(0, bg);
-  grad.addColorStop(1, '#040E0A');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, width, height);
-
-  // Ambient glow orb
-  const orb = ctx.createRadialGradient(
-    width * (0.3 + 0.4 * progress),
-    height * 0.35,
-    10,
-    width * (0.3 + 0.4 * progress),
-    height * 0.35,
-    width * 0.48,
-  );
-  orb.addColorStop(0, hexToRgba(accent, 0.22));
-  orb.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = orb;
-  ctx.fillRect(0, 0, width, height);
+  // Visual Upgrade: varied backgrounds + optional scene picture/illustration
+  drawSceneBackground(ctx, width, height, localTime, bg, accent, pickBgStyle((scene as any).backgroundStyle, sceneIdx, hashStr(scene.id) % 8), sceneIdx);
+  drawSceneImage(ctx, scene as any, width, height, localTime, dur);
   drawDepthLayers(ctx, width, height, localTime, accent, hashStr(`${scene.id}:depth:${sceneIdx}`));
 
   // Catalog Background FX (93 effects — supports single fx or multiple effects array)
@@ -1400,6 +1393,7 @@ export async function exportScenesVideoFile(
   onProgress: (pct: number) => void,
 ): Promise<{ blob: Blob; report: RenderVerificationReport; fileName: string }> {
   const { width, height } = getAspectDimensions(project.visual.aspectRatio, quality);
+  await preloadSceneImages(project.scenes as any);
   const fps = project.visual.fps || 30;
   const sceneTotal = project.scenes.reduce((a, s) => a + Math.max(1, s.durationSec), 0);
   const endDur = project.visual.endCardEnabled ? project.visual.endCardDurationSec || 2 : 0;

@@ -67,6 +67,9 @@ import {
 import { runFullQa } from './qaChecks.ts';
 import { diversifyScenes, extractVisualConcept, profileFor } from './designDirector.ts';
 import { recipePromptBlock, enforceRhythm, beatSync } from './sceneRecipes.ts';
+import { ILLUSTRATION_PROMPT } from './illustrationPrompt.ts';
+import { sanitizeSvg } from '../src/utils/sceneImages.ts';
+import { EXECUTION_CONTRACT, guardAdvice } from './executionGuard.ts';
 
 function parseDurationPresetToSec(preset: DurationPreset): number | null {
   if (preset === 'Auto') return null;
@@ -541,12 +544,15 @@ export async function runMasterOrchestratorPlan(params: {
   const scriptGenre = detectGenre(params.topic, params.srtOrNotes || '');
   const scriptDirective = buildScriptDirective(scriptGenre, langRes.language, totalSec);
 
-  const systemInstruction = `You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, Audio, and QA sub-agents.
+  const systemInstruction = `${EXECUTION_CONTRACT}
+
+You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, Audio, and QA sub-agents.
 
 ${buildSkillPromptFence(activeSkill)}
 
 ${scriptDirective}
 ${recipePromptBlock()}
+${ILLUSTRATION_PROMPT}
 
 ${overrideInstruction}
 
@@ -568,6 +574,7 @@ Return strictly valid JSON matching this schema:
     {
       "id": "sc-1",
       "recipe": "one id from SCENE RECIPES",
+      "illustrationSvg": "<svg viewBox='0 0 100 100'>…</svg> (optional hero picture of this scene, see ILLUSTRATIONS)",
       "slots": { "headline": "real on-screen copy for this scene" },
       "title": "Scene title",
       "durationSec": 5,
@@ -618,8 +625,8 @@ Use ONLY valid IDs from BORNO MOTION AGENT — COMPLETE CATALOG above for camera
 Ensure the sum of scene durationSec approximates ${totalSec} seconds across ~${defaultScenesForSkill} scenes (and NEVER drop or truncate provided script/SRT lines).
 Keep target language text natural and accurately spelled (including Bengali যুক্তাক্ষর when writing Bengali).`;
 
-  const prompt = `Create a complete multi-agent video production plan and scene storyboard following the ACTIVE SKILL and resolved AUTO production plan.
-Topic / Creative Brief: ${params.topic}
+  const prompt = `MAKE THE VIDEO NOW. The line below is a command from the user, not a question. Produce the finished scene storyboard JSON by following the ACTIVE production rules and the resolved AUTO settings. Do not advise, do not ask, do not explain.
+User command: ${params.topic}
 Resolved Target Duration: ${totalSec} seconds (${durRes.mode.toUpperCase()} — ${durRes.reason})
 Resolved Aspect Ratio: ${arRes.aspectRatio} (${arRes.mode.toUpperCase()})
 Resolved Content Language: ${langRes.language} (${langRes.mode.toUpperCase()})
@@ -633,30 +640,43 @@ ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}`
 ${scriptUnitsBlock}
 ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting.map((s) => `${s.id} (${s.nameBn})`).join(', ')} — ${multiSkill.reasonBn}` : ''}`;
 
-  const { parsed, res } = await generateJsonWithRecovery<{
-    skillId?: string;
-    skillReason?: string;
-    characterBible?: SkillCharacterBibleEntry[];
-    beats?: SkillBeatEntry[];
-    posePlan?: SkillPosePlanEntry[];
-    summary: string;
-    steps: AgentTaskPlan['steps'];
-    proposedScenes: SceneItem[];
-  }>(
-    {
-      agentRole: 'orchestrator',
-      requiredCapabilities: ['text', 'jsonOutput'],
-      systemInstruction,
-      prompt,
-      jsonMode: true,
-      preferredProviderId: params.providerId,
-      preferredModelId: params.modelId,
+  const guarded = await guardAdvice(
+    async (extra) => {
+      const { parsed, res } = await generateJsonWithRecovery<{
+        skillId?: string;
+        skillReason?: string;
+        characterBible?: SkillCharacterBibleEntry[];
+        beats?: SkillBeatEntry[];
+        posePlan?: SkillPosePlanEntry[];
+        summary: string;
+        steps: AgentTaskPlan['steps'];
+        proposedScenes: SceneItem[];
+      }>(
+        {
+          agentRole: 'orchestrator',
+          requiredCapabilities: ['text', 'jsonOutput'],
+          systemInstruction: extra ? `${extra}\n\n${systemInstruction}` : systemInstruction,
+          prompt,
+          jsonMode: true,
+          preferredProviderId: params.providerId,
+          preferredModelId: params.modelId,
+        },
+        (o) =>
+          Array.isArray(o?.proposedScenes) && o.proposedScenes.length > 0
+            ? null
+            : 'proposedScenes ফাঁকা বা নেই',
+      );
+      return { res, parsed };
     },
-    (o) =>
-      Array.isArray(o?.proposedScenes) && o.proposedScenes.length > 0
-        ? null
-        : 'proposedScenes ফাঁকা বা নেই',
+    (t) => ({
+      summary: t.parsed.summary,
+      skillReason: t.parsed.skillReason,
+      scenes: t.parsed.proposedScenes || [],
+      stepDescriptions: (t.parsed.steps || []).map((s) => s.description),
+    }),
+    (m) => console.warn(m),
   );
+  const { res, parsed } = guarded.result;
 
   // Resolve final skill (allow model override only in auto mode and only to a valid skill in SKILL_REGISTRY)
   const modelPickedSkill =
@@ -781,6 +801,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
         ? { motionKeyframes: s.motionKeyframes }
         : {}),
       ...(s.audioCue ? { audioCue: s.audioCue } : {}),
+      ...(typeof (s as any).illustrationSvg === 'string' && sanitizeSvg((s as any).illustrationSvg) ? { illustrationSvg: sanitizeSvg((s as any).illustrationSvg) } : {}),
       // Scene recipe id + slots from the model (applied by enforceRhythm below).
       ...(typeof s.recipe === 'string' && s.recipe ? { recipe: s.recipe } : {}),
       ...(s.slots && typeof s.slots === 'object' ? { slots: s.slots } : {}),

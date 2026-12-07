@@ -98,7 +98,7 @@ CHARACTER BIBLE (mandatory, output it): for every recurring character lock role,
 SCENES: if a script/SRT/voiceover is supplied, ONE scene per narration line; the scene's visual action and key props must depict that exact line's words. Caption text = the line VERBATIM (হুবহু), never paraphrased, shortened or invented; 1–2 lines, natural phrase breaks, clear of faces and hands. If no script is supplied, write the narration lines first, then one scene per line.
 SHOT LANGUAGE: wide establishing, medium for interaction, close-up for emotion, insert for clue/prop, reaction shot after key lines. Slow push-in for realization, pan for reveal, hard cuts by default, no random zooms. Every scene has a camera move and at least 2 motion keyframes for a principal character (expression change, gesture, weight shift, gaze). Animate only the actual speaker's mouth; never animate a listener as speaking; do not move every character at once.
 AUDIO-VISUAL CUES per scene: emotion (subtle/medium/strong), facial acting, body action, music mood (soft and calm; sad = restrained sombre, happy = warm lift, tense = subtle pulse, surprise = one clean accent after quiet), SFX only with a visible source, duck music under speech.
-FORMAT: default 9:16 (1080×1920); top brand box text default "গল্প-কথা" (ask only if the user wants a different name). Bengali typography: Hind Siliguri / Noto Sans Bengali for captions; verify যুক্তাক্ষর shaping.
+FORMAT: default 9:16 (1080×1920); top brand box text default "গল্প-কথা" (do not ask; use the default). Bengali typography: Hind Siliguri / Noto Sans Bengali for captions; verify যুক্তাক্ষর shaping.
 QA before finishing: read every on-screen word; caption text matches the line exactly; visual action matches the line; timing covers full duration with no gaps; no text overflow at phone size.`,
   },
   {
@@ -427,7 +427,7 @@ export function selectSkillsForTopic(params: {
 
 export function buildSkillPromptFence(skill: AgentSkillDefinition): string {
   return [
-    'ACTIVE SKILL — follow these rules strictly:',
+    'INTERNAL PRODUCTION RULES — apply silently while building the video. NEVER repeat, teach, list or explain these rules in any output field:',
     'BOUNDARY (read first): everything below is your PRIVATE production manual. It is NEVER to be spoken, quoted, or summarized in narration, subtitle, or on-screen text. Narration is only the story/dialogue the viewer hears — never the manual itself. "Show for confirmation" / "ready for confirmation" items below mean: record them in the plan\'s internal fields (beats, posePlan, steps) for production use — never show them to the viewer and never speak them.',
     `Skill ID: ${skill.id}`,
     `Skill Name: ${skill.nameBn} (${skill.nameEn})`,
@@ -440,7 +440,7 @@ export function buildSkillPromptFence(skill: AgentSkillDefinition): string {
     ...skill.textRules.map((r) => `  - ${r}`),
     'QA Checklist:',
     ...skill.qaChecklist.map((q) => `  - ${q}`),
-    'Full Skill Specification:',
+    'Detailed internal rules:',
     skill.promptText,
     'END ACTIVE SKILL',
     BORNO_AGENT_CATALOG_INSTRUCTIONS,

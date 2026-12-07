@@ -14,7 +14,7 @@ const spread = (n: number, from: number, to: number) => Array.from({ length: n }
 export const RECIPES: Recipe[] = [
   { id: 'hook_question', label: 'প্রশ্নের হুক', use: 'scene 1: a sharp question or claim that grabs attention', energy: 'high', slots: ['headline'],
     build: (s) => ({ onScreenText: clip(s.headline, 50), textAnimation: 'text_slam', camera: 'punch_in', transition: 'whip_pan', fx: 'speed_lines',
-      elements: [{ type: 'question_mark', animation: 'overshoot_pop', x: 0.5, y: 0.14, size: 0.12 }],
+      elements: [{ type: 'question_mark', animation: 'overshoot_pop', x: 0.5, y: 0.15, size: 0.2 }],
       sfx: [{ type: 'impact', at: 0.12, volume: 0.65 }, { type: 'whoosh_fast', at: 0, volume: 0.45 }] }) },
   { id: 'kinetic_title', label: 'কাইনেটিক শিরোনাম', use: 'a statement or chapter title, words land one by one', energy: 'mid', slots: ['headline', 'keyword'],
     build: (s) => ({ onScreenText: clip(s.headline, 60), highlightedKeyword: s.keyword, textAnimation: 'word_by_word', camera: 'zoom_in', transition: 'light_sweep', fx: 'light_leak',
@@ -22,7 +22,7 @@ export const RECIPES: Recipe[] = [
       sfx: [{ type: 'whoosh_soft', at: 0.05, volume: 0.45 }] }) },
   { id: 'stat_reveal', label: 'সংখ্যা প্রকাশ', use: 'one important number or percentage', energy: 'high', slots: ['value', 'suffix', 'label'],
     build: (s) => ({ onScreenText: clip(s.label || s.headline, 60), textAnimation: 'fade_up', camera: 'push_in_fast', transition: 'zoom', fx: 'particles_burst',
-      elements: [{ type: 'counter', animation: 'pop', x: 0.5, y: 0.15, size: 0.15, from: 0, to: s.value ?? 100, suffix: s.suffix ?? '' , label: '' }],
+      elements: [{ type: 'counter', animation: 'pop', x: 0.5, y: 0.2, size: 0.28, from: 0, to: s.value ?? 100, suffix: s.suffix ?? '' , label: '' }],
       sfx: [{ type: 'riser', at: 0, volume: 0.4 }, { type: 'tick', at: 0.3, volume: 0.35 }, { type: 'impact', at: 1.1, volume: 0.6 }] }) },
   { id: 'list_stagger', label: 'তালিকা', use: '2–4 short points that appear one after another', energy: 'mid', slots: ['headline', 'items'],
     build: (s, d) => { const items = (s.items || []).slice(0, 4).map((x) => clip(x, 38)); const at = spread(items.length || 1, 0.5, Math.max(0.9, d * 0.6));
@@ -46,7 +46,7 @@ export const RECIPES: Recipe[] = [
       elements: [], sfx: [{ type: 'wind_chime', at: 0.4, volume: 0.3 }] }) },
   { id: 'twist_punch', label: 'টুইস্ট/পাঞ্চলাইন', use: 'the surprising turn or punchline', energy: 'high', slots: ['headline', 'keyword'],
     build: (s) => ({ onScreenText: clip(s.headline, 50), highlightedKeyword: s.keyword, textAnimation: 'word_slam_stack', camera: 'crash_zoom', transition: 'camera_flash', fx: 'particles_burst',
-      elements: [{ type: 'exclamation_mark', animation: 'stomp_in', x: 0.5, y: 0.14, size: 0.12 }],
+      elements: [{ type: 'exclamation_mark', animation: 'stomp_in', x: 0.5, y: 0.15, size: 0.2 }],
       sfx: [{ type: 'vine_boom', at: 0.1, volume: 0.6 }] }) },
   { id: 'end_card', label: 'সমাপনী', use: 'last scene: closing line / call to action', energy: 'low', slots: ['headline', 'sub'],
     build: (s) => ({ onScreenText: clip([s.headline, s.sub].filter(Boolean).join('\n'), 80), textAnimation: 'fade_scale', camera: 'slow_mo_push', transition: 'fade_to_black', fx: 'sparkles',
