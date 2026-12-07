@@ -1,0 +1,27 @@
+[
+  {
+    "name": "collapsed-story",
+    "scenes": 5,
+    "adjacentDiff": [
+      61,
+      27,
+      63,
+      73
+    ],
+    "minEdge": 0.05991081703107019,
+    "fails": []
+  },
+  {
+    "name": "recipe-mixed",
+    "scenes": 6,
+    "adjacentDiff": [
+      68,
+      39,
+      67,
+      75,
+      53
+    ],
+    "minEdge": 0.07487054085155351,
+    "fails": []
+  }
+]
