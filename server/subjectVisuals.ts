@@ -22,7 +22,15 @@ export type SubjectKey =
   | 'child' | 'man' | 'woman' | 'mosque' | 'river' | 'sea' | 'tree'
   | 'flower' | 'sun' | 'moon' | 'star' | 'book' | 'phone' | 'charger'
   | 'car' | 'house' | 'rain' | 'fire' | 'heart' | 'coin' | 'key'
-  | 'clock' | 'lamp' | 'rice' | 'school' | 'prayer' | 'mountain' | 'butterfly';
+  | 'clock' | 'lamp' | 'rice' | 'school' | 'prayer' | 'mountain' | 'butterfly'
+  // Round 2: the live cake story (ফ্রিজ/fridge, কেক/cake) matched nothing —
+  // matchSubject returned null and the scene got only a neutral sparkle.
+  | 'fridge' | 'cake' | 'bread' | 'egg' | 'milk' | 'tea' | 'pot' | 'stove'
+  | 'bed' | 'chair' | 'table' | 'door' | 'window' | 'fan' | 'tv'
+  | 'cow' | 'goat' | 'duck' | 'chicken' | 'elephant' | 'monkey'
+  | 'bus' | 'train' | 'boat' | 'bicycle' | 'rickshaw' | 'airplane'
+  | 'cloud' | 'garden' | 'field' | 'market' | 'shop' | 'gift'
+  | 'king' | 'teacher' | 'farmer' | 'ball';
 
 /** Flat SVG picture per subject. Only rect/circle/ellipse/path/polygon/line/g
  * with flat fills — exactly what sanitizeSvg allows, no text, no gradients. */
@@ -62,6 +70,48 @@ const SUBJECT_SVG: Record<SubjectKey, string> = {
   prayer: svg('<circle cx="50" cy="22" r="5" fill="#A78BFA"/><circle cx="68" cy="30" r="5" fill="#A78BFA"/><circle cx="76" cy="48" r="5" fill="#A78BFA"/><circle cx="68" cy="66" r="5" fill="#A78BFA"/><circle cx="50" cy="72" r="5" fill="#A78BFA"/><circle cx="32" cy="66" r="5" fill="#A78BFA"/><circle cx="24" cy="48" r="5" fill="#A78BFA"/><circle cx="32" cy="30" r="5" fill="#A78BFA"/><path d="M50 76 L50 90" stroke="#A78BFA" stroke-width="4" stroke-linecap="round"/>'),
   mountain: svg('<polygon points="8,84 36,30 52,58 64,34 92,84" fill="#64748B"/><polygon points="36,30 44,44 30,44" fill="#F8FAFC"/><polygon points="64,34 70,46 58,46" fill="#F8FAFC"/>'),
   butterfly: svg('<ellipse cx="36" cy="38" rx="14" ry="18" fill="#EC4899" transform="rotate(-20 36 38)"/><ellipse cx="64" cy="38" rx="14" ry="18" fill="#EC4899" transform="rotate(20 64 38)"/><ellipse cx="38" cy="64" rx="10" ry="14" fill="#F472B6" transform="rotate(-15 38 64)"/><ellipse cx="62" cy="64" rx="10" ry="14" fill="#F472B6" transform="rotate(15 62 64)"/><rect x="46" y="26" width="8" height="46" rx="4" fill="#78350F"/>'),
+  // Round 2 — food / kitchen (the live cake story matched nothing here).
+  fridge: svg('<rect x="28" y="12" width="44" height="76" rx="6" fill="#E2E8F0"/><rect x="28" y="12" width="44" height="30" rx="6" fill="#F1F5F9"/><rect x="28" y="46" width="44" height="42" rx="6" fill="#E2E8F0"/><rect x="60" y="22" width="4" height="12" rx="2" fill="#64748B"/><rect x="60" y="54" width="4" height="12" rx="2" fill="#64748B"/><circle cx="40" cy="28" r="4" fill="#38BDF8"/><rect x="32" y="82" width="6" height="6" fill="#475569"/><rect x="62" y="82" width="6" height="6" fill="#475569"/>'),
+  cake: svg('<ellipse cx="50" cy="82" rx="34" ry="6" fill="#E2E8F0"/><rect x="22" y="52" width="56" height="28" rx="4" fill="#F472B6"/><rect x="22" y="52" width="56" height="10" rx="4" fill="#FBCFE8"/><rect x="28" y="34" width="44" height="20" rx="4" fill="#F9A8D4"/><path d="M34 34 L34 22 M50 34 L50 20 M66 34 L66 22" stroke="#FDE68A" stroke-width="4" stroke-linecap="round"/><circle cx="34" cy="20" r="3" fill="#F59E0B"/><circle cx="50" cy="18" r="3" fill="#F59E0B"/><circle cx="66" cy="20" r="3" fill="#F59E0B"/>'),
+  bread: svg('<ellipse cx="50" cy="58" rx="32" ry="20" fill="#D97706"/><path d="M26 52 Q50 38 74 52" stroke="#92400E" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M38 46 L42 56 M50 44 L54 54 M62 46 L66 56" stroke="#92400E" stroke-width="2.5" stroke-linecap="round"/>'),
+  egg: svg('<ellipse cx="50" cy="54" rx="24" ry="30" fill="#F8FAFC"/><ellipse cx="42" cy="44" rx="7" ry="10" fill="#E2E8F0" transform="rotate(-20 42 44)"/>'),
+  milk: svg('<rect x="38" y="18" width="24" height="62" rx="6" fill="#F8FAFC"/><rect x="44" y="10" width="12" height="10" rx="2" fill="#38BDF8"/><rect x="38" y="46" width="24" height="34" rx="6" fill="#E0F2FE"/>'),
+  tea: svg('<path d="M28 40 L72 40 L68 76 Q67 82 60 82 L40 82 Q33 82 32 76 Z" fill="#F59E0B"/><path d="M72 46 Q84 46 82 58 Q80 68 68 66" stroke="#F59E0B" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M42 32 Q46 24 42 18 M58 32 Q62 24 58 18" stroke="#E2E8F0" stroke-width="3" fill="none" stroke-linecap="round"/>'),
+  pot: svg('<path d="M26 40 L74 40 L70 78 Q69 84 62 84 L38 84 Q31 84 30 78 Z" fill="#64748B"/><rect x="22" y="34" width="56" height="8" rx="4" fill="#475569"/><path d="M38 28 Q50 18 62 28" stroke="#94A3B8" stroke-width="3" fill="none" stroke-linecap="round"/>'),
+  stove: svg('<rect x="20" y="62" width="60" height="20" rx="4" fill="#334155"/><circle cx="36" cy="50" r="12" fill="#475569"/><circle cx="64" cy="50" r="12" fill="#475569"/><path d="M30 42 Q36 32 42 42 M58 42 Q64 32 70 42" stroke="#F97316" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="36" cy="50" r="5" fill="#F97316"/><circle cx="64" cy="50" r="5" fill="#F97316"/>'),
+  // Home objects.
+  bed: svg('<rect x="14" y="56" width="72" height="14" rx="4" fill="#8B5E34"/><rect x="14" y="40" width="72" height="18" rx="6" fill="#3B82F6"/><rect x="18" y="32" width="20" height="12" rx="6" fill="#F8FAFC"/><rect x="14" y="70" width="6" height="14" fill="#78350F"/><rect x="80" y="70" width="6" height="14" fill="#78350F"/>'),
+  chair: svg('<rect x="30" y="18" width="8" height="40" fill="#8B5E34"/><rect x="62" y="18" width="8" height="40" fill="#8B5E34"/><rect x="26" y="54" width="48" height="8" rx="3" fill="#B45309"/><rect x="30" y="62" width="6" height="22" fill="#8B5E34"/><rect x="64" y="62" width="6" height="22" fill="#8B5E34"/>'),
+  table: svg('<rect x="16" y="40" width="68" height="8" rx="3" fill="#B45309"/><rect x="22" y="48" width="6" height="36" fill="#8B5E34"/><rect x="72" y="48" width="6" height="36" fill="#8B5E34"/><circle cx="50" cy="34" r="8" fill="#38BDF8"/>'),
+  door: svg('<rect x="32" y="10" width="36" height="78" rx="4" fill="#B45309"/><rect x="38" y="18" width="24" height="28" rx="2" fill="#D97706"/><rect x="38" y="52" width="24" height="28" rx="2" fill="#D97706"/><circle cx="60" cy="50" r="3.5" fill="#F7C948"/>'),
+  window: svg('<rect x="24" y="16" width="52" height="60" rx="4" fill="#8B5E34"/><rect x="30" y="22" width="40" height="48" fill="#BFDBFE"/><rect x="48" y="22" width="4" height="48" fill="#8B5E34"/><rect x="30" y="44" width="40" height="4" fill="#8B5E34"/><circle cx="62" cy="32" r="6" fill="#F7C948"/>'),
+  fan: svg('<circle cx="50" cy="46" r="8" fill="#64748B"/><ellipse cx="50" cy="22" rx="10" ry="16" fill="#94A3B8"/><ellipse cx="50" cy="70" rx="10" ry="16" fill="#94A3B8"/><ellipse cx="26" cy="46" rx="16" ry="10" fill="#94A3B8"/><ellipse cx="74" cy="46" rx="16" ry="10" fill="#94A3B8"/><rect x="46" y="82" width="8" height="8" fill="#475569"/>'),
+  tv: svg('<rect x="14" y="22" width="72" height="46" rx="6" fill="#1F2937"/><rect x="20" y="28" width="60" height="34" rx="2" fill="#38BDF8"/><path d="M40 68 L60 68 M50 68 L50 80 M38 80 L62 80" stroke="#1F2937" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="62" cy="40" r="8" fill="#F7C948"/>'),
+  // Animals.
+  cow: svg('<ellipse cx="50" cy="58" rx="30" ry="18" fill="#F8FAFC"/><circle cx="76" cy="44" r="14" fill="#F8FAFC"/><ellipse cx="68" cy="36" rx="4" ry="8" fill="#F8FAFC" transform="rotate(-20 68 36)"/><ellipse cx="84" cy="36" rx="4" ry="8" fill="#F8FAFC" transform="rotate(20 84 36)"/><circle cx="80" cy="42" r="2" fill="#062018"/><ellipse cx="50" cy="58" rx="18" ry="10" fill="#E2E8F0"/><path d="M28 72 L28 86 M44 74 L44 86 M58 74 L58 86 M72 72 L72 86" stroke="#F8FAFC" stroke-width="5" stroke-linecap="round"/>'),
+  goat: svg('<ellipse cx="48" cy="58" rx="26" ry="16" fill="#E2E8F0"/><circle cx="74" cy="44" r="13" fill="#E2E8F0"/><polygon points="66,34 64,22 72,30" fill="#E2E8F0"/><polygon points="80,34 84,22 78,32" fill="#E2E8F0"/><path d="M74 56 Q74 64 70 66" stroke="#94A3B8" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="78" cy="42" r="2" fill="#062018"/><path d="M28 70 L28 84 M44 72 L44 84 M58 72 L58 84 M70 70 L70 84" stroke="#E2E8F0" stroke-width="5" stroke-linecap="round"/>'),
+  duck: svg('<ellipse cx="48" cy="60" rx="26" ry="16" fill="#F7C948"/><circle cx="70" cy="42" r="12" fill="#F7C948"/><polygon points="80,42 92,46 80,50" fill="#F97316"/><circle cx="72" cy="38" r="2.5" fill="#062018"/><path d="M30 60 Q48 72 66 60" stroke="#E3A008" stroke-width="3" fill="none" stroke-linecap="round"/>'),
+  chicken: svg('<ellipse cx="48" cy="60" rx="24" ry="16" fill="#F8FAFC"/><circle cx="68" cy="42" r="12" fill="#F8FAFC"/><path d="M68 30 Q64 22 68 18 Q72 22 72 28 Q76 24 76 30 Q72 34 68 32 Z" fill="#E5484D"/><polygon points="78,42 90,46 78,50" fill="#F59E0B"/><circle cx="70" cy="38" r="2.5" fill="#062018"/><path d="M56 74 L56 84 M64 74 L64 84" stroke="#F59E0B" stroke-width="3" stroke-linecap="round"/>'),
+  elephant: svg('<circle cx="50" cy="52" r="26" fill="#94A3B8"/><ellipse cx="76" cy="46" rx="14" ry="12" fill="#94A3B8"/><path d="M84 52 Q88 70 78 78 Q72 82 72 74 L72 60" stroke="#94A3B8" stroke-width="8" fill="none" stroke-linecap="round"/><circle cx="78" cy="42" r="2.5" fill="#062018"/><path d="M30 74 L30 86 M46 76 L46 86 M58 76 L58 86 M70 74 L70 86" stroke="#94A3B8" stroke-width="6" stroke-linecap="round"/><ellipse cx="62" cy="40" rx="5" ry="8" fill="#CBD5E1"/>'),
+  monkey: svg('<circle cx="50" cy="42" r="18" fill="#B45309"/><ellipse cx="50" cy="50" rx="11" ry="9" fill="#FDE68A"/><circle cx="34" cy="40" r="8" fill="#B45309"/><circle cx="66" cy="40" r="8" fill="#B45309"/><circle cx="44" cy="38" r="2.5" fill="#062018"/><circle cx="56" cy="38" r="2.5" fill="#062018"/><path d="M44 50 Q50 54 56 50" stroke="#062018" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M50 60 L50 76 M50 68 Q66 72 74 62" stroke="#B45309" stroke-width="5" fill="none" stroke-linecap="round"/>'),
+  // Vehicles.
+  bus: svg('<rect x="16" y="28" width="68" height="38" rx="8" fill="#F59E0B"/><rect x="22" y="34" width="56" height="14" rx="2" fill="#BFDBFE"/><rect x="22" y="52" width="56" height="6" fill="#DC2626"/><circle cx="32" cy="68" r="8" fill="#111827"/><circle cx="68" cy="68" r="8" fill="#111827"/><circle cx="32" cy="68" r="3.5" fill="#9CA3AF"/><circle cx="68" cy="68" r="3.5" fill="#9CA3AF"/>'),
+  train: svg('<rect x="26" y="14" width="48" height="60" rx="8" fill="#3B82F6"/><rect x="32" y="22" width="36" height="16" rx="3" fill="#BFDBFE"/><rect x="32" y="44" width="14" height="22" rx="2" fill="#1E40AF"/><rect x="52" y="44" width="14" height="22" rx="2" fill="#1E40AF"/><circle cx="38" cy="78" r="7" fill="#111827"/><circle cx="62" cy="78" r="7" fill="#111827"/>'),
+  boat: svg('<path d="M22 62 L78 62 L70 78 L30 78 Z" fill="#B45309"/><rect x="48" y="22" width="4" height="40" fill="#78350F"/><polygon points="52,24 52,58 74,58" fill="#F8FAFC"/><path d="M14 84 Q28 78 42 84 T70 84 T86 84" stroke="#38BDF8" stroke-width="4" fill="none" stroke-linecap="round"/>'),
+  bicycle: svg('<circle cx="28" cy="66" r="14" fill="none" stroke="#1F2937" stroke-width="4"/><circle cx="72" cy="66" r="14" fill="none" stroke="#1F2937" stroke-width="4"/><path d="M28 66 L46 44 L72 66 M46 44 L60 44 M60 44 L72 66 M38 66 L52 66" stroke="#EF4444" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M46 44 L42 34 M60 44 L66 36" stroke="#1F2937" stroke-width="4" stroke-linecap="round"/>'),
+  rickshaw: svg('<circle cx="30" cy="68" r="12" fill="none" stroke="#1F2937" stroke-width="4"/><circle cx="72" cy="68" r="12" fill="none" stroke="#1F2937" stroke-width="4"/><path d="M30 68 L50 40 L72 68" stroke="#F59E0B" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M50 40 L50 28 M44 28 L58 28" stroke="#DC2626" stroke-width="4" stroke-linecap="round"/><path d="M50 52 L62 52" stroke="#1F2937" stroke-width="3" stroke-linecap="round"/>'),
+  airplane: svg('<ellipse cx="50" cy="50" rx="30" ry="9" fill="#E2E8F0"/><polygon points="50,50 78,30 82,40 56,54" fill="#94A3B8"/><polygon points="50,50 30,72 38,72 54,54" fill="#94A3B8"/><circle cx="72" cy="50" r="4" fill="#38BDF8"/>'),
+  // Nature / places / people.
+  cloud: svg('<ellipse cx="38" cy="46" rx="18" ry="13" fill="#E2E8F0"/><ellipse cx="58" cy="40" rx="20" ry="15" fill="#F8FAFC"/><ellipse cx="64" cy="52" rx="14" ry="10" fill="#E2E8F0"/>'),
+  garden: svg('<rect x="18" y="60" width="64" height="24" rx="4" fill="#2FA84F"/><circle cx="34" cy="44" r="10" fill="#EC4899"/><circle cx="52" cy="36" r="10" fill="#F59E0B"/><circle cx="68" cy="46" r="10" fill="#EC4899"/><circle cx="52" cy="44" r="4" fill="#F7C948"/><path d="M34 54 L34 60 M52 50 L52 60 M68 56 L68 60" stroke="#166534" stroke-width="3" stroke-linecap="round"/>'),
+  field: svg('<rect x="12" y="56" width="76" height="28" rx="4" fill="#84CC16"/><path d="M12 64 L88 64 M12 74 L88 74" stroke="#65A30D" stroke-width="2"/><circle cx="76" cy="24" r="10" fill="#F7C948"/><path d="M30 56 L30 44 M36 56 L36 48" stroke="#166534" stroke-width="3" stroke-linecap="round"/>'),
+  market: svg('<rect x="18" y="34" width="64" height="46" rx="4" fill="#F59E0B"/><polygon points="14,38 50,16 86,38" fill="#DC2626"/><rect x="28" y="48" width="12" height="12" fill="#FDE68A"/><rect x="46" y="48" width="12" height="12" fill="#BFDBFE"/><rect x="62" y="48" width="12" height="12" fill="#FDE68A"/><rect x="44" y="62" width="12" height="18" fill="#78350F"/>'),
+  shop: svg('<rect x="20" y="30" width="60" height="52" rx="4" fill="#3B82F6"/><rect x="20" y="30" width="60" height="12" fill="#1E40AF"/><rect x="28" y="50" width="16" height="14" fill="#BFDBFE"/><rect x="56" y="50" width="16" height="14" fill="#BFDBFE"/><rect x="44" y="60" width="12" height="22" fill="#78350F"/>'),
+  gift: svg('<rect x="26" y="36" width="48" height="44" rx="4" fill="#E5484D"/><rect x="46" y="36" width="8" height="44" fill="#F7C948"/><rect x="26" y="50" width="48" height="8" fill="#F7C948"/><path d="M50 36 Q38 22 30 28 Q32 38 50 36 Q68 38 70 28 Q62 22 50 36 Z" fill="#F7C948"/>'),
+  king: svg('<circle cx="50" cy="52" r="16" fill="#F2C89B"/><polygon points="30,34 34,12 44,26 50,8 56,26 66,12 70,34" fill="#F7C948"/><rect x="32" y="66" width="36" height="18" rx="4" fill="#7C3AED"/><circle cx="50" cy="75" r="4" fill="#F7C948"/>'),
+  teacher: svg('<circle cx="50" cy="30" r="15" fill="#F2C89B"/><path d="M50 48 Q28 50 24 78 L76 78 Q72 50 50 48 Z" fill="#0E7490"/><rect x="30" y="66" width="40" height="8" rx="3" fill="#F8FAFC"/><path d="M42 26 Q50 20 58 26" stroke="#062018" stroke-width="2" fill="none" stroke-linecap="round"/>'),
+  farmer: svg('<circle cx="50" cy="30" r="14" fill="#F2C89B"/><path d="M32 28 Q50 8 68 28 L66 34 L34 34 Z" fill="#F59E0B"/><path d="M50 46 Q30 48 26 76 L74 76 Q70 48 50 46 Z" fill="#2FA84F"/><path d="M40 60 L60 60" stroke="#F8FAFC" stroke-width="3" stroke-linecap="round"/>'),
+  ball: svg('<circle cx="50" cy="50" r="26" fill="#EF4444"/><path d="M50 24 Q62 50 50 76 M24 50 Q50 38 76 50" stroke="#F8FAFC" stroke-width="3" fill="none"/>'),
 };
 
 /** Generic picture for subjects with no template: sparkles, never a "?". */
@@ -75,6 +125,7 @@ const SUBJECT_ELEMENT: Partial<Record<SubjectKey, string>> = {
   charger: 'lightning_bolt', house: 'door', rain: 'cloud', fire: 'fire_icon',
   heart: 'heart', coin: 'coin_stack', key: 'key', clock: 'clock', lamp: 'lantern',
   school: 'book', prayer: 'tasbih', mountain: 'mountain', butterfly: 'butterfly',
+  door: 'door', cloud: 'cloud',
 };
 
 /** Most-specific first: mosque before house, prayer before clock, child before man. */
@@ -94,12 +145,32 @@ const SUBJECT_RULES: Array<{ key: SubjectKey; words: string[] }> = [
   { key: 'fish', words: ['মাছ', 'fish', 'মাছটি'] },
   { key: 'cat', words: ['বিড়াল', 'বিড়াল', 'cat'] },
   { key: 'dog', words: ['কুকুর', 'dog'] },
+  { key: 'cow', words: ['গরু', 'cow', 'গরুটি'] },
+  { key: 'goat', words: ['ছাগল', 'goat', 'ছাগলটি'] },
+  { key: 'duck', words: ['হাঁস', 'duck', 'হাঁসটি'] },
+  { key: 'chicken', words: ['মুরগি', 'chicken', 'মুরগিটি'] },
+  { key: 'elephant', words: ['হাতি', 'elephant', 'হাতিটি'] },
+  { key: 'monkey', words: ['বানর', 'monkey', 'বানরটি'] },
+  // Places AFTER animals: a cow in a field is a cow story, not a field story.
+  { key: 'garden', words: ['বাগান', 'garden', 'বাগানে'] },
+  { key: 'field', words: ['মাঠ', 'field', 'মাঠে', 'খেত'] },
   { key: 'child', words: ['শিশু', 'বাচ্চা', 'ছেলে', 'মেয়ে', 'মেয়ে', 'child', 'kid', 'boy', 'girl', 'শিশুটি'] },
   { key: 'woman', words: ['মা', 'নারী', 'মহিলা', 'woman', 'mother', 'mom', 'আম্মু', 'মাকে', 'মায়ের'] },
+  { key: 'king', words: ['রাজা', 'king', 'রাজার'] },
+  { key: 'teacher', words: ['শিক্ষক', 'teacher', 'মাস্টার', 'স্যার'] },
+  { key: 'farmer', words: ['কৃষক', 'farmer', 'চাষি', 'চাষী'] },
   { key: 'man', words: ['বাবা', 'লোক', 'মানুষ', 'man', 'father', 'dad', 'আব্বু'] },
   { key: 'banana', words: ['কলা', 'banana', 'কলাটি'] },
   { key: 'mango', words: ['আম', 'mango', 'আমটি'] },
   { key: 'apple', words: ['আপেল', 'apple'] },
+  { key: 'fridge', words: ['ফ্রিজ', 'fridge', 'ফ্রিজে', 'রেফ্রিজারেটর'] },
+  { key: 'cake', words: ['কেক', 'cake', 'কেকটা'] },
+  { key: 'bread', words: ['রুটি', 'পাউরুটি', 'bread', 'রুটিটা'] },
+  { key: 'egg', words: ['ডিম', 'egg', 'ডিমটা'] },
+  { key: 'milk', words: ['দুধ', 'milk', 'দুধের'] },
+  { key: 'tea', words: ['চা', 'tea', 'চায়ের'] },
+  { key: 'pot', words: ['হাঁড়ি', 'হাড়ি', 'হাঁড়িতে', 'pot'] },
+  { key: 'stove', words: ['চুলা', 'stove', 'চুলায়'] },
   { key: 'rice', words: ['ভাত', 'চাল', 'rice'] },
   { key: 'book', words: ['বই', 'book', 'বইটি', 'বইটা', 'কুরআন', 'কোরআন', 'quran'] },
   { key: 'key', words: ['চাবি', 'key'] },
@@ -109,8 +180,28 @@ const SUBJECT_RULES: Array<{ key: SubjectKey; words: string[] }> = [
   { key: 'heart', words: ['ভালোবাসা', 'হৃদয়', 'হৃদয়', 'প্রেম', 'love', 'heart'] },
   { key: 'fire', words: ['আগুন', 'fire', 'আগুনে'] },
   { key: 'rain', words: ['বৃষ্টি', 'rain', 'বৃষ্টিতে'] },
+  { key: 'cloud', words: ['মেঘ', 'cloud', 'মেঘলা'] },
   { key: 'car', words: ['গাড়ি', 'গাড়ি', 'car'] },
   { key: 'house', words: ['বাড়ি', 'বাড়ি', 'ঘর', 'house', 'home', 'বাসা', 'ঘরে', 'ঘরের'] },
+  // Home objects + vehicles AFTER house: 'বাস' (bus) must not steal 'বাসা'
+  // (home) — the house rule above matches 'বাসা' first.
+  { key: 'bed', words: ['বিছানা', 'bed', 'বিছানায়', 'খাট'] },
+  { key: 'chair', words: ['চেয়ার', 'চেয়ার', 'chair'] },
+  { key: 'table', words: ['টেবিল', 'table'] },
+  { key: 'door', words: ['দরজা', 'door', 'দরজাটা'] },
+  { key: 'window', words: ['জানালা', 'window', 'জানালাটা'] },
+  { key: 'fan', words: ['ফ্যান', 'fan', 'ফ্যানটা'] },
+  { key: 'tv', words: ['টিভি', 'টেলিভিশন', 'tv', 'television'] },
+  { key: 'bus', words: ['বাস', 'bus', 'বাসটি'] },
+  { key: 'train', words: ['ট্রেন', 'train', 'রেলগাড়ি'] },
+  { key: 'boat', words: ['নৌকা', 'boat', 'নৌকাটা'] },
+  { key: 'bicycle', words: ['সাইকেল', 'bicycle', 'বাইসাইকেল'] },
+  { key: 'rickshaw', words: ['রিকশা', 'রিক্সা', 'rickshaw'] },
+  { key: 'airplane', words: ['বিমান', 'এরোপ্লেন', 'airplane'] },
+  { key: 'market', words: ['বাজার', 'market', 'বাজারে', 'হাট'] },
+  { key: 'shop', words: ['দোকান', 'shop', 'দোকানে'] },
+  { key: 'gift', words: ['উপহার', 'gift', 'উপহারটা'] },
+  { key: 'ball', words: ['খেলা', 'বল', 'বলটা', 'বলটি', 'play', 'ball', 'খেলনা'] },
   { key: 'sun', words: ['সূর্য', 'sun', 'সূর্যটা'] },
   { key: 'moon', words: ['চাঁদ', 'moon', 'চাঁদটা'] },
   { key: 'star', words: ['তারা', 'star'] },
