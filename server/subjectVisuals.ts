@@ -207,29 +207,42 @@ const SUBJECT_RULES: Array<{ key: SubjectKey; words: string[] }> = [
   { key: 'star', words: ['তারা', 'star'] },
 ];
 
-export function matchSubject(text: string): SubjectKey | null {
-  // Word-token matching, not raw substring: 'আম' must not match 'আমি',
-  // 'কল' must not match 'কলা', 'man' must not match 'many'.
-  // Short keywords (<=2 chars, or 3-char Latin words) need an exact word;
-  // longer keywords match a word prefix, so Bengali inflections work
-  // ('নদীতে', 'মসজিদে', 'গাছটি', 'বাবার').
+function tokenize(text: string): string[] {
   const hay = (text || '').toLowerCase();
-  if (!hay.trim()) return null;
-  const words = hay.split(/[\s।,.!?;:"'()\[\]{}—–\-/]+/).filter(Boolean);
-  if (words.length === 0) return null;
-  const isLatin = (w: string) => /^[a-z]+$/.test(w);
-  const hits = (word: string, kw: string): boolean => {
-    if (kw.length <= 2) return word === kw;
-    if (kw.length === 3 && isLatin(kw)) return word === kw;
-    return word.startsWith(kw);
-  };
+  if (!hay.trim()) return [];
+  return hay.split(/[\s।,.!?;:"'()\[\]{}—–\-/]+/).filter(Boolean);
+}
+
+const isLatinWord = (w: string) => /^[a-z]+$/.test(w);
+
+/** Word-token matching, not raw substring: 'আম' must not match 'আমি',
+ *  'কল' must not match 'কলা', 'man' must not match 'many'.
+ *  Short keywords (<=2 chars, or 3-char Latin words) need an exact word;
+ *  longer keywords match a word prefix, so Bengali inflections work
+ *  ('নদীতে', 'মসজিদে', 'গাছটি', 'বাবার'). */
+function keywordHits(word: string, kw: string): boolean {
+  if (kw.length <= 2) return word === kw;
+  if (kw.length === 3 && isLatinWord(kw)) return word === kw;
+  return word.startsWith(kw);
+}
+
+/** All subjects found in the text, in rule order (most specific first).
+ *  The first one is the primary subject; the rest are alternates a
+ *  neighbouring scene can fall back to when the primary repeats. */
+export function matchAllSubjects(text: string): SubjectKey[] {
+  const words = tokenize(text);
+  if (words.length === 0) return [];
+  const out: SubjectKey[] = [];
   for (const rule of SUBJECT_RULES) {
-    for (const w of rule.words) {
-      const kw = w.toLowerCase();
-      if (words.some((word) => hits(word, kw))) return rule.key;
+    if (rule.words.some((w) => words.some((word) => keywordHits(word, w.toLowerCase())))) {
+      out.push(rule.key);
     }
   }
-  return null;
+  return out.slice(0, 4);
+}
+
+export function matchSubject(text: string): SubjectKey | null {
+  return matchAllSubjects(text)[0] ?? null;
 }
 
 export function subjectSvg(key: SubjectKey): string {
@@ -268,6 +281,180 @@ function assignElements(
   return [accent, ...others];
 }
 
+/** Deterministic string hash (tells two model SVGs apart). */
+function svgHash(svg: string): string {
+  let h = 5381;
+  for (let i = 0; i < svg.length; i++) h = ((h << 5) + h + svg.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/** Palette for recolouring a single-colour picture (tasbih beads etc.). */
+const VARIANT_COLORS = ['#F7C948', '#34D399', '#38BDF8', '#F472B6', '#F59E0B', '#A78BFA'];
+
+/**
+ * Recolour a picture that uses exactly ONE fill colour (e.g. the purple
+ * tasbih beads): swap it for the next palette colour. Multi-colour
+ * pictures return null — a blind global replace would wreck them.
+ */
+function recolourVariant(svg: string, variant: number): string | null {
+  const fills = [...svg.matchAll(/fill="([^"]+)"/gi)].map((m) => m[1].toLowerCase());
+  const distinct = [...new Set(fills)];
+  if (distinct.length !== 1 || !distinct[0].startsWith('#')) return null;
+  const orig = distinct[0];
+  const at = VARIANT_COLORS.findIndex((c) => c.toLowerCase() === orig);
+  const next = VARIANT_COLORS[(at < 0 ? variant - 1 : at + variant) % VARIANT_COLORS.length];
+  if (next.toLowerCase() === orig) return null;
+  const esc = orig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return svg.replace(new RegExp(esc, 'gi'), next);
+}
+
+/**
+ * Shrink + shift the picture inside its 100x100 box, so the same drawing
+ * reads as a different composition (smaller hero, off-centre). Pure SVG —
+ * <g transform> survives sanitizeSvg and the save/load normalizer, and
+ * the content stays inside the box (scale 0.72–0.86 + a small offset).
+ */
+function geometricVariant(svg: string, variant: number): string {
+  const m = svg.match(/^(<svg[^>]*>)([\s\S]*?)(<\/svg>)\s*$/i);
+  if (!m) return svg;
+  const scales = [0.78, 0.86, 0.72];
+  const offsets: Array<[number, number]> = [[-9, -7], [9, -6], [-7, 9]];
+  const sc = scales[(variant - 1) % scales.length];
+  const [dx, dy] = offsets[(variant - 1) % offsets.length];
+  return `${m[1]}<g transform="translate(50 50) scale(${sc}) translate(-50 -50) translate(${dx} ${dy})">${m[2]}</g>${m[3]}`;
+}
+
+function firstWords(text: string, count: number, start = 0): string {
+  const words = (text || '').trim().split(/\s+/).filter(Boolean);
+  return words.slice(start, start + count).join(' ');
+}
+
+/** A headline for this scene from its own sentence, different from every
+ *  headline in `forbidden` (the previous scenes' titles/on-screen text).
+ *  Tries the first 6 words, then later windows, then the last 6 words.
+ *  Returns null only when no window differs (near-identical sentences —
+ *  upstream dedupe drops exact duplicate scenes, so this is vanishingly
+ *  rare). */
+function distinctHook(narration: string, forbidden: string[]): string | null {
+  const norm = (t: string) => (t || '').trim().replace(/\s+/g, ' ');
+  const banned = new Set(forbidden.map(norm).filter(Boolean));
+  const words = (narration || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return null;
+  const candidates = [firstWords(narration, 6, 0), firstWords(narration, 6, 1), firstWords(narration, 6, 2)];
+  if (words.length > 6) candidates.push(words.slice(-6).join(' '));
+  for (const c of candidates) {
+    if (c && !banned.has(norm(c))) return c;
+  }
+  return null;
+}
+
+/**
+ * ROUND 3 — adjacent-scene diversity (live failure 2026-12-07, Foysal's
+ * phone video): the ending was 2–3 scenes about tasbih/prayer, but every
+ * one showed the SAME purple tasbih picture and the SAME model-written
+ * title, so the cut between them was nearly invisible — only the subtitle
+ * changed. assignSceneVisuals matched each scene INDEPENDENTLY, so a
+ * repeated subject always gave the same picture, and nothing forced
+ * distinct titles. This post-pass guarantees no picture or headline
+ * repeats within any 3 consecutive scenes (a 2-scene window — the live
+ * ending was tasbih, bed, tasbih, and the first and third frames matched):
+ *   - picture: a repeated subject first tries a SECONDARY subject from the
+ *     scene's own words (bed, book, …); the model's own picture is never
+ *     replaced — it is varied in-SVG instead (recolour + shrink/shift).
+ *     If no secondary subject exists, the template picture is varied the
+ *     same way. The accent element is also forced different.
+ *   - title/onScreenText: a repeated adjacent headline is rewritten from
+ *     the scene's own sentence (first 6 words, then later windows).
+ *   - background: forced different from the previous scene (the index
+ *     rotation already does this; this is belt-and-braces).
+ * Runs inside assignSceneVisuals, after the per-scene pass, so it is the
+ * last word on pictures — nothing after it can re-homogenise the scenes.
+ */
+export function diversifyAdjacentScenes<S extends Record<string, any>>(scenes: S[]): S[] {
+  if (scenes.length < 2) return scenes;
+  const out = scenes.map((s) => ({ ...s }) as Record<string, any>);
+  const norm = (t: unknown) => String(t || '').trim().replace(/\s+/g, ' ');
+  const meta = out.map((s) => {
+    const hay = [s.narration, s.visualConcept, s.onScreenText].filter(Boolean).join(' ');
+    const subjects = matchAllSubjects(hay);
+    const svg = typeof s.illustrationSvg === 'string' ? s.illustrationSvg : '';
+    const hadModelSvg = svg !== '' && !(subjects[0] && svg === SUBJECT_SVG[subjects[0]]) && svg !== GENERIC_SVG;
+    const base = hadModelSvg ? `model:${svgHash(svg)}` : subjects[0] ? `subject:${subjects[0]}` : 'generic';
+    return { hay, subjects, svg, base, key: base, hadModelSvg };
+  });
+  const baseOf = (key: string) => key.replace(/:v\d+$/, '');
+  for (let i = 1; i < out.length; i++) {
+    const prev = out[i - 1];
+    const prev2 = i >= 2 ? out[i - 2] : null;
+    const cur = out[i];
+    // --- (a) picture must differ from the previous TWO scenes ---
+    // Window of 2 (not just the neighbour): a picture that returns after
+    // one different scene still reads as a repeat — the live ending was
+    // tasbih, bed, tasbih, and the first and third frames matched.
+    // Compare BASE pictures, not diversified keys: if scene i-1 was
+    // already varied to :v1, scene i keeping the plain template would
+    // still alternate plain/v1/plain — so a repeated base is diversified
+    // again, with a higher variant number (v2, v3, …).
+    const prevBases = [baseOf(meta[i - 1].key), prev2 ? baseOf(meta[i - 2].key) : ''];
+    const prevKeys = [meta[i - 1].key, prev2 ? meta[i - 2].key : ''];
+    const prevSvgs = [
+      typeof prev.illustrationSvg === 'string' ? prev.illustrationSvg : '',
+      prev2 && typeof prev2.illustrationSvg === 'string' ? prev2.illustrationSvg : '',
+    ];
+    if (prevBases.includes(baseOf(meta[i].key))) {
+      // Variant number: how many times this base picture has repeated in a row.
+      let variant = 0;
+      for (let j = i - 1; j >= 0 && baseOf(meta[j].key) === meta[i].base; j--) variant++;
+      variant = Math.max(1, variant);
+      let diversified = false;
+      if (!meta[i].hadModelSvg) {
+        const alt = meta[i].subjects.find(
+          (k) => `subject:${k}` !== meta[i].base && !prevKeys.includes(`subject:${k}`) && !prevSvgs.includes(SUBJECT_SVG[k]),
+        );
+        if (alt) {
+          cur.illustrationSvg = SUBJECT_SVG[alt];
+          meta[i].key = `subject:${alt}`;
+          meta[i].svg = cur.illustrationSvg;
+          cur.elements = assignElements(cur.elements, alt, i);
+          diversified = true;
+        }
+      }
+      if (!diversified) {
+        // No usable secondary subject (or the picture is the model's own):
+        // vary the picture itself — recolour when it is single-colour,
+        // always shrink + shift it inside its box.
+        const svg = meta[i].svg || GENERIC_SVG;
+        cur.illustrationSvg = geometricVariant(recolourVariant(svg, variant) || svg, variant);
+        meta[i].key = `${meta[i].base}:v${variant}`;
+        meta[i].svg = cur.illustrationSvg;
+        cur.elements = assignElements(cur.elements, null, i + 1);
+      }
+      // The accent element must differ from the previous scene's too.
+      const prevFirst = Array.isArray(prev.elements) && prev.elements[0] ? String(prev.elements[0].type) : '';
+      const curFirst = Array.isArray(cur.elements) && cur.elements[0] ? String(cur.elements[0].type) : '';
+      if (prevFirst && curFirst === prevFirst) {
+        const other = NEUTRALS.find((n) => n !== prevFirst) || 'star';
+        cur.elements = [{ ...(cur.elements[0] as any), type: other }, ...(cur.elements as any[]).slice(1)];
+      }
+    }
+    // --- (b) headline must differ from the previous TWO scenes ---
+    const prevTitles = [prev.title, prev.onScreenText, prev2?.title, prev2?.onScreenText].filter(Boolean) as string[];
+    if (prevTitles.some((t) => (cur.title && norm(cur.title) === norm(t)) || (cur.onScreenText && norm(cur.onScreenText) === norm(t)))) {
+      const hook = distinctHook(String(cur.narration || cur.subtitleText || ''), prevTitles);
+      if (hook) {
+        cur.title = hook;
+        cur.onScreenText = hook;
+      }
+    }
+    // --- (c) background must differ from the previous scene ---
+    if (cur.backgroundStyle && prev.backgroundStyle && cur.backgroundStyle === prev.backgroundStyle) {
+      const idx = BG_STYLES.indexOf(prev.backgroundStyle as any);
+      cur.backgroundStyle = BG_STYLES[(idx + 1) % BG_STYLES.length];
+    }
+  }
+  return out as S[];
+}
+
 /**
  * Give every scene a real picture + a subject element + a rotating background.
  * Runs AFTER diversify/enforceRhythm/beatSync, so nothing overwrites it.
@@ -275,9 +462,12 @@ function assignElements(
  *   template (or a generic sparkle picture) — a scene is never picture-less.
  * - elements: subject-matched hero accent; a lone "?" is always replaced.
  * - backgroundStyle: rotates through the 8 styles so neighbours differ.
+ * - then diversifyAdjacentScenes: neighbours never share the same picture
+ *   or headline (round 3 — a repeated tasbih + repeated title made the
+ *   ending look like one frozen frame on the phone).
  */
 export function assignSceneVisuals<S extends Record<string, any>>(scenes: S[]): S[] {
-  return scenes.map((scene, i) => {
+  const assigned = scenes.map((scene, i) => {
     const s = { ...scene } as Record<string, any>;
     // Subject words come from THIS line only (narration + visual concept +
     // on-screen hook). The scene title is story-level ("চার্জারের
@@ -299,4 +489,5 @@ export function assignSceneVisuals<S extends Record<string, any>>(scenes: S[]): 
     s.elements = assignElements(s.elements, subject, i);
     return s as S;
   });
+  return diversifyAdjacentScenes(assigned);
 }

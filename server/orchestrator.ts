@@ -615,6 +615,7 @@ Return strictly valid JSON matching this schema:
 DESIGN DIRECTOR RULES (mandatory):
 - SKILL VISUAL POOL (prefer these): ${JSON.stringify(profileFor(activeSkill.id, isCalmOrIslamic))}
 - Every scene must differ from the previous scene in camera, textAnimation, fx, elements and sfx. Never copy the example values.
+- DISTINCT TITLES: every scene's "title" and "onScreenText" must be DIFFERENT from the previous scene's — derive each headline from that scene's own sentence. Never repeat a headline across scenes: a repeated headline makes two scenes look like one frozen frame.
 - Each scene uses a different background/accent palette that fits the theme; final scene transition = fade.
 - onScreenText is a SHORT hook (max 6 words) and must NOT repeat the subtitle: add the key term, a number, a question, or the reference. subtitleText = the full narration sentence.
 - elements: max 2 per scene, small (size ≤ 0.15), never in the middle text band (the app places them in top/bottom slots).
