@@ -920,6 +920,13 @@ function drawCatalogCaptions(
   const rawSource = scene.subtitleText || scene.narration;
   const cleanText = stripVoiceTags(rawSource);
   if (!cleanText) return;
+  // captionDuplicatesOnScreen: the same words must not be shown twice (big title + caption).
+  {
+    const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+    const on = new Set(norm(scene.onScreenText || ''));
+    const cw = norm(cleanText);
+    if (on.size > 0 && cw.length > 0 && cw.filter((w) => on.has(w)).length / cw.length >= 0.8) return;
+  }
 
   const u = Math.min(W, H) / 1080;
   const style = normalizeCaptionStyleId(scene.captionAnimation || visual.captionStyle);
