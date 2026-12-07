@@ -457,6 +457,34 @@ export function diversifyAdjacentScenes<S extends Record<string, any>>(scenes: S
 }
 
 /**
+ * diversifyAdjacentScenes only looks back 2 scenes, so a title repeated
+ * every 3rd scene (live observation: same title 8 times in a 22-scene
+ * video) slips through. This pass catches a repeated title ANYWHERE
+ * earlier in the video, not just the last two scenes, reusing the same
+ * distinctHook() rewrite helper.
+ */
+export function enforceGlobalTitleUniqueness<S extends Record<string, any>>(scenes: S[]): S[] {
+  const out = scenes.map((s) => ({ ...s }) as Record<string, any>);
+  const normKey = (t: unknown) => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const seenKeys = new Set<string>();
+  const seenTitles: string[] = [];
+  for (const s of out) {
+    const key = normKey(s.title);
+    if (key && seenKeys.has(key)) {
+      const hook = distinctHook(String(s.narration || s.subtitleText || ''), seenTitles);
+      if (hook) {
+        const wasOnScreenSame = normKey(s.onScreenText) === key;
+        s.title = hook;
+        if (wasOnScreenSame) s.onScreenText = hook;
+      }
+    }
+    seenKeys.add(normKey(s.title));
+    seenTitles.push(String(s.title || ''));
+  }
+  return out as S[];
+}
+
+/**
  * Give every scene a real picture + a subject element + a rotating background.
  * Runs AFTER diversify/enforceRhythm/beatSync, so nothing overwrites it.
  * - illustrationSvg: the model's own valid SVG wins; otherwise the subject

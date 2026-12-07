@@ -70,7 +70,7 @@ import { runFullQa } from './qaChecks.ts';
 import { diversifyScenes, extractVisualConcept, profileFor } from './designDirector.ts';
 import { recipePromptBlock, enforceRhythm, beatSync } from './sceneRecipes.ts';
 import { ILLUSTRATION_PROMPT } from './illustrationPrompt.ts';
-import { assignSceneVisuals } from './subjectVisuals.ts';
+import { assignSceneVisuals, enforceGlobalTitleUniqueness } from './subjectVisuals.ts';
 import { paintScenes } from './sceneArtist.ts';
 import { scoreScenes } from './qualityGate.ts';
 import { sanitizeSvg } from '../src/utils/sceneImages.ts';
@@ -669,6 +669,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
           jsonMode: true,
           preferredProviderId: params.providerId,
           preferredModelId: params.modelId,
+          timeoutMs: 180000,
         },
         (o) =>
           Array.isArray(o?.proposedScenes) && o.proposedScenes.length > 0
@@ -849,7 +850,7 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
     scenes = enforced.scenes;
     scriptUnits = [...scriptUnits, ...enforced.addedUnits];
   }
-  const split = splitScenesPerLine(scenes, { generatedMode: !isSrtMode });
+  const split = splitScenesPerLine(scenes, { generatedMode: !isSrtMode, skillStyleName: styleRes.style });
   scenes = split.scenes;
   scriptUnits = [...scriptUnits, ...split.addedUnits];
   if (!isSrtMode) {
@@ -896,14 +897,18 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   // subject-matched element, and a rotating background style. Runs last so
   // no recipe/diversify step can overwrite the picture with a "?" again.
   scenes = assignSceneVisuals(scenes);
+  scenes = enforceGlobalTitleUniqueness(scenes);
 
   // Stage 2: one small focused model call per scene draws a picture of what the
   // line says (artSource:'ai'); any failure keeps the deterministic template.
+  // maxScenes was capped at 8, so scenes 9+ never got AI art, by design —
+  // raised to cover every scene; each fallback is now logged instead of silent.
   if (process.env.BORNO_AI_ART !== '0') {
     try {
       scenes = await paintScenes(scenes as any, {
         concurrency: 2,
-        maxScenes: 8,
+        maxScenes: scenes.length,
+        log: (m) => console.warn(m),
         call: async ({ system, prompt }) =>
           (await executeAgentAIRequest({
             agentRole: 'qa',

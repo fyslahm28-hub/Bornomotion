@@ -1132,14 +1132,26 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Unlike getDecryptedProviderKeys (which returns every non-disabled key so
+ *  callers can try each one), this checks whether at least one key is
+ *  actually usable RIGHT NOW. A pool where every key is 'rate_limited' used
+ *  to count as "ready" here because getDecryptedProviderKeys only excludes
+ *  'disabled' — so a fully-rate-limited provider was offered as a failover
+ *  candidate, immediately failed with 429, and burned the failover attempt. */
+function hasReadyKey(providerId: string): boolean {
+  const store = loadStore();
+  const pool = store.encryptedProviderKeys[providerId] ?? [];
+  return pool.some((k) => k.enabled && k.status !== 'disabled' && k.status !== 'rate_limited');
+}
+
 export function isProviderReadyWithCredentials(provider: ProviderConfig): boolean {
   if (provider.protocol === 'gemini-native' || provider.isServerManaged) {
     return (
       Boolean(process.env.GEMINI_API_KEY?.trim()) ||
-      getDecryptedProviderKeys(provider.id).length > 0
+      hasReadyKey(provider.id)
     );
   }
-  return getDecryptedProviderKeys(provider.id).length > 0;
+  return hasReadyKey(provider.id);
 }
 
 function scoreProviderForRequest(provider: ProviderConfig, req: UnifiedLLMRequest): number {
@@ -1526,8 +1538,10 @@ export async function executeAgentAIRequest(
             break;
           }
 
-          // Transient 429 or 5xx: 1 short backoff retry, then try next model or failover provider
-          if ((errClass === '429_rate_limit' || errClass === '5xx_server') && retry === 0) {
+          // Transient 429, 5xx, or timeout: 1 short backoff retry, then try next model or failover provider.
+          // A full multi-scene JSON plan can legitimately take longer than one model's first attempt;
+          // without this, any abort on the first try skipped straight to failover with zero retries.
+          if ((errClass === '429_rate_limit' || errClass === '5xx_server' || errClass === 'timeout') && retry === 0) {
             await sleep(500);
             continue;
           }
