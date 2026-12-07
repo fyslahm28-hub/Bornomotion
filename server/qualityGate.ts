@@ -1,0 +1,48 @@
+// server/qualityGate.ts — deterministic quality score for a finished scene list. No model calls. Attach to the plan, show it, gate CI on it.
+import { findAdviceMode } from './executionGuard.ts';
+
+export interface GateScene {
+  id?: string; narration?: string; onScreenText?: string; subtitleText?: string; durationSec?: number;
+  illustrationSvg?: string; imageDataUrl?: string; elements?: Array<{ type?: string }>;
+  textAnimation?: string; camera?: string; transition?: string; backgroundStyle?: string; artSource?: string;
+}
+export interface GateIssue { code: string; severity: 'high' | 'medium' | 'low'; message: string; penalty: number; }
+export interface QualityReport {
+  score: number; grade: 'A' | 'B' | 'C' | 'D'; issues: GateIssue[];
+  metrics: { scenes: number; avgDurationSec: number; maxDurationSec: number; uniquePictures: number; uniqueElements: number; uniqueTextAnims: number; uniqueCameras: number; textRepeatsCaption: number; emptyScenes: number; aiPictures: number };
+}
+
+const norm = (s = '') => s.toLowerCase().replace(/[\s\p{P}]+/gu, ' ').trim();
+const wset = (s: string) => new Set(norm(s).split(' ').filter(Boolean));
+function overlap(a: string, b: string) { const A = wset(a), B = wset(b); if (!A.size || !B.size) return 0; let n = 0; A.forEach((w) => B.has(w) && n++); return n / Math.min(A.size, B.size); }
+const hash = (s = '') => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
+const uniq = (xs: string[]) => new Set(xs.filter(Boolean)).size;
+
+export function scoreScenes(scenes: GateScene[], opts: { scriptUnits?: number; summary?: string; skillReason?: string } = {}): QualityReport {
+  const n = scenes.length, issues: GateIssue[] = [];
+  const add = (code: string, severity: GateIssue['severity'], message: string, penalty: number) => issues.push({ code, severity, message, penalty });
+  const durs = scenes.map((s) => Number(s.durationSec) || 0), total = durs.reduce((a, b) => a + b, 0);
+  const avg = n ? total / n : 0, max = Math.max(0, ...durs);
+  const pics = scenes.map((s) => (s.illustrationSvg ? hash(s.illustrationSvg) : s.imageDataUrl ? hash(s.imageDataUrl.slice(-200)) : ''));
+  const els = scenes.map((s) => s.elements?.[0]?.type || '');
+  const empty = scenes.filter((s) => !s.illustrationSvg && !s.imageDataUrl && !(s.elements && s.elements.length)).length;
+  const dupText = scenes.filter((s) => s.onScreenText && (s.subtitleText || s.narration) && overlap(s.onScreenText, s.subtitleText || s.narration || '') >= 0.8).length;
+
+  if (n === 0) add('no_scenes', 'high', 'No scenes were produced.', 100);
+  if (opts.scriptUnits && n < Math.ceil(opts.scriptUnits * 0.8)) add('collapsed', 'high', `Only ${n} scenes for ${opts.scriptUnits} script lines (story was squeezed into too few scenes).`, 25);
+  else if (n > 0 && avg > 9) add('scenes_too_long', 'high', `Average scene is ${avg.toFixed(1)}s; one picture stays on screen too long.`, 20);
+  if (max > 14) add('very_long_scene', 'medium', `Longest scene is ${max.toFixed(1)}s.`, 12);
+  if (n > 2 && uniq(pics) / n < 0.7) add('repeated_pictures', 'high', 'Many scenes share the same picture.', 15);
+  if (n > 2 && uniq(els) / n < 0.5) add('repeated_elements', 'medium', 'Scene icons are too repetitive.', 8);
+  if (n > 3 && uniq(scenes.map((s) => s.textAnimation || '')) / n < 0.34) add('flat_text_motion', 'medium', 'Text animation is the same in most scenes.', 8);
+  if (n > 3 && uniq(scenes.map((s) => s.camera || '')) / n < 0.34) add('flat_camera', 'low', 'Camera move is the same in most scenes.', 6);
+  if (n > 2 && dupText / n > 0.6) add('text_repeats_caption', 'medium', 'On-screen text repeats the caption in most scenes (text appears twice).', 8);
+  if (empty > 0) add('empty_scenes', 'high', `${empty} scene(s) have no picture and no icon.`, Math.min(20, empty * 10));
+  if (n > 0 && Math.min(...durs) < 1.5) add('too_short_scene', 'low', 'Some scenes are shorter than 1.5s.', 5);
+  const advice = findAdviceMode({ summary: opts.summary, skillReason: opts.skillReason, scenes: scenes as any });
+  if (advice.length) add('advice_mode', 'high', `Agent wrote advice instead of video content (${advice.slice(0, 3).join(', ')}).`, 40);
+
+  const score = Math.max(0, 100 - issues.reduce((a, i) => a + i.penalty, 0));
+  return { score, grade: score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 55 ? 'C' : 'D', issues,
+    metrics: { scenes: n, avgDurationSec: +avg.toFixed(2), maxDurationSec: +max.toFixed(2), uniquePictures: uniq(pics), uniqueElements: uniq(els), uniqueTextAnims: uniq(scenes.map((s) => s.textAnimation || '')), uniqueCameras: uniq(scenes.map((s) => s.camera || '')), textRepeatsCaption: dupText, emptyScenes: empty, aiPictures: scenes.filter((s) => s.artSource === 'ai').length } };
+}
