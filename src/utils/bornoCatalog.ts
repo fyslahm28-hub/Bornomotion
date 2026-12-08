@@ -1579,3 +1579,67 @@ AGENT WORKFLOW & RULES
    - Religious / Story / Documentary / Emotional: soft_slide_up or caption_box
    - Motivational / Shorts / Reels / High-Energy: word_pop, zoom_punch, word_grow, or elastic
 `;
+
+/**
+ * COMPACT CATALOG — the same catalog, cut down for the Master Orchestrator
+ * prompt. The full block above costs 8,568 chars (~2,142 tokens); on a
+ * TPM-ceilinged provider (Groq free: 8,000 TPM) that alone eats a quarter
+ * of the budget before the model writes a word. The compact list keeps a
+ * curated subset per category — enough distinct IDs for 4–8 scenes to
+ * differ in camera, transition, textAnimation, fx and sfx — plus the
+ * three rules that are not stated anywhere else (sound filter, variety,
+ * caption-style pick). The per-skill SKILL VISUAL POOL in the DESIGN
+ * DIRECTOR RULES (server/designDirector.ts) is the preferred subset;
+ * unknown IDs are coerced to defaults by the post-pass normalizers
+ * (normalizeCameraId etc.), so an invented ID can never reach a project.
+ * Every ID below must exist in the full catalog — tests assert that, so
+ * a rename in the full lists fails loudly instead of silently shrinking
+ * the compact pool.
+ */
+export const COMPACT_CATALOG_CAMERAS = [
+  'zoom_in', 'zoom_out', 'pan_left_to_right', 'pan_right_to_left', 'tilt_up',
+  'tilt_down', 'static', 'ken_burns', 'parallax', 'bounce_zoom_beat',
+];
+export const COMPACT_CATALOG_TRANSITIONS = [
+  'fade', 'cut', 'slide_left', 'slide_right', 'slide_up', 'slide_down',
+  'zoom', 'dissolve', 'wipe', 'glitch', 'zoom_blur', 'fade_to_black',
+];
+export const COMPACT_CATALOG_TEXT_ANIMS = [
+  'fade_up', 'pop', 'slide_up', 'word_by_word', 'typewriter', 'bounce',
+  'zoom_in', 'highlight_sweep', 'caption_bounce', 'text_slam', 'hormozi_pop', 'fade',
+];
+export const COMPACT_CATALOG_FX = [
+  'geometric', 'rays', 'sparkles', 'glow', 'grain', 'confetti', 'bokeh',
+  'light_leak', 'vignette_pulse', 'aurora',
+];
+export const COMPACT_CATALOG_LOOKS = [
+  'cool', 'sepia', 'bw', 'high_contrast', 'faded', 'vivid', 'golden_hour',
+  'moonlight', 'dreamy',
+];
+export const COMPACT_CATALOG_ELEMENTS = [
+  'counter', 'progress_bar', 'mosque', 'lantern', 'crescent', 'moon_full',
+  'book', 'tree', 'palm_tree', 'mountain', 'bird', 'butterfly', 'flower',
+  'sun', 'cloud', 'lightbulb', 'key', 'clock', 'globe', 'rocket', 'trophy',
+  'medal', 'crown', 'heart', 'star', 'face_smile', 'face_shock', 'face_think',
+  'face_cry', 'stick_figure', 'hammer', 'pen', 'sparkle', 'hand_open',
+  'bell_icon', 'map_pin', 'coin_stack', 'magnifier', 'phone_frame',
+  'laptop_frame', 'play_button', 'thumbs_up',
+];
+export const COMPACT_CATALOG_ELEMENT_ANIMS = [
+  'pop', 'fade', 'pulse', 'float', 'draw', 'slide_up', 'bounce', 'none',
+];
+export const COMPACT_CATALOG_SFX = [
+  'whoosh', 'whoosh_soft', 'ding', 'chime', 'bell', 'pop', 'click', 'ui_pop',
+  'success', 'tick', 'sparkle', 'page_flip', 'water', 'wind',
+];
+
+export const BORNO_AGENT_CATALOG_COMPACT = `COMPACT CATALOG — valid IDs for this video. Pick camera, transition, textAnimation, fx, look, elements and sfx ONLY from these lists (unknown IDs are replaced with defaults — never invent one):
+CAMERAS (${COMPACT_CATALOG_CAMERAS.length}): ${COMPACT_CATALOG_CAMERAS.join(', ')}
+TRANSITIONS (${COMPACT_CATALOG_TRANSITIONS.length}): ${COMPACT_CATALOG_TRANSITIONS.join(', ')}
+TEXT ANIMATIONS (${COMPACT_CATALOG_TEXT_ANIMS.length}): ${COMPACT_CATALOG_TEXT_ANIMS.join(', ')}
+EFFECTS / FX (${COMPACT_CATALOG_FX.length}): ${COMPACT_CATALOG_FX.join(', ')}
+SCENE LOOKS (${COMPACT_CATALOG_LOOKS.length}): ${COMPACT_CATALOG_LOOKS.join(', ')}
+ELEMENTS (${COMPACT_CATALOG_ELEMENTS.length}): ${COMPACT_CATALOG_ELEMENTS.join(', ')}
+ELEMENT ANIMATIONS (${COMPACT_CATALOG_ELEMENT_ANIMS.length}): ${COMPACT_CATALOG_ELEMENT_ANIMS.join(', ')}
+SOUND EFFECTS (${COMPACT_CATALOG_SFX.length}): ${COMPACT_CATALOG_SFX.join(', ')}
+RULES: (1) ISLAMIC / CALM videos: never use funny/meme/loud sounds (vine_boom, airhorn, boing, record_scratch, cartoon_bonk, etc.); use soft sounds (bell, chime, ui_pop, whoosh_soft, birds, wind, water, page_flip). (2) VARIETY: never repeat the same non-fade transition more than 2 times; vary textAnimation and camera across consecutive scenes; final scene transition = fade or fade_to_black. (3) CAPTION STYLE: Explainer/Tech → word_highlight or highlight_sweep; Religious/Story/Emotional → soft_slide_up or caption_box; Motivational/Reels → word_pop, zoom_punch, word_grow or elastic.`;
