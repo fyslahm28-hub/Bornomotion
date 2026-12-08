@@ -6,7 +6,9 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import {
+  findChromeInPuppeteerCache,
   renderHtmlProject,
+  resolveChromeExecutablePath,
   resolveHtmlRenderDimensions,
   shouldUseHtmlRenderer,
   writeHtmlProjectFiles,
@@ -69,8 +71,15 @@ test('renderHtmlProject: clear error when no Chrome is configured', async () => 
     );
     const prevExe = process.env.PUPPETEER_EXECUTABLE_PATH;
     const prevChrome = process.env.CHROME_PATH;
+    const prevCache = process.env.PUPPETEER_CACHE_DIR;
+    const prevHome = process.env.HOME;
+    // Point the cache at an empty dir (authoritative when set) and HOME at
+    // an empty dir, so a real Chrome installed anywhere on this machine
+    // (e.g. <repo>/.cache/puppeteer from a local build) cannot leak in.
     process.env.PUPPETEER_EXECUTABLE_PATH = path.join(dir, 'no-such-chrome');
     delete process.env.CHROME_PATH;
+    process.env.PUPPETEER_CACHE_DIR = dir;
+    process.env.HOME = dir;
     try {
       await assert.rejects(
         renderHtmlProject({ dir, out: path.join(dir, 'out.mp4') }),
@@ -80,6 +89,10 @@ test('renderHtmlProject: clear error when no Chrome is configured', async () => 
       if (prevExe === undefined) delete process.env.PUPPETEER_EXECUTABLE_PATH;
       else process.env.PUPPETEER_EXECUTABLE_PATH = prevExe;
       if (prevChrome !== undefined) process.env.CHROME_PATH = prevChrome;
+      if (prevCache === undefined) delete process.env.PUPPETEER_CACHE_DIR;
+      else process.env.PUPPETEER_CACHE_DIR = prevCache;
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -212,4 +225,157 @@ test('eid ad v2 seek: confetti is identical across two fresh renders', () => {
   const c = runV2Script();
   c.win.__bornoSeek(1);
   assert.equal(c.calls.length, 0, 'no confetti outside the offer scene');
+});
+
+// --- Chrome cache resolution (render.yaml installs Chrome into a
+// @puppeteer/browsers cache; the resolver must find it without env vars) ---
+
+function makeFakeCache(entries: Array<{ dir: string; sub: string }>): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-cache-'));
+  for (const e of entries) {
+    const dir = path.join(root, 'chrome', e.dir, e.sub);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'chrome'), '#!/bin/sh\necho fake-chrome\n');
+  }
+  return root;
+}
+
+function withChromeEnv(
+  vars: Record<string, string | undefined>,
+  fn: () => Promise<void> | void,
+): Promise<void> | void {
+  const keys = [
+    'PUPPETEER_EXECUTABLE_PATH',
+    'CHROME_PATH',
+    'PUPPETEER_CACHE_DIR',
+    'HOME',
+  ] as const;
+  const prev = new Map<string, string | undefined>();
+  for (const k of keys) prev.set(k, process.env[k]);
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  const restore = () => {
+    for (const k of keys) {
+      const v = prev.get(k);
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  try {
+    const out = fn();
+    if (out instanceof Promise) return out.finally(restore);
+    restore();
+    return out;
+  } catch (err) {
+    restore();
+    throw err;
+  }
+}
+
+test('findChromeInPuppeteerCache: finds the newest installed Chrome', () => {
+  const root = makeFakeCache([
+    { dir: 'linux-157.0.0.0', sub: 'chrome-linux64' },
+    { dir: 'linux-158.0.8127.107', sub: 'chrome-linux64' },
+  ]);
+  try {
+    assert.equal(
+      findChromeInPuppeteerCache(root),
+      path.join(root, 'chrome', 'linux-158.0.8127.107', 'chrome-linux64', 'chrome'),
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('findChromeInPuppeteerCache: accepts the older chrome-linux layout', () => {
+  const root = makeFakeCache([{ dir: 'linux-140.0.0.0', sub: 'chrome-linux' }]);
+  try {
+    assert.equal(
+      findChromeInPuppeteerCache(root),
+      path.join(root, 'chrome', 'linux-140.0.0.0', 'chrome-linux', 'chrome'),
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('findChromeInPuppeteerCache: null when the cache is empty or missing', () => {
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-cache-empty-'));
+  try {
+    assert.equal(findChromeInPuppeteerCache(empty), null);
+    assert.equal(
+      findChromeInPuppeteerCache(path.join(empty, 'does-not-exist')),
+      null,
+    );
+  } finally {
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test('resolveChromeExecutablePath: env var still wins over the cache', async () => {
+  const cache = makeFakeCache([
+    { dir: 'linux-158.0.8127.107', sub: 'chrome-linux64' },
+  ]);
+  const exe = path.join(cache, 'my-chrome');
+  fs.writeFileSync(exe, '#!/bin/sh\necho env-chrome\n');
+  try {
+    await withChromeEnv(
+      {
+        PUPPETEER_EXECUTABLE_PATH: exe,
+        CHROME_PATH: undefined,
+        PUPPETEER_CACHE_DIR: cache,
+        HOME: cache,
+      },
+      async () => {
+        assert.equal(await resolveChromeExecutablePath(), exe);
+      },
+    );
+  } finally {
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
+});
+
+test('resolveChromeExecutablePath: finds Chrome in PUPPETEER_CACHE_DIR', async () => {
+  const cache = makeFakeCache([
+    { dir: 'linux-158.0.8127.107', sub: 'chrome-linux64' },
+  ]);
+  try {
+    await withChromeEnv(
+      {
+        PUPPETEER_EXECUTABLE_PATH: undefined,
+        CHROME_PATH: undefined,
+        PUPPETEER_CACHE_DIR: cache,
+        HOME: cache,
+      },
+      async () => {
+        assert.equal(
+          await resolveChromeExecutablePath(),
+          path.join(cache, 'chrome', 'linux-158.0.8127.107', 'chrome-linux64', 'chrome'),
+        );
+      },
+    );
+  } finally {
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
+});
+
+test('resolveChromeExecutablePath: clear Bengali error when no Chrome anywhere', async () => {
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-cache-none-'));
+  try {
+    await withChromeEnv(
+      {
+        PUPPETEER_EXECUTABLE_PATH: path.join(empty, 'no-such-chrome'),
+        CHROME_PATH: undefined,
+        PUPPETEER_CACHE_DIR: empty,
+        HOME: empty,
+      },
+      async () => {
+        await assert.rejects(resolveChromeExecutablePath(), /Chrome পাওয়া যায়নি/);
+      },
+    );
+  } finally {
+    fs.rmSync(empty, { recursive: true, force: true });
+  }
 });
