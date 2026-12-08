@@ -12,6 +12,12 @@ import type {
 } from '../types/bornomotion';
 import { layoutElements, dedupeScreenText } from './sceneLayout.ts';
 import { sanitizeSvg } from './sceneImages.ts';
+import {
+  htmlCssJsTotalDurationSec,
+  isHtmlCssJsProjectJsonObject,
+  normalizeHtmlCssJsProjectFiles,
+  resolveHtmlCssJsEntryFile,
+} from './htmlCssJsRunner.ts';
 
 export const SFX_TYPES = [
   'whoosh', 'whoosh_soft', 'ding', 'chime', 'bell', 'drop', 'water', 'wind', 'birds', 'rain',
@@ -546,6 +552,9 @@ export function mergePastedText(
 export function isBornoSceneJsonObject(obj: unknown): obj is Record<string, any> {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
   const rec = obj as Record<string, any>;
+  // An html-css-js project envelope also carries a "scenes" array, but it is
+  // NOT a scene project — its HTML is the visual truth. Never misroute it.
+  if (isHtmlCssJsProjectJsonObject(obj)) return false;
   if (rec.projectType === 'bornomotion-scenes' || rec.project_type === 'bornomotion-scenes') return true;
   if (Array.isArray(rec.scenes)) return true;
   if (rec.project && typeof rec.project === 'object' && Array.isArray(rec.project.scenes)) return true;
@@ -608,6 +617,16 @@ export function extractBornoSceneJsonAttempt(rawText: string): {
 
   try {
     const parsed = JSON.parse(candidate);
+    // An html-css-js project envelope is valid JSON but NOT a scene-JSON
+    // attempt — report it as such so callers route it to the code runner.
+    if (isHtmlCssJsProjectJsonObject(parsed)) {
+      return {
+        isJsonAttempt: true,
+        isSceneJsonAttempt: false,
+        jsonString: candidate,
+        parsed,
+      };
+    }
     if (isBornoSceneJsonObject(parsed)) {
       const resolvedScenes = Array.isArray(parsed.scenes)
         ? parsed.scenes
@@ -1253,6 +1272,213 @@ export function normalizeImportedBornoSceneProject(
       sourceType: options?.sourceType || 'paste',
       sourceOrigin: options?.sourceOrigin,
       detectedFramework: 'BornoMotion Scene JSON',
+      isStaticContent: false,
+      dependencies: {},
+      warnings: [],
+    },
+  };
+}
+
+/**
+ * Normalizes a BornoMotion html-css-js project envelope (projectType
+ * "html-css-js", entryFile, scenes as timeline metadata, files array with
+ * index.html / styles.css / script.js) into a complete BornoProject.
+ *
+ * Unlike the scene normalizer, the code files are the project — they are
+ * extracted into `files` as real editable files and the entry file stays
+ * the HTML entry (never project.json). The scenes are kept as normalized
+ * timeline metadata (titles + durations); the HTML itself is the visual
+ * truth, so no project.json with a "scenes" array is stored — otherwise a
+ * later re-bundle would misdetect the project as bornomotion-scenes again.
+ * Total duration = sum of scene durations.
+ */
+export function normalizeImportedHtmlCssJsProject(
+  rawObj: Record<string, any>,
+  options?: {
+    id?: string;
+    fallbackName?: string;
+    overrideName?: string;
+    projectName?: string;
+    overrideAspectRatio?: AspectRatio;
+    aspectRatio?: AspectRatio;
+    sourceType?: 'paste' | 'file' | 'zip' | 'github' | 'url' | 'ai-code' | 'template' | 'prompt';
+    sourceOrigin?: string;
+  },
+): {
+  id: string;
+  name: string;
+  description: string;
+  projectType: 'html-css-js';
+  entryFile: string;
+  theme: ProjectTheme;
+  language: ContentLanguage;
+  createdAt: string;
+  updatedAt: string;
+  visual: ProjectVisualSettings;
+  audio: ProjectAudioSettings;
+  scenes: SceneItem[];
+  files: Array<{
+    path: string;
+    content: string;
+    language: any;
+    sizeBytes?: number;
+    isBinaryDataUrl?: boolean;
+    mimeType?: string;
+  }>;
+  checkpoints: any[];
+  importMeta: any;
+} {
+  const safeObj = rawObj && typeof rawObj === 'object' ? rawObj : {};
+  const rawProject = (
+    safeObj.project && typeof safeObj.project === 'object' ? safeObj.project : {}
+  ) as Record<string, any>;
+  const rawScenes = Array.isArray(safeObj.scenes)
+    ? safeObj.scenes
+    : Array.isArray(rawProject.scenes)
+      ? rawProject.scenes
+      : [];
+  const now = new Date().toISOString();
+  const scenes: SceneItem[] = rawScenes.map((sc: any, idx: number) =>
+    normalizeImportedSceneItem(sc, idx),
+  );
+  const files = normalizeHtmlCssJsProjectFiles(safeObj.files ?? rawProject.files);
+  const entryFile = resolveHtmlCssJsEntryFile(safeObj, files);
+  const rawVisual = (
+    safeObj.visual && typeof safeObj.visual === 'object'
+      ? safeObj.visual
+      : rawProject.visual && typeof rawProject.visual === 'object'
+        ? rawProject.visual
+        : {}
+  ) as Record<string, any>;
+  const rawAudio = (
+    safeObj.audio && typeof safeObj.audio === 'object'
+      ? safeObj.audio
+      : rawProject.audio && typeof rawProject.audio === 'object'
+        ? rawProject.audio
+        : {}
+  ) as Record<string, any>;
+
+  const resolvedTitle =
+    options?.overrideName?.trim() ||
+    options?.projectName?.trim() ||
+    (typeof safeObj.name === 'string' && safeObj.name.trim()) ||
+    (typeof safeObj.title === 'string' && safeObj.title.trim()) ||
+    (typeof rawVisual.title === 'string' && rawVisual.title.trim()) ||
+    options?.fallbackName?.trim() ||
+    'HTML/CSS/JS Project';
+
+  const rawAr =
+    options?.overrideAspectRatio ||
+    options?.aspectRatio ||
+    rawVisual.aspectRatio ||
+    rawVisual.aspect_ratio ||
+    rawProject.aspectRatio ||
+    rawProject.aspect_ratio ||
+    safeObj.aspectRatio ||
+    safeObj.aspect_ratio ||
+    '9:16';
+  const aspectRatio: AspectRatio =
+    rawAr === '16:9' || rawAr === '1:1' || rawAr === '4:5' || rawAr === '9:16'
+      ? rawAr
+      : '9:16';
+
+  const visual: ProjectVisualSettings = {
+    title: resolvedTitle,
+    topic: String(
+      rawVisual.topic ?? rawProject.topic ?? safeObj.topic ?? safeObj.description ?? resolvedTitle,
+    ),
+    aspectRatio,
+    fps: rawVisual.fps === 24 || rawProject.fps === 24 || safeObj.fps === 24 ? 24 : 30,
+    primaryColor: String(rawVisual.primaryColor ?? '#10B981'),
+    secondaryGoldColor: String(rawVisual.secondaryGoldColor ?? '#E5B84B'),
+    backgroundColor: String(rawVisual.backgroundColor ?? '#06140F'),
+    textColor: String(rawVisual.textColor ?? '#ECFDF5'),
+    accentColor: String(rawVisual.accentColor ?? '#34D399'),
+    highlightColor: String(rawVisual.highlightColor ?? '#FDE68A'),
+    autoColorPalette: Boolean(rawVisual.autoColorPalette ?? false),
+    captionEnabled:
+      typeof rawVisual.captionEnabled === 'boolean' ? rawVisual.captionEnabled : false,
+    captionSize: Number(rawVisual.captionSize) || 28,
+    captionBackground: String(rawVisual.captionBackground ?? 'rgba(6, 20, 15, 0.82)'),
+    captionTextColor: String(rawVisual.captionTextColor ?? '#ECFDF5'),
+    captionStyle: (rawVisual.captionStyle ?? 'word-highlight') as any,
+    captionAlign: (rawVisual.captionAlign === 'left' || rawVisual.captionAlign === 'right'
+      ? rawVisual.captionAlign
+      : 'center') as 'left' | 'center' | 'right',
+    endCardEnabled: Boolean(rawVisual.endCardEnabled === true),
+    endCardText: String(rawVisual.endCardText ?? 'BornoMotion Studio দিয়ে তৈরি'),
+    endCardDurationSec: Number(rawVisual.endCardDurationSec) || 2,
+    logoDataUrl: typeof rawVisual.logoDataUrl === 'string' ? rawVisual.logoDataUrl : undefined,
+    logoPosition: (rawVisual.logoPosition === 'top-left' ||
+    rawVisual.logoPosition === 'bottom-left' ||
+    rawVisual.logoPosition === 'bottom-right'
+      ? rawVisual.logoPosition
+      : 'top-right') as 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
+    fontFamily: (rawVisual.fontFamily ?? 'Hind Siliguri') as any,
+  };
+
+  const audio: ProjectAudioSettings = {
+    narrationProvider: (rawAudio.narrationProvider === 'elevenlabs' ||
+    rawAudio.narrationProvider === 'cartesia'
+      ? rawAudio.narrationProvider
+      : 'none') as 'none' | 'elevenlabs' | 'cartesia',
+    voiceId: String(rawAudio.voiceId ?? ''),
+    voiceModel: String(rawAudio.voiceModel ?? ''),
+    voiceoverDataUrl:
+      typeof rawAudio.voiceoverDataUrl === 'string' ? rawAudio.voiceoverDataUrl : undefined,
+    voiceoverFileName:
+      typeof rawAudio.voiceoverFileName === 'string' ? rawAudio.voiceoverFileName : undefined,
+    musicStyle: (rawAudio.musicStyle ?? rawAudio.music_style ?? 'ambient-pad') as any,
+    musicVolume: typeof rawAudio.musicVolume === 'number' ? rawAudio.musicVolume : 0.35,
+    sfxVolume: typeof rawAudio.sfxVolume === 'number' ? rawAudio.sfxVolume : 0.6,
+    autoSfx: typeof rawAudio.autoSfx === 'boolean' ? rawAudio.autoSfx : false,
+    fadeOutEnabled: typeof rawAudio.fadeOutEnabled === 'boolean' ? rawAudio.fadeOutEnabled : true,
+    fadeStartSec: typeof rawAudio.fadeStartSec === 'number' ? rawAudio.fadeStartSec : 1.5,
+  };
+
+  const id =
+    options?.id ||
+    (typeof safeObj.id === 'string' && safeObj.id.trim()) ||
+    `bm-code-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+
+  return {
+    id,
+    name: resolvedTitle,
+    description:
+      (typeof safeObj.description === 'string' && safeObj.description.trim()) ||
+      (typeof rawProject.topic === 'string' && rawProject.topic.trim()) ||
+      `Imported HTML/CSS/JS project (${files.length} files, ${htmlCssJsTotalDurationSec(scenes)}s)`,
+    projectType: 'html-css-js' as const,
+    entryFile,
+    theme: (safeObj.theme || rawProject.theme || 'Tech') as ProjectTheme,
+    language: normalizeLanguageValue(safeObj.language ?? rawProject.language),
+    createdAt: typeof safeObj.createdAt === 'string' ? safeObj.createdAt : now,
+    updatedAt: now,
+    visual,
+    audio,
+    scenes,
+    files,
+    checkpoints: [
+      {
+        id: `chk-import-${Date.now().toString(36)}`,
+        createdAt: now,
+        label: 'Initial Code Import',
+        author: 'system' as const,
+        summary: `Imported HTML/CSS/JS project (${files.length} files, ${aspectRatio})`,
+        snapshot: {
+          projectType: 'html-css-js' as const,
+          entryFile,
+          scenes: structuredClone(scenes),
+          files: structuredClone(files),
+          visual: structuredClone(visual),
+          audio: structuredClone(audio),
+        },
+      },
+    ],
+    importMeta: {
+      sourceType: options?.sourceType || 'paste',
+      sourceOrigin: options?.sourceOrigin,
+      detectedFramework: 'HTML / CSS / JS Motion',
       isStaticContent: false,
       dependencies: {},
       warnings: [],

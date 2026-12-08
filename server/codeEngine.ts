@@ -12,6 +12,15 @@ import {
   isBornoSceneJsonObject,
   normalizeImportedBornoSceneProject,
 } from '../src/utils/bornoCatalog.ts';
+import {
+  buildHtmlBridgeScript,
+  buildHtmlCssJsSandboxHtml,
+  htmlCssJsTotalDurationSec,
+  isHtmlCssJsProjectJsonObject,
+  normalizeHtmlCssJsProjectFiles,
+  parseHtmlCssJsProjectJsonText,
+  resolveHtmlCssJsEntryFile,
+} from '../src/utils/htmlCssJsRunner.ts';
 
 function inferLanguageFromPath(filePath: string): ProjectFile['language'] {
   const lower = filePath.toLowerCase();
@@ -47,6 +56,13 @@ export function parseRawPastedCodeToFiles(rawText: string): ProjectFile[] {
     ];
   }
 
+  // An html-css-js project envelope (projectType "html-css-js" + files array)
+  // is NOT a scene JSON — extract its code files so they become real files.
+  const htmlCssJsProject = parseHtmlCssJsProjectJsonText(text);
+  if (htmlCssJsProject) {
+    return normalizeHtmlCssJsProjectFiles(htmlCssJsProject.files);
+  }
+
   // Check for multiple fenced markdown code blocks from Claude / ChatGPT / Gemini
   const fenceRegex = /```([a-zA-Z0-9_-]*)(?:\s+([^\n]+))?\n([\s\S]*?)```/g;
   const blocks: { lang: string; hint: string; code: string }[] = [];
@@ -60,6 +76,14 @@ export function parseRawPastedCodeToFiles(rawText: string): ProjectFile[] {
   }
 
   if (blocks.length > 0) {
+    // A fenced ```json block holding an html-css-js project envelope yields
+    // its code files directly — never a snippet text file.
+    for (const b of blocks) {
+      const fencedProject = parseHtmlCssJsProjectJsonText(b.code);
+      if (fencedProject) {
+        return normalizeHtmlCssJsProjectFiles(fencedProject.files);
+      }
+    }
     const files: ProjectFile[] = [];
     blocks.forEach((b, idx) => {
       let filePath = b.hint.replace(/^file:\s*/i, '').replace(/["`]/g, '').trim();
@@ -214,6 +238,29 @@ export function detectProjectStructure(files: ProjectFile[]): {
     .map((f) => f.content)
     .join('\n');
 
+  // Check html-css-js project envelope FIRST: it also carries a "scenes"
+  // array, so the scene-JSON check below would misclaim it. The envelope's
+  // code files are expanded into the file set by bundleProjectForSandbox
+  // before detection, so the entry file resolves against the real files.
+  const htmlCssJsJson = normalized.find(
+    (f) =>
+      !f.isBinaryDataUrl &&
+      f.path.toLowerCase().endsWith('.json') &&
+      !f.path.toLowerCase().endsWith('package.json') &&
+      parseHtmlCssJsProjectJsonText(f.content) !== null,
+  );
+  if (htmlCssJsJson) {
+    const parsed = parseHtmlCssJsProjectJsonText(htmlCssJsJson.content)!;
+    return {
+      projectType: 'html-css-js',
+      entryFile: resolveHtmlCssJsEntryFile(parsed, normalized),
+      detectedFramework: 'HTML / CSS / JS Motion',
+      dependencies,
+      isStaticContent: false,
+      warnings,
+    };
+  }
+
   // Check BornoMotion JSON (project.json or any .json file containing scene JSON structure)
   const bmJson =
     normalized.find(
@@ -228,6 +275,7 @@ export function detectProjectStructure(files: ProjectFile[]): {
       (f) =>
         !f.isBinaryDataUrl &&
         f.path === 'project.json' &&
+        parseHtmlCssJsProjectJsonText(f.content) === null &&
         (f.content.includes('"scenes"') || f.content.includes('"bornomotion-scenes"')),
     );
   if (bmJson) {
@@ -457,13 +505,53 @@ export async function bundleProjectForSandbox(params: {
   preferredDurationSec?: number;
 }): Promise<BundledPreviewResult> {
   const diagnostics: CodeDiagnostic[] = [];
-  const files = params.files.map((f) => ({ ...f, path: f.path.replace(/^\/+/, '') }));
+  // Expand any html-css-js project envelope (a project.json whose content is
+  // the envelope) into its code files before detection. Envelope files whose
+  // path already exists in the set are skipped — the standalone file wins.
+  // The parsed envelope is kept so the bundle duration/dimensions can come
+  // from its scene timeline and aspect ratio instead of the defaults.
+  let htmlCssJsSource: Record<string, any> | null = null;
+  const expandedFiles: ProjectFile[] = [];
+  for (const incoming of params.files.map((x) => ({ ...x, path: x.path.replace(/^\/+/, '') }))) {
+    const parsed =
+      !incoming.isBinaryDataUrl && incoming.path.toLowerCase().endsWith('.json')
+        ? parseHtmlCssJsProjectJsonText(incoming.content)
+        : null;
+    if (parsed) {
+      if (!htmlCssJsSource) htmlCssJsSource = parsed;
+      for (const ef of normalizeHtmlCssJsProjectFiles(parsed.files)) {
+        const exists =
+          expandedFiles.some((x) => x.path.toLowerCase() === ef.path.toLowerCase()) ||
+          params.files.some(
+            (x) => x.path.replace(/^\/+/, '').toLowerCase() === ef.path.toLowerCase(),
+          );
+        if (!exists) expandedFiles.push(ef);
+      }
+      continue; // the envelope itself never becomes a project file
+    }
+    expandedFiles.push(incoming);
+  }
+  const files = expandedFiles;
   const detected = detectProjectStructure(files);
 
-  const width = params.preferredWidth ?? 1280;
-  const height = params.preferredHeight ?? 720;
+  let width = params.preferredWidth ?? 1280;
+  let height = params.preferredHeight ?? 720;
   const fps = params.preferredFps ?? 30;
-  let durationSec = params.preferredDurationSec ?? 6;
+  let durationSec = params.preferredDurationSec;
+  if (durationSec === undefined && detected.projectType === 'html-css-js' && htmlCssJsSource) {
+    durationSec = htmlCssJsTotalDurationSec(htmlCssJsSource.scenes ?? []);
+  }
+  if (durationSec === undefined) durationSec = 6;
+  if (
+    detected.projectType === 'html-css-js' &&
+    htmlCssJsSource &&
+    params.preferredWidth === undefined &&
+    params.preferredHeight === undefined
+  ) {
+    const ar = htmlCssJsSource.visual?.aspectRatio;
+    width = ar === '9:16' ? 720 : ar === '1:1' ? 1080 : ar === '4:5' ? 1080 : 1280;
+    height = ar === '9:16' ? 1280 : ar === '1:1' ? 1080 : ar === '4:5' ? 1350 : 720;
+  }
 
   // Build asset lookup map for staticFile & HTML asset replacement
   const assetMap: Record<string, string> = {};
@@ -856,7 +944,7 @@ if (rootEl) {
   // Case 2: Standalone SVG
   if (detected.projectType === 'svg') {
     const svgFile = files.find((f) => f.path === detected.entryFile);
-    const sandboxHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><style>html,body{margin:0;width:100%;height:100%;background:#06140F;display:flex;align-items:center;justify-content:center;overflow:hidden;}svg{max-width:100%;max-height:100%;width:100%;height:100%;}</style></head><body>${svgFile?.content ?? ''}${buildHtmlBridgeScript()}</body></html>`;
+    const sandboxHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><style>html,body{margin:0;width:100%;height:100%;background:#06140F;display:flex;align-items:center;justify-content:center;overflow:hidden;}svg{max-width:100%;max-height:100%;width:100%;height:100%;}</style></head><body>${svgFile?.content ?? ''}${buildHtmlBridgeScript(durationSec)}</body></html>`;
     return {
       ok: true,
       projectType: 'svg',
@@ -877,7 +965,7 @@ if (rootEl) {
   // Case 3: Canvas / standalone JS
   if (detected.projectType === 'canvas' || (detected.entryFile.endsWith('.js') && !files.some((f) => f.path.endsWith('.html')))) {
     const jsFile = files.find((f) => f.path === detected.entryFile);
-    const sandboxHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><style>html,body{margin:0;width:100%;height:100%;background:#06140F;overflow:hidden;}canvas{display:block;width:100%;height:100%;}</style></head><body><canvas id="canvas"></canvas><script>window.onerror=function(m,s,l,c){window.parent.postMessage({source:'bornomotion-sandbox',type:'error',message:String(m),line:l,column:c},'*');};try{${jsFile?.content ?? ''}}catch(e){window.parent.postMessage({source:'bornomotion-sandbox',type:'error',message:e.message},'*');}</script>${buildHtmlBridgeScript()}</body></html>`;
+    const sandboxHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><style>html,body{margin:0;width:100%;height:100%;background:#06140F;overflow:hidden;}canvas{display:block;width:100%;height:100%;}</style></head><body><canvas id="canvas"></canvas><script>window.onerror=function(m,s,l,c){window.parent.postMessage({source:'bornomotion-sandbox',type:'error',message:String(m),line:l,column:c},'*');};try{${jsFile?.content ?? ''}}catch(e){window.parent.postMessage({source:'bornomotion-sandbox',type:'error',message:e.message},'*');}</script>${buildHtmlBridgeScript(durationSec)}</body></html>`;
     return {
       ok: true,
       projectType: detected.projectType,
@@ -895,39 +983,10 @@ if (rootEl) {
     };
   }
 
-  // Case 4: HTML / CSS / JS multi-file project
-  const htmlFile = files.find((f) => f.path === detected.entryFile);
-  let html = htmlFile?.content ?? '<html><body><p>Empty project</p></body></html>';
-
-  // Inline local CSS & JS references and binary assets
-  for (const f of files) {
-    if (f.path === detected.entryFile) continue;
-    const escaped = f.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (f.path.endsWith('.css')) {
-      const linkRe = new RegExp(`<link[^>]+href=["'](?:\\.?\\/)?${escaped}["'][^>]*>`, 'gi');
-      if (linkRe.test(html)) {
-        html = html.replace(linkRe, `<style>${f.content}</style>`);
-      } else {
-        html = html.replace('</head>', `<style>${f.content}</style></head>`);
-      }
-    } else if (f.path.endsWith('.js')) {
-      const scriptRe = new RegExp(`<script[^>]+src=["'](?:\\.?\\/)?${escaped}["'][^>]*>\\s*<\\/script>`, 'gi');
-      if (scriptRe.test(html)) {
-        html = html.replace(scriptRe, `<script>${f.content}<\/script>`);
-      } else {
-        html = html.replace('</body>', `<script>${f.content}<\/script></body>`);
-      }
-    } else if (f.isBinaryDataUrl) {
-      html = html.split(f.path).join(f.content);
-    }
-  }
-
-  const errorHook = `<script>window.onerror=function(m,s,l,c){window.parent.postMessage({source:'bornomotion-sandbox',type:'error',message:String(m),line:l,column:c},'*');};window.addEventListener('unhandledrejection',function(e){window.parent.postMessage({source:'bornomotion-sandbox',type:'error',message:String(e.reason)},'*');});</script>${buildHtmlBridgeScript()}`;
-  if (html.includes('</body>')) {
-    html = html.replace('</body>', `${errorHook}</body>`);
-  } else {
-    html += errorHook;
-  }
+  // Case 4: HTML / CSS / JS multi-file project — local CSS/JS inlined into
+  // the entry HTML (relative refs resolve inside the project, never the
+  // network) plus the host bridge script.
+  const sandboxHtml = buildHtmlCssJsSandboxHtml(files, detected.entryFile, durationSec);
 
   return {
     ok: true,
@@ -940,49 +999,10 @@ if (rootEl) {
     fps,
     width,
     height,
-    sandboxHtml: html,
+    sandboxHtml,
     diagnostics,
     warnings: detected.warnings,
   };
-}
-
-function buildHtmlBridgeScript(): string {
-  return `<script>
-(function(){
-  let playing = true;
-  let elapsed = 0;
-  const totalDur = 8;
-  let last = performance.now();
-  function setAnimationsPaused(paused) {
-    try {
-      document.getAnimations().forEach(a => paused ? a.pause() : a.play());
-    } catch {}
-  }
-  window.addEventListener('message', function(ev) {
-    if (!ev.data || ev.data.source !== 'bornomotion-host') return;
-    if (ev.data.type === 'play') { playing = true; setAnimationsPaused(false); }
-    if (ev.data.type === 'pause') { playing = false; setAnimationsPaused(true); }
-    if (ev.data.type === 'restart') {
-      elapsed = 0; playing = true;
-      try { document.getAnimations().forEach(a => { a.currentTime = 0; a.play(); }); } catch {}
-    }
-    if (ev.data.type === 'seek') {
-      elapsed = Number(ev.data.timeSec || 0);
-      try { document.getAnimations().forEach(a => { a.currentTime = elapsed * 1000; }); } catch {}
-    }
-  });
-  function loop(now) {
-    const dt = (now - last) / 1000;
-    last = now;
-    if (playing) {
-      elapsed = (elapsed + dt) % totalDur;
-      window.parent.postMessage({ source: 'bornomotion-sandbox', type: 'tick', timeSec: elapsed, durationSec: totalDur }, '*');
-    }
-    requestAnimationFrame(loop);
-  }
-  requestAnimationFrame(loop);
-})();
-</script>`;
 }
 
 function buildReactSandboxHtml(opts: {

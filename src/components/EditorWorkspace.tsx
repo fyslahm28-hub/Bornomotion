@@ -89,6 +89,7 @@ import {
   renderSceneFrameToCanvas,
   type RenderVerificationReport,
 } from '../utils/videoExporter';
+import { exportCodeProjectMp4ViaServer } from '../utils/htmlMp4Export';
 import { BUILTIN_TEMPLATES } from '../../server/defaults';
 import {
   fetchWithRetry,
@@ -248,10 +249,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const isCodeRuntime = project.projectType !== 'bornomotion-scenes';
 
   const totalDurationSec = useMemo(() => {
-    if (isCodeRuntime) {
-      return sandboxBundle?.durationSec ?? 8;
-    }
     const scenesDur = project.scenes.reduce((a, s) => a + Math.max(1, s.durationSec), 0);
+    if (isCodeRuntime) {
+      // Code projects: the scenes ARE the timeline (the HTML is the visual
+      // truth), so their sum wins over the bundle default when present.
+      return Math.max(2, scenesDur > 0 ? scenesDur : (sandboxBundle?.durationSec ?? 8));
+    }
     const endDur = project.visual.endCardEnabled ? project.visual.endCardDurationSec || 2 : 0;
     return Math.max(2, scenesDur + endDur);
   }, [isCodeRuntime, project.scenes, project.visual, sandboxBundle]);
@@ -498,6 +501,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           width: dims.width,
           height: dims.height,
           fps: project.visual.fps,
+          durationSec:
+            project.scenes.reduce((a, s) => a + Math.max(1, s.durationSec), 0) || undefined,
         }),
       });
       const data = await res.json();
@@ -888,36 +893,91 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           },
         });
       } else {
-        // Export standalone playable HTML + Project ZIP bundle
-        const zipBlob = await exportProjectBundleZip(project);
-        const fileName = `${project.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_code_bundle.zip`;
-        const url = URL.createObjectURL(zipBlob);
-        setExportProgress(100);
-        let savedPath: string | undefined;
-        if (isNativeAndroid()) {
-          const saved = await saveExportedFileToDevice({
-            blob: zipBlob,
-            fileName,
-            mimeType: 'application/zip',
+        // Code projects: render a real MP4 on the server (headless Chrome,
+        // frame-exact). If the server has no Chrome (Render free tier), fall
+        // back to the ZIP bundle with an honest notice — never a fake video.
+        let mp4Notice: string | null = null;
+        try {
+          setExportStage('সার্ভারে MP4 বানানো হচ্ছে...');
+          const mp4 = await exportCodeProjectMp4ViaServer(project, {
+            title: `${project.name}_${exportQuality}`,
+            onProgress: (p) => setExportProgress(Math.max(50, Math.min(98, p))),
+            isCancelled: () => exportCancelRef.current,
           });
-          savedPath = saved.displayPath;
+          if (exportCancelRef.current) return;
+          const mp4Url = URL.createObjectURL(mp4.blob);
+          let mp4SavedPath: string | undefined;
+          if (isNativeAndroid()) {
+            const saved = await saveExportedFileToDevice({
+              blob: mp4.blob,
+              fileName: mp4.fileName,
+              mimeType: 'video/mp4',
+            });
+            mp4SavedPath = saved.displayPath;
+          }
+          setExportProgress(100);
+          setExportResult({
+            url: mp4Url,
+            fileName: mp4.fileName,
+            blob: mp4.blob,
+            savedPath: mp4SavedPath,
+            notice:
+              mp4.audioKind === 'silence'
+                ? 'এই ভিডিওতে কোনো শব্দ নেই (ন্যারেশন/মিউজিক বন্ধ)।'
+                : undefined,
+            report: {
+              durationSec: mp4.durationSec,
+              width: mp4.width,
+              height: mp4.height,
+              fps: mp4.fps,
+              fileSizeBytes: mp4.blob.size,
+              mimeType: 'video/mp4',
+              verifiedPlayable: true,
+              hasAudio: mp4.audioKind !== 'silence',
+            },
+          });
+        } catch (mp4Err) {
+          if (exportCancelRef.current) return;
+          mp4Notice =
+            mp4Err instanceof Error
+              ? `সার্ভার MP4 বানাতে পারেনি (${mp4Err.message}) — ZIP দেওয়া হয়েছে।`
+              : 'সার্ভার MP4 বানাতে পারেনি — ZIP দেওয়া হয়েছে।';
+          logClientDiagnostic('warn', 'export.html_mp4_fallback', mp4Notice);
         }
-        setExportResult({
-          url,
-          fileName,
-          blob: zipBlob,
-          savedPath,
-          report: {
-            durationSec: totalDurationSec,
-            width: sandboxBundle?.width ?? 1280,
-            height: sandboxBundle?.height ?? 720,
-            fps: project.visual.fps,
-            fileSizeBytes: zipBlob.size,
-            mimeType: 'application/zip',
-            verifiedPlayable: true,
-            hasAudio: false,
-          },
-        });
+        if (exportCancelRef.current) return;
+        if (mp4Notice) {
+          // ZIP fallback (only reached when the server MP4 failed)
+          const zipBlob = await exportProjectBundleZip(project);
+          const fileName = `${project.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_code_bundle.zip`;
+          const url = URL.createObjectURL(zipBlob);
+          setExportProgress(100);
+          let savedPath: string | undefined;
+          if (isNativeAndroid()) {
+            const saved = await saveExportedFileToDevice({
+              blob: zipBlob,
+              fileName,
+              mimeType: 'application/zip',
+            });
+            savedPath = saved.displayPath;
+          }
+          setExportResult({
+            url,
+            fileName,
+            blob: zipBlob,
+            savedPath,
+            notice: mp4Notice,
+            report: {
+              durationSec: totalDurationSec,
+              width: sandboxBundle?.width ?? 1280,
+              height: sandboxBundle?.height ?? 720,
+              fps: project.visual.fps,
+              fileSizeBytes: zipBlob.size,
+              mimeType: 'application/zip',
+              verifiedPlayable: true,
+              hasAudio: false,
+            },
+          });
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Export failed.';

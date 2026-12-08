@@ -53,7 +53,13 @@ import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
   normalizeImportedBornoSceneProject,
+  normalizeImportedHtmlCssJsProject,
 } from './src/utils/bornoCatalog.ts';
+import {
+  htmlCssJsTotalDurationSec,
+  normalizeHtmlCssJsProjectFiles,
+  parseHtmlCssJsProjectJsonText,
+} from './src/utils/htmlCssJsRunner.ts';
 import {
   fetchGitHubProjectFiles,
   fetchPublicUrlSource,
@@ -1131,7 +1137,37 @@ async function startServer() {
         return res.status(400).json({ error: 'No code or files found to import.' });
       }
 
-      const bundle = await bundleProjectForSandbox({ files });
+      // An html-css-js project envelope carries its own timeline (scene
+      // durations) and aspect ratio — find it (pasted JSON or an uploaded
+      // .json file) and pass them to the bundler so the preview duration
+      // and dimensions are right from the start.
+      const htmlCssJsSource: Record<string, any> | null =
+        parseHtmlCssJsProjectJsonText(rawCode || '') ??
+        (incomingFiles ?? [])
+          .map((f) => (!f.isBinaryDataUrl ? parseHtmlCssJsProjectJsonText(f.content) : null))
+          .find((p) => p !== null) ??
+        null;
+      const envelopeAr =
+        aspectRatio || htmlCssJsSource?.visual?.aspectRatio || htmlCssJsSource?.visual?.aspect_ratio;
+      const envelopeDims =
+        envelopeAr === '9:16'
+          ? { width: 720, height: 1280 }
+          : envelopeAr === '1:1'
+            ? { width: 1080, height: 1080 }
+            : envelopeAr === '4:5'
+              ? { width: 1080, height: 1350 }
+              : { width: 1280, height: 720 };
+      const bundle = await bundleProjectForSandbox({
+        files,
+        ...(htmlCssJsSource
+          ? {
+              preferredDurationSec: htmlCssJsTotalDurationSec(htmlCssJsSource.scenes ?? []),
+              preferredWidth: envelopeDims.width,
+              preferredHeight: envelopeDims.height,
+              preferredFps: htmlCssJsSource.visual?.fps === 24 ? 24 : 30,
+            }
+          : {}),
+      });
 
       if (bundle.projectType === 'bornomotion-scenes' && !bundle.ok) {
         const msg =
@@ -1210,6 +1246,34 @@ async function startServer() {
               sourceOrigin,
               detectedFramework: bundle.detectedFramework,
               isStaticContent: false,
+              dependencies: bundle.dependencies,
+              warnings: bundle.warnings,
+            },
+          };
+        } else if (bundle.projectType === 'html-css-js' && htmlCssJsSource) {
+          // An html-css-js project envelope: the code files ARE the project.
+          // Scenes stay as timeline metadata; the entry file is the HTML
+          // entry (never project.json) so the preview runs the real code.
+          const normalized = normalizeImportedHtmlCssJsProject(htmlCssJsSource, {
+            fallbackName: projectName?.trim() || `${bundle.detectedFramework} Import`,
+            overrideName: projectName?.trim() || undefined,
+            overrideAspectRatio: aspectRatio,
+            sourceType: sourceType || 'paste',
+            sourceOrigin,
+          });
+          const codeFiles = normalizeHtmlCssJsProjectFiles(htmlCssJsSource.files);
+          project = {
+            ...normalized,
+            id,
+            entryFile: bundle.entryFile || normalized.entryFile,
+            files: codeFiles,
+            createdAt: now,
+            updatedAt: now,
+            importMeta: {
+              sourceType: sourceType || 'paste',
+              sourceOrigin,
+              detectedFramework: bundle.detectedFramework,
+              isStaticContent: bundle.isStaticContent,
               dependencies: bundle.dependencies,
               warnings: bundle.warnings,
             },
