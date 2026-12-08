@@ -38,6 +38,7 @@ import { startProviderFirestoreSync } from './server/providerFirestore.ts';
 import { startAppReleaseFirestoreSync } from './server/appReleaseFirestore.ts';
 import {
   AgentExecutionError,
+  applyPrimaryProviderSwitch,
   connectAndVerifyProviderKey,
   discoverProviderModels,
   extractAgentErrorDiagnostics,
@@ -2276,7 +2277,14 @@ async function startServer() {
   app.put('/api/settings', (req, res) => {
     const store = loadStore();
     const patch = req.body as Partial<AppSettings>;
+    const prevPrimary = store.settings.primaryProviderId;
     store.settings = { ...store.settings, ...patch };
+    // A provider switch must take effect at generation time: revive the
+    // new primary's keys and drop any stale model pin (see
+    // applyPrimaryProviderSwitch) — no restart or manual store edit.
+    if (typeof patch.primaryProviderId === 'string' && patch.primaryProviderId !== prevPrimary) {
+      applyPrimaryProviderSwitch(store, patch.primaryProviderId);
+    }
     saveStore(store);
     res.json({ settings: store.settings });
   });
