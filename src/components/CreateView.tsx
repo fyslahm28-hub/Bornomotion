@@ -1,3 +1,4 @@
+import { normalizeAndEnrichProject } from '../utils/importEnrich';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type {
@@ -46,7 +47,6 @@ import {
 import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
-  normalizeImportedBornoSceneProject,
   normalizeImportedHtmlCssJsProject,
 } from '../utils/bornoCatalog';
 import {
@@ -1780,7 +1780,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           });
         } catch (netErr) {
           if (validatedSceneAttempt?.parsed) {
-            const localProject = normalizeImportedBornoSceneProject(validatedSceneAttempt.parsed, {
+            const localProject = normalizeAndEnrichProject(validatedSceneAttempt.parsed, {
               overrideName: projectName.trim() || undefined,
               sourceType: isFiles ? 'zip' : 'paste',
             }) as BornoProject;
@@ -1795,7 +1795,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
       const data = await safeParseJsonResponse(res);
       if (!data) {
         if (validatedSceneAttempt?.parsed) {
-          const localProject = normalizeImportedBornoSceneProject(validatedSceneAttempt.parsed, {
+          const localProject = normalizeAndEnrichProject(validatedSceneAttempt.parsed, {
             overrideName: projectName.trim() || undefined,
             sourceType: importTab === 'files' ? 'zip' : 'paste',
           }) as BornoProject;
