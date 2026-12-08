@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import {
   auth,
@@ -55,6 +56,11 @@ import { AdminUpdateManager } from './AdminUpdateManager';
 import { LegacyLicenseAdmin } from './LegacyLicenseAdmin';
 import { resolveApiUrl } from '../utils/androidBridge';
 import { copyText } from '../utils/clip';
+import {
+  loadAdminPlaintextKeys,
+  removeAdminPlaintextKey,
+  saveAdminPlaintextKeys,
+} from '../utils/adminPlaintextKeys';
 import { CopyBtn } from './ui/CopyPasteButtons';
 
 export interface VerifiedAdminSession {
@@ -210,6 +216,13 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
   const [genCreatedKeys, setGenCreatedKeys] = useState<
     Array<{ id: string; plaintextKey: string; maskedKey: string; label: string }>
   >([]);
+  const [genBusy, setGenBusy] = useState(false);
+  // Phone-only copy-anytime: plaintext keys generated on this device are
+  // kept in localStorage (see src/utils/adminPlaintextKeys.ts) so the keys
+  // list can copy them again any time. Never sent to the server/Firestore.
+  const [storedPlaintextKeys, setStoredPlaintextKeys] = useState<Record<string, string>>(() =>
+    loadAdminPlaintextKeys(),
+  );
 
   // Add Delegated Admin & Owner Email Change (Owner only)
   const [newAdminUid, setNewAdminUid] = useState('');
@@ -505,54 +518,66 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminToken) return;
+    if (!adminToken || genBusy) return;
+    setGenBusy(true);
     setGenCreatedKeys([]);
-    const appCheckHeaders = await getAppCheckHeaders();
-    const res = await fetch(resolveApiUrl('/api/admin/licenses'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
-        ...appCheckHeaders,
-      },
-      body: JSON.stringify({
-        count: genCount,
-        keyScope: isOwnerSession ? genKeyScope : 'user',
-        plan: genPlan,
-        customDays: genPlan === 'custom' ? genCustomDays : undefined,
-        maxDevices: genMaxDevices,
-        label: genLabel,
-        userId: genUserId,
-        assignedTo: genAssignee,
-        assignedEmail: genAssignedEmail,
-        permissions: genPerms,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setLicenses(data.licenses || []);
-      setLogs(data.logs || []);
-      const created = (data.created || []) as Array<LicenseRecord & { plaintextKey: string }>;
-      setGenCreatedKeys(
-        created.map((c) => ({
-          id: c.id,
-          plaintextKey: c.plaintextKey,
-          maskedKey: c.licenseKeyMasked,
-          label: c.label,
-        })),
-      );
-      if (isOwnerSession && firebaseUser?.emailVerified) {
-        for (const c of created) {
-          const { plaintextKey: _omit, ...hashedRecord } = c;
-          void _omit;
-          await syncLicenseRecordToFirestore(hashedRecord, true).catch(() => {});
+    try {
+      const appCheckHeaders = await getAppCheckHeaders();
+      const res = await fetch(resolveApiUrl('/api/admin/licenses'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+          ...appCheckHeaders,
+        },
+        body: JSON.stringify({
+          count: genCount,
+          keyScope: isOwnerSession ? genKeyScope : 'user',
+          plan: genPlan,
+          customDays: genPlan === 'custom' ? genCustomDays : undefined,
+          maxDevices: genMaxDevices,
+          label: genLabel,
+          userId: genUserId,
+          assignedTo: genAssignee,
+          assignedEmail: genAssignedEmail,
+          permissions: genPerms,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLicenses(data.licenses || []);
+        setLogs(data.logs || []);
+        const created = (data.created || []) as Array<LicenseRecord & { plaintextKey: string }>;
+        setGenCreatedKeys(
+          created.map((c) => ({
+            id: c.id,
+            plaintextKey: c.plaintextKey,
+            maskedKey: c.licenseKeyMasked,
+            label: c.label,
+          })),
+        );
+        // Copy-anytime on this device: keep the plaintext locally. This
+        // runs BEFORE the Firestore sync below, and the sync payload is
+        // still the destructured hashed record — plaintext never leaves
+        // this device.
+        setStoredPlaintextKeys(
+          saveAdminPlaintextKeys(created.map((c) => ({ id: c.id, plaintextKey: c.plaintextKey }))),
+        );
+        if (isOwnerSession && firebaseUser?.emailVerified) {
+          for (const c of created) {
+            const { plaintextKey: _omit, ...hashedRecord } = c;
+            void _omit;
+            await syncLicenseRecordToFirestore(hashedRecord, true).catch(() => {});
+          }
+          if (data.logs?.[0]) {
+            await syncLogToFirestore(data.logs[0]).catch(() => {});
+          }
+          await refreshFirestoreSnapshot();
         }
-        if (data.logs?.[0]) {
-          await syncLogToFirestore(data.logs[0]).catch(() => {});
-        }
-        await refreshFirestoreSnapshot();
+        setSubTab('keys');
       }
-      setSubTab('keys');
+    } finally {
+      setGenBusy(false);
     }
   };
 
@@ -578,6 +603,12 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
       setLicenses(data.licenses || []);
       setLogs(data.logs || []);
       setRenewalRequests(data.renewalRequests || []);
+
+      // Deleted on the server: drop this device's stored plaintext copy
+      // too, so a deleted key does not linger on the phone.
+      if (method === 'DELETE' && deleteId) {
+        setStoredPlaintextKeys(removeAdminPlaintextKey(deleteId));
+      }
 
       if (isOwnerSession && firebaseUser?.emailVerified) {
         if (method === 'DELETE' && deleteId) {
@@ -1100,12 +1131,24 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
         ))}
       </div>
 
-      {/* One-time plaintext reveal box */}
+      {/* One-time plaintext reveal box — dismissing only hides this box;
+          the keys stay saved on this device and remain copyable below. */}
       {genCreatedKeys.length > 0 && (
         <div className="rounded-xl bg-emerald-950/50 border border-emerald-500/35 p-3.5 space-y-2 text-xs">
-          <div className="font-semibold text-emerald-200">
-            +{genCreatedKeys.length} License Key(s)
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-semibold text-emerald-200">
+              +{genCreatedKeys.length} License Key(s)
+            </div>
+            <button
+              type="button"
+              onClick={() => setGenCreatedKeys([])}
+              className="p-1 rounded-lg text-[#93B8AA] hover:text-[#ECFDF5] cursor-pointer"
+              aria-label="বন্ধ করুন"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
+          <div className="text-[#93B8AA]">এই ডিভাইসে সংরক্ষিত — নিচের তালিকা থেকে যেকোনো সময় আবার কপি করা যাবে।</div>
           <div className="space-y-1.5">
             {genCreatedKeys.map((ck) => (
               <div key={ck.id} className="flex items-center justify-between gap-2 bg-[#06140F] rounded-lg px-3 py-2 font-mono-tabular">
@@ -1262,10 +1305,11 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
 
           <button
             type="submit"
-            className="min-h-[42px] inline-flex items-center gap-2 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-semibold text-xs cursor-pointer"
+            disabled={genBusy}
+            className="min-h-[42px] inline-flex items-center gap-2 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#04120C] font-semibold text-xs cursor-pointer disabled:opacity-60 disabled:cursor-wait"
           >
             <Plus className="w-4 h-4" />
-            {copy.owner.generateTab} ({genCount})
+            {genBusy ? 'তৈরি হচ্ছে…' : `${copy.owner.generateTab} (${genCount})`}
           </button>
         </form>
       )}
@@ -1481,6 +1525,23 @@ const DormantAdminLicensePanel: React.FC<AdminLicensePanelProps> = ({
                       <span className="font-mono-tabular font-semibold text-[#ECFDF5]">
                         {lic.licenseKeyMasked}
                       </span>
+                      {storedPlaintextKeys[lic.id] ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void copyText(storedPlaintextKeys[lic.id]).then((ok) => {
+                              if (ok) {
+                                setCopiedKey(lic.id);
+                                setTimeout(() => setCopiedKey(null), 1500);
+                              }
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 text-emerald-400 cursor-pointer"
+                        >
+                          {copiedKey === lic.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copy.common.copy}
+                        </button>
+                      ) : null}
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#102A21] text-emerald-300 uppercase">
                         {lic.keyScope === 'admin_grant' ? 'Admin Grant' : 'User Key'}
                       </span>
