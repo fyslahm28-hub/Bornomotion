@@ -87,6 +87,7 @@ import {
 import {
   exportProjectBundleZip,
   exportScenesVideoFile,
+  logZipFallbackReason,
   renderSceneFrameToCanvas,
   type RenderVerificationReport,
 } from '../utils/videoExporter';
@@ -800,7 +801,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               onProgress: (upPct) => setExportProgress(45 + Math.round(upPct * 0.45)),
             });
 
-            const startRes = await fetchWithRetry(resolveApiUrl('/api/render/mp4'), {
+            const renderMp4Url = resolveApiUrl('/api/render/mp4');
+            console.log(
+              `[MP4-EXPORT-CLIENT][FETCH-REQUEST] method=POST url=${renderMp4Url} | ` +
+                `dims=${res.report.width}x${res.report.height} | durationSec=${res.report.durationSec}s`,
+            );
+            const startRes = await fetchWithRetry(renderMp4Url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -815,6 +821,10 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 durationSec: res.report.durationSec,
               }),
             });
+            console.log(
+              `[MP4-EXPORT-CLIENT][FETCH-RESPONSE] method=POST url=${renderMp4Url} | ` +
+                `status=${startRes.status} ${startRes.statusText} | ok=${startRes.ok}`,
+            );
             if (startRes.ok) {
               const startData = await startRes.json();
               const jobId = startData.job?.jobId as string | undefined;
@@ -826,7 +836,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   if (exportCancelRef.current) return;
                   await new Promise((r) => setTimeout(r, 700));
                   const pollRes = await fetch(resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`));
-                  if (!pollRes.ok) break;
+                  if (!pollRes.ok) {
+                    console.error(
+                      `[MP4-EXPORT-CLIENT][FETCH-NON-OK] url=${resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`)} | status=${pollRes.status} | poll=${poll}`,
+                    );
+                    break;
+                  }
                   const pollData = await pollRes.json();
                   const job = pollData.job;
                   if (typeof job?.progress === 'number') {
@@ -949,6 +964,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         if (exportCancelRef.current) return;
         if (mp4Notice) {
           // ZIP fallback (only reached when the server MP4 failed)
+          logZipFallbackReason(
+            project,
+            sandboxBundle?.width ?? 1280,
+            sandboxBundle?.height ?? 720,
+            'Server MP4 failed — ZIP fallback',
+            mp4Notice,
+            { exportQuality },
+          );
           const zipBlob = await exportProjectBundleZip(project);
           const fileName = `${project.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_code_bundle.zip`;
           const url = URL.createObjectURL(zipBlob);

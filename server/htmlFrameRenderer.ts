@@ -232,7 +232,7 @@ export async function renderHtmlProject(opts: HtmlRenderOpts): Promise<HtmlRende
 
   const headlessEnv = (process.env.PUPPETEER_HEADLESS || '').toLowerCase();
   const headless = headlessEnv === 'shell' ? ('shell' as const) : true;
-  const browser = await puppeteer.launch({
+  const launchOptions = {
     executablePath: chromePath,
     headless,
     args: [
@@ -243,7 +243,32 @@ export async function renderHtmlProject(opts: HtmlRenderOpts): Promise<HtmlRende
       '--force-device-scale-factor=1',
       '--hide-scrollbars',
     ],
-  });
+  };
+
+  // [MP4-RENDER] launch logs: the exact resolved executablePath + browser
+  // version, or the full launch error — a missing/broken Chrome used to
+  // fail silently and fall back to ZIP with no trace.
+  console.log(
+    `[MP4-RENDER][PUPPETEER-LAUNCH-ATTEMPT] executablePath=${launchOptions.executablePath || '(puppeteer-default)'} | ` +
+      `args=${JSON.stringify(launchOptions.args || [])} | viewport=${width}x${height}`,
+  );
+  let browser;
+  try {
+    browser = await puppeteer.launch(launchOptions);
+    const browserVersion = await browser.version().catch(() => 'unknown-version');
+    console.log(
+      `[MP4-RENDER][PUPPETEER-LAUNCH-SUCCESS] browserVersion=${browserVersion} | executablePath=${
+        launchOptions.executablePath || '(puppeteer-default)'
+      }`,
+    );
+  } catch (launchErr) {
+    console.error(
+      `[MP4-RENDER][PUPPETEER-LAUNCH-ERROR] executablePath=${
+        launchOptions.executablePath || '(puppeteer-default)'
+      } | fullError=${launchErr instanceof Error ? launchErr.stack || launchErr.message : String(launchErr)}`,
+    );
+    throw launchErr;
+  }
 
   try {
     const page = await browser.newPage();

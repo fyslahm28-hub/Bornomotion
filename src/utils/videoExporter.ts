@@ -1457,6 +1457,11 @@ export async function exportScenesVideoFile(
   onProgress: (pct: number) => void,
 ): Promise<{ blob: Blob; report: RenderVerificationReport; fileName: string }> {
   const { width, height } = getAspectDimensions(project.visual.aspectRatio, quality);
+  console.log(
+    `[MP4-EXPORT-CLIENT][START] projectId=${project.id || 'none'} | title=${project.name || project.visual?.title} | ` +
+      `aspectRatio=${project.visual?.aspectRatio} | requestedQuality=${quality} | ` +
+      `computedDims=${width}x${height} | sceneCount=${project.scenes?.length ?? 0} | fileCount=${project.files?.length ?? 0}`,
+  );
   await preloadSceneImages(project.scenes as any);
   const fps = project.visual.fps || 30;
   const sceneTotal = project.scenes.reduce((a, s) => a + Math.max(1, s.durationSec), 0);
@@ -1593,6 +1598,32 @@ export async function exportScenesVideoFile(
       hasAudio,
     },
   };
+}
+
+/**
+ * Logs the EXACT reason whenever an export falls back to the ZIP bundle
+ * (or to WebM) instead of the requested MP4. Call at every fallback branch
+ * right before the fallback output is produced — a silent fallback used to
+ * hide the real cause. Console only: Argon's draft also fired a beacon to
+ * /api/diagnostics/log, but that endpoint does not exist in this app, so
+ * the beacon is deliberately NOT built here.
+ */
+export function logZipFallbackReason(
+  project: BornoProject,
+  width: number,
+  height: number,
+  triggerCondition: string,
+  errorOrMissingValue: unknown,
+  fallbackContext?: Record<string, unknown>,
+): void {
+  const detail =
+    errorOrMissingValue instanceof Error
+      ? `${errorOrMissingValue.message} (${errorOrMissingValue.stack?.split('\n')[1]?.trim() || 'no-stack'})`
+      : String(errorOrMissingValue ?? 'none');
+  console.warn(
+    `[MP4-EXPORT-CLIENT][ZIP-FALLBACK-TRIGGERED] condition="${triggerCondition}" | ` +
+      `reason="${detail}" | projectId=${project.id || 'none'} | requestedDims=${width}x${height} | context=${JSON.stringify(fallbackContext || {})}`,
+  );
 }
 
 /**
