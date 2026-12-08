@@ -290,7 +290,19 @@ export function classifyHttpError(status: number, message: string): ErrorClassif
     if (lower.includes('api_key_invalid') || lower.includes('api key not valid')) {
       return '401_403_auth';
     }
-    if (lower.includes('model') && (lower.includes('not found') || lower.includes('invalid model') || lower.includes('does not exist'))) {
+    // A decommissioned model is gone for good, exactly like a 404 "model
+    // does not exist": Groq answers HTTP 400 "The model qwen-qwq-32b has
+    // been decommissioned and is no longer supported." Without this, the
+    // executor's retire logic never fired and qwq-32b stayed the first
+    // candidate on every Groq request, failing with the same 400 forever.
+    if (
+      lower.includes('model') &&
+      (lower.includes('not found') ||
+        lower.includes('invalid model') ||
+        lower.includes('does not exist') ||
+        lower.includes('decommission') ||
+        lower.includes('no longer supported'))
+    ) {
       return 'model_unavailable';
     }
     return 'invalid_request';
@@ -382,12 +394,15 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'qwen/qwen-2.5-72b-instruct',
   ],
   llmsrelay: ['gpt-4o-mini', 'llama-3.3-70b-instruct', 'deepseek-chat'],
-  groq: [
-    'llama-3.3-70b-versatile',
-    'llama-3.1-8b-instant',
-    'qwen-qwq-32b',
-    'mixtral-8x7b-32768',
-  ],
+  // Groq (verified alive 2026-12-08 — only these three still exist on the
+  // live Groq model list). The old entries are all decommissioned:
+  // 'llama-3.3-70b-versatile' and 'llama-3.1-8b-instant' are gone since
+  // Aug 2026, 'qwen-qwq-32b' answers HTTP 400 "model decommissioned",
+  // 'mixtral-8x7b-32768' is gone. Keeping a dead model in this list made
+  // the switch hook treat it as servable, so a stored qwq-32b pin was
+  // never repointed and was tried first on every Groq request. The first
+  // entry is the default Groq model: gpt-oss-20b.
+  groq: ['gpt-oss-20b', 'gpt-oss-120b', 'qwen/qwen3.8-27b'],
   cerebras: ['llama-3.3-70b', 'llama3.1-8b', 'qwen-3-32b'],
   together: [
     'meta-llama/Llama-3.3-70B-Instruct-Turbo',
@@ -437,6 +452,72 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'Qwen2.5-72B-Instruct',
   ],
 };
+
+/**
+ * Model ids verified DEAD on 2026-12-08 (explicit list only — never
+ * guessed). A stored pin on one of these is unservable even when it still
+ * sits in a provider's availableModels (live discovery listed it before
+ * it died) or in an old catalog. Used by applyPrimaryProviderSwitch and
+ * reconcileStaleProviderState to repoint the pin at the provider's first
+ * verified catalog model. Groq: qwen-qwq-32b died with HTTP 400 "model
+ * decommissioned" on the live 2026-12-08 video test; the llama/mixtral
+ * entries are gone since Aug 2026.
+ */
+export const DECOMMISSIONED_PROVIDER_MODELS: Record<string, string[]> = {
+  groq: [
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+    'qwen-qwq-32b',
+    'mixtral-8x7b-32768',
+  ],
+};
+
+/**
+ * One-time reconciliation of stale provider state. Runs lazily on the
+ * first resolution after server start (see resolveCompatibleProvidersForRequest):
+ * the switch hook only runs when primaryProviderId CHANGES in PUT
+ * /api/settings, so a switch made BEFORE a deploy never revived anything
+ * — and the Firestore mirror carries no settings, so after a redeploy the
+ * stored primary, keys and model pins are whatever the last save left,
+ * including pins on models that have since been decommissioned.
+ * Idempotent and additive-only: it only repoints a stored modelId that is
+ * on the known-dead list (to the provider's first verified catalog model),
+ * drops dead ids from availableModels, and revives transient
+ * 'rate_limited' marks older than the cooldown (exactly what the switch
+ * hook does for a fresh switch). Auth/quota failures are NOT touched.
+ * Returns true when anything changed (caller persists the store).
+ */
+export function reconcileStaleProviderState(store: StoredData): boolean {
+  let changed = false;
+  for (const p of store.providers) {
+    const catalog = VERIFIED_PROVIDER_MODEL_CATALOG[p.id] ?? [];
+    const dead = DECOMMISSIONED_PROVIDER_MODELS[p.id] ?? [];
+    if (dead.length > 0 && dead.includes(p.modelId) && catalog.length > 0) {
+      p.modelId = catalog[0];
+      changed = true;
+    }
+    if (Array.isArray(p.availableModels) && dead.length > 0) {
+      const kept = p.availableModels.filter((m) => !dead.includes(m));
+      if (kept.length !== p.availableModels.length) {
+        p.availableModels = kept;
+        changed = true;
+      }
+    }
+  }
+  for (const keys of Object.values(store.encryptedProviderKeys ?? {})) {
+    for (const k of keys ?? []) {
+      if (k.status === 'rate_limited' && k.lastUsedAt) {
+        const last = Date.parse(k.lastUsedAt);
+        if (!Number.isNaN(last) && Date.now() - last >= RATE_LIMIT_COOLDOWN_MS) {
+          k.status = 'active';
+          k.lastError = undefined;
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
 
 export function detectProviderFromApiKey(
   rawKey: string,
@@ -1239,6 +1320,12 @@ function scoreProviderForRequest(provider: ProviderConfig, req: UnifiedLLMReques
   return score;
 }
 
+// Set once the first resolution after server start has reconciled stale
+// provider state (see reconcileStaleProviderState). Module state resets
+// on every restart, which is exactly the "once per boot" semantics the
+// reconciliation needs — no settings change required to fix a stale pin.
+let staleProviderStateReconciled = false;
+
 /**
  * Central Provider Registry + Automatic Model Resolver:
  * Resolves ordered ACTIVE & compatible providers for an agent request.
@@ -1251,6 +1338,14 @@ export function resolveCompatibleProvidersForRequest(req: UnifiedLLMRequest): {
   requestedProviderId?: string;
 } {
   const store = loadStore();
+  // First resolution after boot: fix stale pins/keys left by a switch
+  // that predates this deploy (the switch hook only runs on a settings
+  // change). Runs once per process; the store is persisted only if
+  // something actually changed.
+  if (!staleProviderStateReconciled) {
+    staleProviderStateReconciled = true;
+    if (reconcileStaleProviderState(store)) saveStore(store);
+  }
   const requestedId = req.preferredProviderId?.trim();
   const isAutoMode = !requestedId || requestedId.toLowerCase() === 'auto';
   const primaryId = isAutoMode ? store.settings.primaryProviderId : requestedId;
@@ -1362,12 +1457,19 @@ export function applyPrimaryProviderSwitch(store: StoredData, newPrimaryId: stri
   }
   const available = provider.availableModels ?? [];
   const catalog = VERIFIED_PROVIDER_MODEL_CATALOG[newPrimaryId] ?? [];
-  if (
+  // A stored pin on a KNOWN-DEAD model is unservable even when it still
+  // sits in availableModels (live discovery listed it before it died) —
+  // the old condition only repointed pins missing from BOTH lists, so
+  // qwen-qwq-32b (in the old catalog AND in availableModels) was never
+  // repointed. The dead list is explicit and verified, never guessed.
+  const deadPin = (DECOMMISSIONED_PROVIDER_MODELS[newPrimaryId] ?? []).includes(
+    provider.modelId,
+  );
+  const unlistedPin =
     available.length > 0 &&
     !available.includes(provider.modelId) &&
-    !catalog.includes(provider.modelId) &&
-    catalog.length > 0
-  ) {
+    !catalog.includes(provider.modelId);
+  if ((deadPin || unlistedPin) && catalog.length > 0) {
     provider.modelId = catalog[0];
   }
 }
