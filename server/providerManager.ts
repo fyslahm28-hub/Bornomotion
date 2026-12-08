@@ -363,14 +363,23 @@ export const VERIFIED_PROVIDER_MODEL_CATALOG: Record<string, string[]> = {
     'glm-5.3-flash',
     'deepseek-v4.1-flash-1017',
   ],
+  // OpenRouter (verified alive 2026-12-08 via the public /api/v1/models list:
+  // $0 pricing, >=1 endpoint each, response_format supported except
+  // nemotron-3.5-lightning which the 400/422 retry covers). The old entries
+  // were removed from OpenRouter and every generation 404'd on them:
+  // 'meta-llama/llama-3.3-70b-instruct:free', 'deepseek/deepseek-chat-v3-0324:free'
+  // and 'google/gemma-3-27b-it:free' no longer exist; the paid slugs
+  // 'google/gemini-2.5-flash' and 'anthropic/claude-3.5-sonnet' are gone too.
+  // 'openrouter/free' stays only as a last-resort router before the paid
+  // qwen fallback — it is a router, not a model, and did not save generation
+  // on its own. Never add a :free entry here without checking the live list.
   openrouter: [
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3.5-lightning:free',
+    'nvidia/nemotron-3.5-super-vl:free',
     'openrouter/free',
-    'deepseek/deepseek-chat-v3-0324:free',
-    'meta-llama/llama-3.3-70b-instruct:free',
-    'google/gemma-3-27b-it:free',
-    'google/gemini-2.5-flash',
     'qwen/qwen-2.5-72b-instruct',
-    'anthropic/claude-3.5-sonnet',
   ],
   llmsrelay: ['gpt-4o-mini', 'llama-3.3-70b-instruct', 'deepseek-chat'],
   groq: [
@@ -1499,6 +1508,40 @@ export async function executeAgentAIRequest(
             errorClass: errClass,
             message: msg,
           });
+
+          // A 404 "model does not exist" means the model is gone for good.
+          // Retire it immediately: drop it from the provider's discovered
+          // list, and if it was the provider's stored modelId (the top pick
+          // on every request — +120/+260 scoring), replace it with the
+          // provider's first verified catalog model that has not already
+          // failed in this request. Without this, a dead model kept ranking
+          // first and burned the first attempt of every generation until
+          // some other model happened to succeed. The loop below already
+          // advances to the next candidate on 404 — this makes sure the dead
+          // model is never the first candidate again.
+          if (errClass === 'model_unavailable') {
+            const latest = loadStore();
+            const found = latest.providers.find((p) => p.id === provider.id);
+            if (found) {
+              if (Array.isArray(found.availableModels)) {
+                found.availableModels = found.availableModels.filter(
+                  (m) => m !== modelToUse,
+                );
+              }
+              if (found.modelId === modelToUse) {
+                const failedThisRequest = new Set(
+                  attempts.map((a) => a.modelId),
+                );
+                const replacement = (
+                  VERIFIED_PROVIDER_MODEL_CATALOG[provider.id] ?? []
+                ).find(
+                  (m) => m !== modelToUse && !failedThisRequest.has(m),
+                );
+                if (replacement) found.modelId = replacement;
+              }
+              saveStore(latest);
+            }
+          }
 
           // Never retry invalid API key (401) indefinitely — stop this provider immediately and fail over to next ACTIVE provider if available
           if (errClass === '401_403_auth') {
