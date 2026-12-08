@@ -10,6 +10,14 @@ import type {
   SceneItem,
 } from '../src/types/bornomotion.ts';
 import { hydrateBornoSceneProjectIfNeeded } from '../src/utils/bornoCatalog.ts';
+import { resolveHtmlCssJsEntryFile } from '../src/utils/htmlCssJsRunner.ts';
+import {
+  renderHtmlProject,
+  resolveHtmlRenderDimensions,
+  shouldUseHtmlRenderer,
+  writeHtmlProjectFiles,
+  type HtmlAudioKind,
+} from './htmlFrameRenderer.ts';
 import { redactSecretsFromText } from './cryptoVault.ts';
 import {
   buildCaptionAssDialogue,
@@ -37,7 +45,13 @@ export interface Mp4ProbeVerification {
   sizeBytes: number;
   hasAudioStream: boolean;
   sceneCount: number;
-  renderEngine: 'server-scene-ffmpeg' | 'hybrid-canvas-ffmpeg';
+  renderEngine: 'server-scene-ffmpeg' | 'hybrid-canvas-ffmpeg' | 'server-html-ffmpeg';
+  /**
+   * What the encoded audio track actually is. The server always encodes an
+   * audio stream (narration / synthesized music / silence), so hasAudioStream
+   * alone must never be shown to the user as "with sound" — use audioKind.
+   */
+  audioKind?: HtmlAudioKind;
 }
 
 export interface Mp4RenderJob {
@@ -252,7 +266,7 @@ export function verifyRenderedMp4WithFfprobe(
   expectedHeight: number,
   expectedFps: number,
   sceneCount: number,
-  renderEngine: 'server-scene-ffmpeg' | 'hybrid-canvas-ffmpeg',
+  renderEngine: 'server-scene-ffmpeg' | 'hybrid-canvas-ffmpeg' | 'server-html-ffmpeg',
 ): Promise<Mp4ProbeVerification> {
   return new Promise((resolve, reject) => {
     const proc = spawn('ffprobe', [
@@ -1401,10 +1415,67 @@ export async function startMp4RenderJob(params: {
       job.progress = 8;
       job.updatedAt = new Date().toISOString();
 
-      let renderEngine: 'server-scene-ffmpeg' | 'hybrid-canvas-ffmpeg' =
+      let renderEngine: 'server-scene-ffmpeg' | 'hybrid-canvas-ffmpeg' | 'server-html-ffmpeg' =
         'hybrid-canvas-ffmpeg';
+      let htmlAudioKind: HtmlAudioKind | undefined;
 
-      if (!hasUploadedVideo && resolvedProject) {
+      if (!hasUploadedVideo && resolvedProject && shouldUseHtmlRenderer(resolvedProject)) {
+        // HTML code projects: frame-exact headless-Chrome render. The scene
+        // renderer must never see these — it would draw only onScreenText
+        // on a glow (the old fake-MP4 bug) plus its own gold hairline and
+        // progress bar. Audio is honest: narration when provided, else the
+        // synthesized music bed when the project has a music style, else
+        // silence — never labelled "with sound" when it is silence.
+        renderEngine = 'server-html-ffmpeg';
+        const dims = resolveHtmlRenderDimensions(
+          resolvedProject.visual?.aspectRatio || '16:9',
+        );
+        job.width = dims.width;
+        job.height = dims.height;
+        job.updatedAt = new Date().toISOString();
+
+        let htmlAudioPath = audioPath;
+        htmlAudioKind = htmlAudioPath ? 'narration' : 'silence';
+        const musicStyle = String(resolvedProject.audio?.musicStyle || 'none')
+          .toLowerCase()
+          .replace(/_/g, '-');
+        if (!htmlAudioPath && musicStyle !== 'none') {
+          const synthAudio = path.join(jobDir, 'synthesized_project_audio.wav');
+          synthesizeProjectAudioWav(resolvedProject, synthAudio, expectedDurationSec);
+          htmlAudioPath = synthAudio;
+          htmlAudioKind = 'music';
+        }
+
+        const htmlDir = path.join(jobDir, 'html');
+        const written = writeHtmlProjectFiles(resolvedProject.files ?? [], htmlDir);
+        if (written.length === 0) {
+          throw new Error('HTML প্রজেক্টে কোনো ফাইল নেই — MP4 বানানো যাচ্ছে না।');
+        }
+        const entry = resolveHtmlCssJsEntryFile(
+          resolvedProject as unknown as Record<string, unknown>,
+          (resolvedProject.files ?? []) as never,
+        );
+        job.logs.push(
+          `Rendering HTML project at ${dims.width}x${dims.height} @ ${fps}fps (${resolvedProject.visual?.aspectRatio || '16:9'}, audio: ${htmlAudioKind})`,
+        );
+        await renderHtmlProject({
+          dir: htmlDir,
+          entry,
+          out: outputPath,
+          fps,
+          width: dims.width,
+          height: dims.height,
+          duration: expectedDurationSec,
+          audioPath: htmlAudioPath,
+          onProgress: (frame, total) => {
+            job.progress = Math.max(
+              job.progress,
+              Math.min(96, 8 + Math.round((frame / Math.max(1, total)) * 88)),
+            );
+            job.updatedAt = new Date().toISOString();
+          },
+        });
+      } else if (!hasUploadedVideo && resolvedProject) {
         renderEngine = 'server-scene-ffmpeg';
         await renderSceneProjectDirectlyToMp4(
           resolvedProject,
@@ -1525,12 +1596,13 @@ export async function startMp4RenderJob(params: {
 
       const verification = await verifyRenderedMp4WithFfprobe(
         outputPath,
-        width,
-        height,
+        job.width,
+        job.height,
         fps,
         resolvedProject?.scenes?.length ?? 1,
         renderEngine,
       );
+      if (htmlAudioKind) verification.audioKind = htmlAudioKind;
 
       job.outputSizeBytes = stat.size;
       job.verification = verification;
