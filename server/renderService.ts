@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
-import { spawn } from 'child_process';
+import { spawn, execFileSync } from 'child_process';
 import type {
   AspectRatio,
   BornoProject,
@@ -13,6 +13,7 @@ import { hydrateBornoSceneProjectIfNeeded } from '../src/utils/bornoCatalog.ts';
 import { resolveHtmlCssJsEntryFile } from '../src/utils/htmlCssJsRunner.ts';
 import {
   renderHtmlProject,
+  resolveChromeExecutablePath,
   resolveHtmlRenderDimensions,
   shouldUseHtmlRenderer,
   writeHtmlProjectFiles,
@@ -198,6 +199,10 @@ function parseTimeSeconds(line: string): number | null {
 }
 
 function runFfmpegSpawn(args: string[], job: Mp4RenderJob): Promise<void> {
+  const cmdPreview = `ffmpeg ${args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ')}`;
+  console.log(`[MP4-RENDER][FFMPEG-START] jobId=${job.jobId} | cmd=${cmdPreview}`);
+  job.logs.push(`[ffmpeg:start] ${cmdPreview}`);
+
   return new Promise((resolve, reject) => {
     const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stderrTail = '';
@@ -223,14 +228,23 @@ function runFfmpegSpawn(args: string[], job: Mp4RenderJob): Promise<void> {
     });
 
     proc.on('error', (err) => {
+      console.error(
+        `[MP4-RENDER][FFMPEG-ERROR] jobId=${job.jobId} | Failed to spawn ffmpeg: ${err.stack || err.message}`,
+      );
       reject(new Error(`Failed to launch ffmpeg: ${err.message}`));
     });
 
     proc.on('close', (code) => {
+      const tail = stderrTail.split(/\r?\n/).filter(Boolean).slice(-8).join(' | ');
       if (code === 0) {
+        console.log(
+          `[MP4-RENDER][FFMPEG-EXIT] jobId=${job.jobId} | code=0 | stderrTail=${tail || '(empty)'}`,
+        );
         resolve();
       } else {
-        const tail = stderrTail.split(/\r?\n/).slice(-8).join(' | ');
+        console.error(
+          `[MP4-RENDER][FFMPEG-EXIT] jobId=${job.jobId} | code=${code} | stderrTail=${tail}`,
+        );
         reject(new Error(`FFmpeg exited with code ${code}: ${tail}`));
       }
     });
@@ -1099,6 +1113,10 @@ async function renderSceneProjectDirectlyToMp4(
     const ppmPath = path.join(jobDir, `scene_${i}.ppm`);
     const segPath = path.join(jobDir, `seg_${i}.mp4`);
 
+    console.log(
+      `[MP4-RENDER][SCENE-PROGRESS] jobId=${job.jobId} | scene=${i + 1}/${scenes.length} (id=${scene.id || i}) | durSec=${durSec}s | resolution=${width}x${height}`,
+    );
+
     renderSceneBackdropPpm(scene, i, scenes.length, project, width, height, ppmPath);
 
     const cam = (scene.camera || 'zoom-in').toLowerCase().replace(/_/g, '-');
@@ -1326,6 +1344,14 @@ export async function startMp4RenderJob(params: {
   const jobDir = path.join(RENDER_ROOT, jobId);
   fs.mkdirSync(jobDir, { recursive: true });
 
+  console.log(
+    `[MP4-RENDER][JOB-RECEIVED] jobId=${jobId} | projectId=${params.projectId || params.project?.id || 'none'} | ` +
+      `reqWidth=${params.width ?? 'auto'} reqHeight=${params.height ?? 'auto'} reqFps=${params.fps ?? 'auto'} ` +
+      `reqDurationSec=${params.durationSec ?? 'auto'} | hasUploadId=${Boolean(params.uploadId)} ` +
+      `hasVideoBase64=${Boolean(params.videoBase64)} hasAudioBase64=${Boolean(params.audioBase64)} ` +
+      `hasProject=${Boolean(params.project)}`,
+  );
+
   const resolvedProject = params.project
     ? hydrateBornoSceneProjectIfNeeded(params.project)
     : undefined;
@@ -1460,28 +1486,74 @@ export async function startMp4RenderJob(params: {
           resolvedProject as unknown as Record<string, unknown>,
           (resolvedProject.files ?? []) as never,
         );
+        // [MP4-RENDER] prep log: resolve the REAL Chrome path with the same
+        // resolver renderHtmlProject uses (env vars, ~/.cache/puppeteer,
+        // <cwd>/.cache/puppeteer) — Argon's draft only checked env vars,
+        // which would have reported "(default-puppeteer-cache)" even when
+        // the Render build had installed Chrome in .cache/puppeteer.
+        let resolvedChromePath = '(unresolved)';
+        let detectedChromeVersion = 'unknown';
+        try {
+          resolvedChromePath = await resolveChromeExecutablePath();
+          detectedChromeVersion = execFileSync(resolvedChromePath, ['--version'], {
+            encoding: 'utf8',
+            timeout: 4000,
+          }).trim();
+        } catch (verErr) {
+          detectedChromeVersion = `version-check-failed: ${
+            verErr instanceof Error ? verErr.message : String(verErr)
+          }`;
+        }
+        console.log(
+          `[MP4-RENDER][PUPPETEER-PREP] jobId=${jobId} | engine=server-html-ffmpeg | ` +
+            `executablePath=${resolvedChromePath} | chromeVersion=${detectedChromeVersion} | ` +
+            `dims=${dims.width}x${dims.height}@${fps}fps | duration=${expectedDurationSec}s | ` +
+            `entry=${entry} | filesWritten=${written.length} | audioKind=${htmlAudioKind}`,
+        );
         job.logs.push(
           `Rendering HTML project at ${dims.width}x${dims.height} @ ${fps}fps (${resolvedProject.visual?.aspectRatio || '16:9'}, audio: ${htmlAudioKind})`,
         );
-        await renderHtmlProject({
-          dir: htmlDir,
-          entry,
-          out: outputPath,
-          fps,
-          width: dims.width,
-          height: dims.height,
-          duration: expectedDurationSec,
-          audioPath: htmlAudioPath,
-          onProgress: (frame, total) => {
-            job.progress = Math.max(
-              job.progress,
-              Math.min(96, 8 + Math.round((frame / Math.max(1, total)) * 88)),
-            );
-            job.updatedAt = new Date().toISOString();
-          },
-        });
+        try {
+          await renderHtmlProject({
+            dir: htmlDir,
+            entry,
+            out: outputPath,
+            fps,
+            width: dims.width,
+            height: dims.height,
+            duration: expectedDurationSec,
+            audioPath: htmlAudioPath,
+            onProgress: (frame, total) => {
+              if (frame === 1 || frame === total || frame % Math.max(1, fps) === 0) {
+                console.log(
+                  `[MP4-RENDER][PUPPETEER-FRAME] jobId=${jobId} | frame=${frame}/${total} (${Math.round(
+                    (frame / Math.max(1, total)) * 100,
+                  )}%)`,
+                );
+              }
+              job.progress = Math.max(
+                job.progress,
+                Math.min(96, 8 + Math.round((frame / Math.max(1, total)) * 88)),
+              );
+              job.updatedAt = new Date().toISOString();
+            },
+          });
+          console.log(`[MP4-RENDER][PUPPETEER-SUCCESS] jobId=${jobId} | out=${outputPath}`);
+        } catch (htmlErr) {
+          console.error(
+            `[MP4-RENDER][PUPPETEER-FAILURE] jobId=${jobId} | error=${
+              htmlErr instanceof Error ? htmlErr.stack || htmlErr.message : String(htmlErr)
+            }`,
+          );
+          throw htmlErr;
+        }
       } else if (!hasUploadedVideo && resolvedProject) {
         renderEngine = 'server-scene-ffmpeg';
+        console.log(
+          `[MP4-RENDER][ENGINE-SELECT] jobId=${jobId} | engine=server-scene-ffmpeg | scenes=${
+            (resolvedProject.scenes ?? []).length
+          } | dims=${width}x${height}@${fps}fps`,
+        );
         await renderSceneProjectDirectlyToMp4(
           resolvedProject,
           job,
@@ -1491,6 +1563,9 @@ export async function startMp4RenderJob(params: {
         );
       } else {
         // Hybrid mode: WebM video uploaded from client canvas capture + FFmpeg H.264/AAC encoding
+        console.log(
+          `[MP4-RENDER][ENGINE-SELECT] jobId=${jobId} | engine=hybrid-canvas-ffmpeg | inputWebmPath=${inputWebmPath} | dims=${width}x${height}@${fps}fps`,
+        );
         const hasEmbeddedAudio = await probeHasAudio(inputWebmPath);
         if (!audioPath && !hasEmbeddedAudio && resolvedProject) {
           const synthAudio = path.join(jobDir, 'synthesized_project_audio.wav');
@@ -1617,6 +1692,11 @@ export async function startMp4RenderJob(params: {
       job.logs.push(
         `MP4 verified (${verification.videoCodec}/${verification.audioCodec}, ${verification.width}x${verification.height}, ${verification.durationSec}s, ${(stat.size / 1024).toFixed(1)} KB)`,
       );
+      console.log(
+        `[MP4-RENDER][FINAL-SUCCESS] jobId=${jobId} | engine=${renderEngine} | outputPath=${outputPath} | ` +
+          `sizeBytes=${stat.size} | dims=${verification.width}x${verification.height}@${verification.fps}fps | ` +
+          `durationSec=${verification.durationSec}s | audioCodec=${verification.audioCodec} | audioKind=${verification.audioKind || 'default'}`,
+      );
       return job;
     } catch (err) {
       job.status = 'failed';
@@ -1625,6 +1705,11 @@ export async function startMp4RenderJob(params: {
       );
       job.updatedAt = new Date().toISOString();
       job.logs.push(`ERROR: ${job.error}`);
+      console.error(
+        `[MP4-RENDER][FINAL-FAILURE] jobId=${jobId} | error=${job.error} | stack=${
+          err instanceof Error ? err.stack || 'n/a' : 'n/a'
+        }`,
+      );
       return job;
     }
   })();
