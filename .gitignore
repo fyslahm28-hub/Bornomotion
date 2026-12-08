@@ -36,3 +36,6 @@ firestore-debug.log*
 *service-account*.json
 functions/lib/
 functions/node_modules/
+
+# @puppeteer/browsers Chrome cache (installed by render.yaml buildCommand; never commit the binary)
+.cache/
