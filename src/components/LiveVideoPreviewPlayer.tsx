@@ -124,8 +124,10 @@ export const LiveVideoPreviewPlayer: React.FC<LiveVideoPreviewPlayerProps> = mem
 
     const totalDurationSec = useMemo(() => {
       if (!project) return 0;
-      if (isCodeRuntime) return Math.max(2, bundle?.durationSec ?? 8);
       const scenesDur = project.scenes.reduce((acc, s) => acc + Math.max(1, s.durationSec), 0);
+      // Code projects: the scenes ARE the timeline (the HTML is the visual
+      // truth), so their sum wins over the bundle default when present.
+      if (isCodeRuntime) return Math.max(2, scenesDur > 0 ? scenesDur : (bundle?.durationSec ?? 8));
       const endDur = project.visual.endCardEnabled ? project.visual.endCardDurationSec || 2 : 0;
       return Math.max(2, scenesDur + endDur);
     }, [project, isCodeRuntime, bundle?.durationSec]);

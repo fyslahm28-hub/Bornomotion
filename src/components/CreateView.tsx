@@ -47,13 +47,22 @@ import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
   normalizeImportedBornoSceneProject,
+  normalizeImportedHtmlCssJsProject,
 } from '../utils/bornoCatalog';
+import {
+  buildHtmlCssJsSandboxHtml,
+  htmlCssJsTotalDurationSec,
+  normalizeHtmlCssJsProjectFiles,
+  parseHtmlCssJsProjectJsonText,
+  resolveHtmlCssJsEntryFile,
+} from '../utils/htmlCssJsRunner';
 import { generateSrtFromScenes } from '../utils/audioEngine';
 import {
   exportProjectBundleZip,
   exportScenesVideoFile,
   type RenderVerificationReport,
 } from '../utils/videoExporter';
+import { exportCodeProjectMp4ViaServer } from '../utils/htmlMp4Export';
 import { CreateStudioChat, type StudioChatMessage } from './CreateStudioChat';
 import { LiveVideoPreviewPlayer, type StudioStageStatusItem } from './LiveVideoPreviewPlayer';
 import { CreateStudioSettings } from './CreateStudioSettings';
@@ -1661,6 +1670,42 @@ export const CreateView: React.FC<CreateViewProps> = ({
       const effectiveRawCode = rawCode.trim();
       let res: Response;
       let validatedSceneAttempt: ReturnType<typeof extractBornoSceneJsonAttempt> | null = null;
+      let htmlCssJsAttempt: Record<string, any> | null = null;
+
+      // Builds an html-css-js project + its sandboxed preview bundle
+      // entirely on the client (offline fallback). Returns false when the
+      // pasted/uploaded content is not an html-css-js project envelope.
+      const loadLocalHtmlCssJsProject = (): boolean => {
+        if (!htmlCssJsAttempt) return false;
+        const fromFiles = importTab === 'files' && uploadedFiles.length > 0;
+        const localProject = normalizeImportedHtmlCssJsProject(htmlCssJsAttempt, {
+          overrideName: projectName.trim() || undefined,
+          sourceType: fromFiles ? 'zip' : 'paste',
+        }) as BornoProject;
+        const files = normalizeHtmlCssJsProjectFiles(htmlCssJsAttempt.files);
+        const entryFile = resolveHtmlCssJsEntryFile(htmlCssJsAttempt, files);
+        const durationSec = htmlCssJsTotalDurationSec(localProject.scenes);
+        const ar = localProject.visual.aspectRatio;
+        const width = ar === '9:16' ? 720 : ar === '1:1' ? 1080 : ar === '4:5' ? 1080 : 1280;
+        const height = ar === '9:16' ? 1280 : ar === '1:1' ? 1080 : ar === '4:5' ? 1350 : 720;
+        const localBundle: BundledPreviewResult = {
+          ok: true,
+          projectType: 'html-css-js',
+          entryFile,
+          detectedFramework: 'HTML / CSS / JS Motion',
+          isStaticContent: false,
+          dependencies: {},
+          durationSec,
+          fps: localProject.visual.fps,
+          width,
+          height,
+          sandboxHtml: buildHtmlCssJsSandboxHtml(files, entryFile, durationSec),
+          diagnostics: [],
+          warnings: [],
+        };
+        loadProjectIntoLivePreview(localProject, localBundle);
+        return true;
+      };
 
       if (importTab === 'github') {
         if (!githubUrl.trim()) throw new Error(copy.create.enterGithubError);
@@ -1713,6 +1758,15 @@ export const CreateView: React.FC<CreateViewProps> = ({
           }
         }
 
+        // An html-css-js project envelope is not a scene JSON — detect it
+        // separately so the offline fallback can still build it locally
+        // (with a real sandboxed preview) when the server is down.
+        htmlCssJsAttempt = isFiles
+          ? (uploadedFiles
+              .map((f) => (!f.isBinaryDataUrl ? parseHtmlCssJsProjectJsonText(f.content) : null))
+              .find((p) => p !== null) ?? null)
+          : parseHtmlCssJsProjectJsonText(effectiveRawCode || '');
+
         try {
           res = await fetchWithRetry(resolveApiUrl('/api/code/import-and-bundle'), {
             method: 'POST',
@@ -1733,6 +1787,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
             loadProjectIntoLivePreview(localProject, null);
             return;
           }
+          if (loadLocalHtmlCssJsProject()) return;
           throw netErr;
         }
       }
@@ -1747,6 +1802,7 @@ export const CreateView: React.FC<CreateViewProps> = ({
           loadProjectIntoLivePreview(localProject, null);
           return;
         }
+        if (loadLocalHtmlCssJsProject()) return;
         throw new Error(
           `সার্ভার থেকে JSON পাওয়া যায়নি (HTTP ${res.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`,
         );
@@ -2140,36 +2196,92 @@ export const CreateView: React.FC<CreateViewProps> = ({
           },
         });
       } else {
-        const zipBlob = await exportProjectBundleZip(activeProject);
-        const fileName = `${activeProject.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_code_bundle.zip`;
-        const url = URL.createObjectURL(zipBlob);
-        setExportProgress(100);
-        let savedPath: string | undefined;
-        if (isNativeAndroid()) {
-          const saved = await saveExportedFileToDevice({
-            blob: zipBlob,
-            fileName,
-            mimeType: 'application/zip',
+        // Code projects: render a real MP4 on the server (headless Chrome,
+        // frame-exact). If the server has no Chrome (Render free tier), fall
+        // back to the ZIP bundle with an honest notice — never a fake video.
+        let mp4Notice: string | null = null;
+        try {
+          setExportStage(isBn ? 'সার্ভারে MP4 বানানো হচ্ছে...' : 'Rendering MP4 on server...');
+          const mp4 = await exportCodeProjectMp4ViaServer(activeProject, {
+            title: `${activeProject.name}_${exportQuality}`,
+            onProgress: (p) => setExportProgress(Math.max(50, Math.min(98, p))),
+            isCancelled: () => exportCancelRef.current,
           });
-          savedPath = saved.displayPath;
+          if (exportCancelRef.current) return;
+          const mp4Url = URL.createObjectURL(mp4.blob);
+          let mp4SavedPath: string | undefined;
+          if (isNativeAndroid()) {
+            const saved = await saveExportedFileToDevice({
+              blob: mp4.blob,
+              fileName: mp4.fileName,
+              mimeType: 'video/mp4',
+            });
+            mp4SavedPath = saved.displayPath;
+          }
+          setExportProgress(100);
+          setExportResult({
+            url: mp4Url,
+            fileName: mp4.fileName,
+            blob: mp4.blob,
+            savedPath: mp4SavedPath,
+            notice:
+              mp4.audioKind === 'silence'
+                ? 'এই ভিডিওতে কোনো শব্দ নেই (ন্যারেশন/মিউজিক বন্ধ)।'
+                : undefined,
+            report: {
+              durationSec: mp4.durationSec,
+              width: mp4.width,
+              height: mp4.height,
+              fps: mp4.fps,
+              fileSizeBytes: mp4.blob.size,
+              mimeType: 'video/mp4',
+              verifiedPlayable: true,
+              hasAudio: mp4.audioKind !== 'silence',
+            },
+          });
+        } catch (mp4Err) {
+          if (exportCancelRef.current) return;
+          mp4Notice =
+            mp4Err instanceof Error
+              ? `সার্ভার MP4 বানাতে পারেনি (${mp4Err.message}) — ZIP দেওয়া হয়েছে।`
+              : 'সার্ভার MP4 বানাতে পারেনি — ZIP দেওয়া হয়েছে।';
+          logClientDiagnostic('warn', 'export.html_mp4_fallback', mp4Notice);
         }
-        const totalDur = activeBundle?.durationSec ?? 8;
-        setExportResult({
-          url,
-          fileName,
-          blob: zipBlob,
-          savedPath,
-          report: {
-            durationSec: totalDur,
-            width: activeBundle?.width ?? 1280,
-            height: activeBundle?.height ?? 720,
-            fps: activeProject.visual.fps,
-            fileSizeBytes: zipBlob.size,
-            mimeType: 'application/zip',
-            verifiedPlayable: true,
-            hasAudio: false,
-          },
-        });
+        if (exportCancelRef.current) return;
+        if (mp4Notice) {
+          // ZIP fallback (only reached when the server MP4 failed)
+          const zipBlob = await exportProjectBundleZip(activeProject);
+          const fileName = `${activeProject.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_code_bundle.zip`;
+          const url = URL.createObjectURL(zipBlob);
+          setExportProgress(100);
+          let savedPath: string | undefined;
+          if (isNativeAndroid()) {
+            const saved = await saveExportedFileToDevice({
+              blob: zipBlob,
+              fileName,
+              mimeType: 'application/zip',
+            });
+            savedPath = saved.displayPath;
+          }
+          const totalDur = activeBundle?.durationSec ?? 8;
+          setExportResult({
+            url,
+            fileName,
+            blob: zipBlob,
+            savedPath,
+            notice: mp4Notice,
+            report: {
+              durationSec: totalDur,
+              width: activeBundle?.width ?? 1280,
+              height: activeBundle?.height ?? 720,
+              fps: activeProject.visual.fps,
+              fileSizeBytes: zipBlob.size,
+              mimeType: 'application/zip',
+              verifiedPlayable: true,
+              hasAudio: false,
+            },
+          });
+        }
       }
     } catch (err) {
       setPreviewError(err instanceof Error ? err.message : 'Export failed.');
