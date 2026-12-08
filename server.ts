@@ -17,12 +17,21 @@ import {
   addEncryptedProviderKey,
   getConversation,
   getNarrationCredentialsState,
+  getPersistedStudioJob,
   listConversations,
+  listPersistedStudioJobsByDevice,
   loadStore,
+  reconcileInterruptedStudioJobs,
   rotateEncryptedSecretsToActiveKey,
   sanitizeProvidersForClient,
   saveStore,
+  upsertPersistedStudioJob,
 } from './server/storage.ts';
+import {
+  buildJobResultSummary,
+  hydrateJobResult,
+  toStudioJobListItem,
+} from './server/studioJobs.ts';
 import { decryptSecret, encryptSecret, redactSecretsFromText } from './server/cryptoVault.ts';
 import { startLicenseFirestoreSync } from './server/licenseFirestore.ts';
 import { startProviderFirestoreSync } from './server/providerFirestore.ts';
@@ -138,6 +147,23 @@ async function startServer() {
   // Hydrate published update records from Firestore (when configured) so
   // the active update manifest survives restarts on ephemeral filesystems.
   startAppReleaseFirestoreSync(loadStore, saveStore);
+
+  // Background Studio jobs left 'running' by a server restart can never
+  // finish (their detached turn promise died with the old process) — mark
+  // them failed honestly so the phone shows a retry, not a forever spinner.
+  try {
+    const interrupted = reconcileInterruptedStudioJobs();
+    if (interrupted > 0) {
+      console.log(
+        `[BornoMotion Studio Jobs] Marked ${interrupted} interrupted job(s) as failed after restart.`,
+      );
+    }
+  } catch (err) {
+    console.error(
+      '[BornoMotion Studio Jobs] Failed to reconcile interrupted jobs:',
+      err instanceof Error ? err.message : 'Unknown error',
+    );
+  }
 
   // Startup security check & zero-downtime key rotation
   const startupSec = getServerSecurityConfigStatus();
@@ -1673,18 +1699,51 @@ async function startServer() {
 
   app.get('/api/agent/studio-job/:requestId', (req, res) => {
     pruneOldStudioJobs();
-    const job = studioStreamJobs.get(String(req.params.requestId || ''));
-    if (!job) {
+    const requestId = String(req.params.requestId || '');
+    const job = studioStreamJobs.get(requestId);
+    if (job) {
+      return res.json({
+        ok: true,
+        requestId: job.requestId,
+        status: job.status,
+        stages: job.stages,
+        result: job.resultPayload,
+        error: job.errorPayload,
+      });
+    }
+    // In-memory record gone (15-min prune or server restart): fall back to
+    // the persisted job so the phone can still resume it after an app exit.
+    const persisted = getPersistedStudioJob(requestId);
+    if (!persisted) {
       return res.status(404).json({ ok: false, error: 'Studio job not found.' });
     }
+    const store = loadStore();
     res.json({
       ok: true,
-      requestId: job.requestId,
-      status: job.status,
-      stages: job.stages,
-      result: job.resultPayload,
-      error: job.errorPayload,
+      requestId: persisted.requestId,
+      status: persisted.status,
+      stages: persisted.stages,
+      result:
+        persisted.status === 'completed'
+          ? hydrateJobResult(store.projects, persisted)
+          : undefined,
+      error: persisted.error
+        ? { ok: false, error: persisted.error.message, hintBn: persisted.error.hintBn }
+        : undefined,
     });
+  });
+
+  // Background jobs: list recent jobs for one device so the phone can resume
+  // a job after exiting the app. The active requestId is also kept in
+  // localStorage, but this list is the fallback when it is missing (for
+  // example the user cancelled the stream, or the app was killed).
+  app.get('/api/agent/studio-jobs', (req, res) => {
+    const deviceId = String(req.query.deviceId || '').trim();
+    if (!deviceId) {
+      return res.status(400).json({ ok: false, error: 'deviceId is required.' });
+    }
+    const jobs = listPersistedStudioJobsByDevice(deviceId).map(toStudioJobListItem);
+    res.json({ ok: true, jobs });
   });
 
   app.post('/api/agent/studio-stream', async (req, res) => {
@@ -1693,7 +1752,7 @@ async function startServer() {
       requestId?: string;
       /** Studio chat memory: the conversation this turn belongs to. */
       conversationId?: string;
-      /** Device that owns the conversation (licence device id). */
+      /** Device that owns the conversation (licence device id); also used for background-job persistence (see server/studioJobs.ts). */
       deviceId?: string;
     };
     if (!body.message || !String(body.message).trim()) {
@@ -1706,6 +1765,37 @@ async function startServer() {
     const requestId =
       (typeof body.requestId === 'string' && body.requestId.trim()) ||
       `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const deviceId =
+      typeof body.deviceId === 'string' ? body.deviceId.trim().slice(0, 128) : '';
+    // Persisted job record, written on creation + terminal transitions only
+    // (never per stage — the store file is rewritten whole on every save).
+    // Best-effort: a failed write must never fail the turn itself.
+    const persistJob = (
+      status: 'running' | 'completed' | 'failed',
+      extra: {
+        startedAt?: number;
+        stages?: StudioStreamJobRecord['stages'];
+        result?: ReturnType<typeof buildJobResultSummary>;
+        error?: { message: string; hintBn?: string };
+      } = {},
+    ) => {
+      if (!deviceId) return;
+      try {
+        upsertPersistedStudioJob({
+          requestId,
+          deviceId,
+          message: String(body.message || '').slice(0, 500),
+          status,
+          startedAt: extra.startedAt ?? Date.now(),
+          updatedAt: Date.now(),
+          stages: extra.stages ?? [],
+          result: extra.result,
+          error: extra.error,
+        });
+      } catch {
+        // Best-effort persistence only; the in-memory job still works.
+      }
+    };
 
     res.status(200);
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -1769,6 +1859,9 @@ async function startServer() {
         };
         if (!job) studioStreamJobs.set(requestId, record);
         job = record;
+        // Background-job persistence: the phone resumes this job by
+        // requestId after an app exit, even though the stream is gone.
+        persistJob('running', { startedAt: record.startedAt });
 
         // Studio chat memory: resolve (or start) the device-scoped
         // conversation once per job, load its persisted history into the
@@ -1817,6 +1910,11 @@ async function startServer() {
               ...(result as unknown as Record<string, unknown>),
               conversationId: record.conversationId,
             };
+            persistJob('completed', {
+              startedAt: record.startedAt,
+              stages: record.stages,
+              result: buildJobResultSummary(result),
+            });
           } catch (err) {
             const diagnostics = extractAgentErrorDiagnostics(err, 'orchestrator');
             if (record.conversationId) {
@@ -1834,6 +1932,11 @@ async function startServer() {
               hintBn: diagnostics.hintBn,
               diagnostics,
             };
+            persistJob('failed', {
+              startedAt: record.startedAt,
+              stages: record.stages,
+              error: { message: diagnostics.message, hintBn: diagnostics.hintBn },
+            });
             recordDiagnosticLog({
               level: 'error',
               category: 'agent.studio_stream',

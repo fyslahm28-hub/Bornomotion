@@ -33,6 +33,11 @@ import {
 import { mirrorLicensesToFirestore } from './licenseFirestore.ts';
 import { mirrorProvidersToFirestore } from './providerFirestore.ts';
 import { mirrorAppReleasesToFirestore } from './appReleaseFirestore.ts';
+import {
+  pruneStudioJobList,
+  reconcileInterruptedJobs,
+  type PersistedStudioJob,
+} from './studioJobs.ts';
 
 export interface StoredKeySecret {
   id: string;
@@ -50,6 +55,12 @@ export interface StoredData {
   projects: BornoProject[];
   /** Unified Conversational Agent history — persisted per conversation. */
   conversations: ConversationState[];
+  /** Background Studio jobs (plan/project generation) — persisted per device
+   * so the phone can resume a job after exiting the app. Same durability as
+   * projects: the store file lives on Render's ephemeral disk, so a server
+   * restart/redeploy wipes them; jobs left 'running' are reconciled to
+   * 'failed' at boot (see reconcileInterruptedStudioJobs). */
+  studioJobs: PersistedStudioJob[];
   providers: ProviderConfig[];
   encryptedProviderKeys: Record<string, StoredKeySecret[]>;
   narrationSecrets: {
@@ -115,6 +126,7 @@ function createInitialStore(): StoredData {
     ownerAuditLogs: [],
     appReleases: [],
     conversations: [],
+    studioJobs: [],
   };
 }
 
@@ -162,6 +174,7 @@ export function loadStore(): StoredData {
       if (!Array.isArray(parsed.ownerAuditLogs)) parsed.ownerAuditLogs = [];
       if (!Array.isArray(parsed.appReleases)) parsed.appReleases = [];
       if (!Array.isArray(parsed.conversations)) parsed.conversations = [];
+      if (!Array.isArray(parsed.studioJobs)) parsed.studioJobs = [];
       if (!parsed.ownerBootstrap) {
         parsed.ownerBootstrap = {
           completed: false,
@@ -586,6 +599,42 @@ export function listConversations(deviceId?: string): ConversationSummary[] {
 
 export function getConversation(id: string): ConversationState | undefined {
   return loadStore().conversations.find((c) => c.id === id);
+}
+
+/**
+ * Background Studio jobs — persistence for the phone's resume flow.
+ * Writes are best-effort from the caller's side (a failed write must never
+ * fail the turn itself); every upsert prunes the list so the store file
+ * cannot grow without bound.
+ */
+export function getPersistedStudioJob(requestId: string): PersistedStudioJob | undefined {
+  return loadStore().studioJobs.find((j) => j.requestId === requestId);
+}
+
+export function upsertPersistedStudioJob(job: PersistedStudioJob): void {
+  const store = loadStore();
+  const idx = store.studioJobs.findIndex((j) => j.requestId === job.requestId);
+  if (idx >= 0) store.studioJobs[idx] = job;
+  else store.studioJobs.push(job);
+  store.studioJobs = pruneStudioJobList(store.studioJobs);
+  saveStore(store);
+}
+
+export function listPersistedStudioJobsByDevice(deviceId: string): PersistedStudioJob[] {
+  return pruneStudioJobList(loadStore().studioJobs)
+    .filter((j) => j.deviceId === deviceId)
+    .slice(0, 10);
+}
+
+/** Boot reconciliation: jobs left 'running' by a restart can never finish. */
+export function reconcileInterruptedStudioJobs(): number {
+  const store = loadStore();
+  const { jobs, changed } = reconcileInterruptedJobs(store.studioJobs);
+  if (changed > 0) {
+    store.studioJobs = jobs;
+    saveStore(store);
+  }
+  return changed;
 }
 
 export function upsertConversation(conv: ConversationState): void {
