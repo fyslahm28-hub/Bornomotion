@@ -110,7 +110,8 @@ export function beatSync<S extends { durationSec?: number; sfx?: Array<{ at?: nu
     const raw = s.durationSec || 4;
     const dur = i === scenes.length - 1 ? Math.max(2, +(total - acc).toFixed(3)) : Math.max(2, +snapToBeat(raw, bpm, 1).toFixed(3));
     acc += dur;
-    const sfx = (s.sfx || []).map((x) => ({ ...x, at: +Math.min(dur - 0.1, Math.max(0, snapToBeat(x.at ?? 0, bpm, 2))).toFixed(3) }));
+    // SFX are NOT snapped to the music grid any more: planSfx() locks them to the spoken words afterwards.
+    const sfx = (s.sfx || []).map((x) => ({ ...x, at: +Math.min(dur - 0.1, Math.max(0, x.at ?? 0)).toFixed(3) }));
     return { ...s, durationSec: dur, sfx } as S;
   });
   return out;

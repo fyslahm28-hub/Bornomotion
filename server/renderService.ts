@@ -25,6 +25,7 @@ import {
   captionAnchorY,
   captionDuplicatesOnScreen,
   captionMood,
+  captionPages,
   cleanCaptionText,
   resolveCaptionStyles,
 } from '../src/utils/captionEngine.ts';
@@ -887,19 +888,23 @@ function generateProjectAssScript(
     if (captionOn) {
       const capSource = scene.subtitleText || scene.narration || '';
       if (!captionDuplicatesOnScreen(scene.onScreenText, cleanCaptionText(capSource))) {
-        const capLine = buildCaptionAssDialogue({
-          start: tStart,
-          end: tEnd,
-          style: captionStyles[idx],
-          text: capSource,
-          durSec: dur,
-          width,
-          height,
-          marginV: captionMarginV,
-          anchorY: (scene as { captionY?: number }).captionY ? captionAnchorY(scene as { captionY?: number }) : undefined,
-          mood: captionMood(scene.narration || scene.subtitleText),
-        });
-        if (capLine) lines.push(capLine);
+        // one dialogue per spoken phrase (caption page), timed to the speech — not the whole sentence at once
+        for (const pg of captionPages(capSource, dur, { maxWords: 5 })) {
+          const capLine = buildCaptionAssDialogue({
+            start: formatAssTime(startSec + pg.start),
+            end: formatAssTime(startSec + pg.end),
+            style: captionStyles[idx],
+            text: pg.text,
+            durSec: Math.max(0.3, pg.end - pg.start),
+            width,
+            height,
+            marginV: captionMarginV,
+            anchorY: (scene as { captionY?: number }).captionY ? captionAnchorY(scene as { captionY?: number }) : undefined,
+            mood: captionMood(scene.narration || scene.subtitleText),
+            timings: pg.words.map((w, j) => ({ word: w, start: pg.slots[j].start, end: pg.slots[j + 1] ? pg.slots[j + 1].start : pg.slots[j].end })),
+          });
+          if (capLine) lines.push(capLine);
+        }
       }
     }
   });
