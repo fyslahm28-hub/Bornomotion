@@ -81,6 +81,64 @@ function getSpeechLocaleForLang(lang: UILanguage): string {
   return 'en-US';
 }
 
+// Background Studio jobs (Foysal, 2026-12-08): when the app is exited
+// mid-turn, the server keeps working and persists the job per device. The
+// phone remembers the active requestId here so it can resume the job on
+// return; the device job list (GET /api/agent/studio-jobs) is the fallback
+// when this marker is gone (cancelled stream, killed app).
+const ACTIVE_STUDIO_JOB_KEY = 'bornomotion-studio-active-job';
+const DELIVERED_STUDIO_JOBS_KEY = 'bornomotion-studio-delivered-jobs';
+const STUDIO_JOB_RESUME_POLL_MS = 3000;
+const STUDIO_JOB_RESUME_MAX_POLLS = 200; // ~10 minutes, then it waits for the next visit
+
+interface ActiveStudioJob {
+  requestId: string;
+  message: string;
+  startedAt: number;
+}
+
+interface StudioJobListItem {
+  requestId: string;
+  message: string;
+  status: 'running' | 'completed' | 'failed';
+}
+
+function readActiveStudioJob(): ActiveStudioJob | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_STUDIO_JOB_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveStudioJob>;
+    if (typeof parsed.requestId !== 'string' || typeof parsed.message !== 'string') return null;
+    return {
+      requestId: parsed.requestId,
+      message: parsed.message,
+      startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readDeliveredStudioJobIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELIVERED_STUDIO_JOBS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function markStudioJobDelivered(requestId: string): void {
+  try {
+    const ids = [...readDeliveredStudioJobIds(), requestId].slice(-20);
+    localStorage.setItem(DELIVERED_STUDIO_JOBS_KEY, JSON.stringify(ids));
+  } catch {
+    // Best-effort only.
+  }
+}
+
 function makeWelcomeMessage(lang: UILanguage): StudioChatMessage {
   return {
     id: 'msg-welcome',
@@ -196,6 +254,15 @@ export const CreateView: React.FC<CreateViewProps> = ({
   // Unified Agent voice turn in flight (record-then-send via /api/agent/chat).
   const [voiceBusy, setVoiceBusy] = useState(false);
   const activeAbortRef = useRef<AbortController | null>(null);
+  // Background-job resume guards: at most one resume run at a time, and the
+  // mount resume runs once per mount (a remount re-checks — the delivered
+  // set above is what prevents re-delivering a finished job).
+  const resumeInFlightRef = useRef(false);
+  const resumeAttemptedRef = useRef(false);
+  const activeProjectRef = useRef<BornoProject | null>(null);
+  useEffect(() => {
+    activeProjectRef.current = activeProject;
+  }, [activeProject]);
 
   // Video & Studio Parameters (default Auto, expandable below)
   const [duration, setDuration] = useState<DurationPreset>('Auto');
@@ -613,6 +680,21 @@ export const CreateView: React.FC<CreateViewProps> = ({
       effectiveIntent === 'create' || effectiveIntent === 'edit';
 
     const requestId = `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const { deviceId } = getOrCreateDeviceInfo();
+    // Background-job resume: if the app is exited mid-turn, the phone finds
+    // this job again on return (the server persists it per device). Cleared
+    // in `finally` below once the turn settles in this chat — unless the
+    // stream dropped while the job may still be running (see
+    // keepActiveJobForResume), in which case the marker stays for resume.
+    try {
+      localStorage.setItem(
+        ACTIVE_STUDIO_JOB_KEY,
+        JSON.stringify({ requestId, message: rawPrompt, startedAt: Date.now() }),
+      );
+    } catch {
+      // Private mode etc. — resume falls back to the device job list.
+    }
+    let keepActiveJobForResume = false;
 
     const userMsg: StudioChatMessage = {
       id: `msg-u-${Date.now().toString(36)}`,
@@ -830,6 +912,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
           rememberStudioConversationId(data.conversationId);
           void refreshStudioConversations();
         }
+        // Shown in this chat — the mount resume must not show it again.
+        markStudioJobDelivered(requestId);
         return;
       }
 
@@ -871,6 +955,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
           const errMsg = String(ev.error || 'Agent execution failed.');
           const diag = (ev.diagnostics as AgentErrorDiagnostics | undefined) || null;
           applyTerminalFailure(errMsg, diag);
+          // Shown in this chat — the mount resume must not show it again.
+          markStudioJobDelivered(requestId);
           return;
         }
 
@@ -955,6 +1041,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
           if (aiVoiceReplyEnabled && replyText) {
             speakTextForMessage(assistantId, replyText);
           }
+          // Shown in this chat — the mount resume must not show it again.
+          markStudioJobDelivered(requestId);
         }
       };
 
@@ -1026,6 +1114,9 @@ export const CreateView: React.FC<CreateViewProps> = ({
       }
 
       if (!streamSettled) {
+        // The job may still be running on the server — keep the active-job
+        // marker so the phone resumes it on return instead of losing it.
+        keepActiveJobForResume = true;
         throw new Error(
           isBn
             ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
@@ -1057,6 +1148,13 @@ export const CreateView: React.FC<CreateViewProps> = ({
     } finally {
       streamInFlightRef.current = false;
       setChatStreaming(false);
+      if (!keepActiveJobForResume) {
+        try {
+          localStorage.removeItem(ACTIVE_STUDIO_JOB_KEY);
+        } catch {
+          // Best-effort only.
+        }
+      }
       if (activeAbortRef.current === controller) {
         activeAbortRef.current = null;
       }
@@ -1074,6 +1172,226 @@ export const CreateView: React.FC<CreateViewProps> = ({
     // Fresh chat: forget the open conversation so the next turn starts a new one.
     rememberStudioConversationId(null);
   };
+
+  // Background-job resume (Foysal, 2026-12-08): when the app is exited
+  // mid-turn, the server keeps working and persists the job per device.
+  // On return (mount, or the app coming back to the foreground) the phone
+  // picks the job up again: a running job is shown with live stages and
+  // polled until it settles; a finished job this phone has not seen yet is
+  // delivered into the chat (reply / plan / project in Live Preview) exactly
+  // once. Best-effort — a failure here must never break the chat.
+  // Honest limit: MP4 export is NOT covered — it records in real time on
+  // the device and stops when the app exits. Only plan/project generation
+  // (the server turn) can run in the background.
+  const resumeInterruptedStudioJobs = useCallback(async () => {
+    if (resumeInFlightRef.current) return;
+    resumeInFlightRef.current = true;
+    try {
+      const { deviceId } = getOrCreateDeviceInfo();
+      const delivered = readDeliveredStudioJobIds();
+      const active = readActiveStudioJob();
+
+      let jobs: StudioJobListItem[] = [];
+      try {
+        const listRes = await fetch(
+          resolveApiUrl(`/api/agent/studio-jobs?deviceId=${encodeURIComponent(deviceId)}`),
+        );
+        if (listRes.ok) {
+          const listData = await listRes.json().catch(() => null);
+          if (Array.isArray(listData?.jobs)) jobs = listData.jobs as StudioJobListItem[];
+        }
+      } catch {
+        // Offline — nothing to resume right now.
+      }
+
+      // Priority: the exact job this phone left running, else the newest
+      // running job, else the newest finished job not yet delivered here.
+      let target: StudioJobListItem | null = null;
+      if (active) {
+        const activeJob = jobs.find((j) => j.requestId === active.requestId);
+        if (activeJob && activeJob.status === 'running') target = activeJob;
+      }
+      if (!target) target = jobs.find((j) => j.status === 'running') ?? null;
+      if (!target) {
+        target =
+          jobs.find((j) => j.status === 'completed' && !delivered.has(j.requestId)) ?? null;
+      }
+      if (!target) {
+        target = jobs.find((j) => j.status === 'failed' && !delivered.has(j.requestId)) ?? null;
+      }
+      if (!target) return;
+
+      const targetRequestId = target.requestId;
+      const targetMessage = target.message;
+      const assistantId = `msg-a-resume-${targetRequestId}`;
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === assistantId)) return prev;
+        return [
+          ...prev,
+          {
+            id: `msg-u-resume-${targetRequestId}`,
+            role: 'user',
+            text: targetMessage,
+            timestamp: new Date().toISOString(),
+          },
+          {
+            id: assistantId,
+            role: 'assistant',
+            timestamp: new Date().toISOString(),
+            text:
+              target.status === 'running'
+                ? isBn
+                  ? 'আগের কাজটি এখনো চলছে...'
+                  : 'Your earlier request is still running...'
+                : isBn
+                  ? 'আগের কাজের ফলাফল আনা হচ্ছে...'
+                  : 'Fetching the result of your earlier request...',
+            stages: [],
+          },
+        ];
+      });
+
+      const finishResume = () => {
+        markStudioJobDelivered(targetRequestId);
+        try {
+          localStorage.removeItem(ACTIVE_STUDIO_JOB_KEY);
+        } catch {
+          // Best-effort only.
+        }
+      };
+
+      const deliverResult = (result: Record<string, unknown>) => {
+        const intent = (result.intent as StudioChatMessage['intent']) || 'chat';
+        if (result.project) {
+          // Load as-is: the project already carries the settings it was
+          // created with — do not overwrite them with today's defaults.
+          loadProjectIntoLivePreview(result.project as BornoProject, null);
+        } else {
+          setGenerationState(activeProjectRef.current ? 'ready' : 'idle');
+        }
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text: String(result.reply || ''),
+                  intent,
+                  suggestedVideoPrompt:
+                    typeof result.suggestedVideoPrompt === 'string'
+                      ? result.suggestedVideoPrompt
+                      : undefined,
+                  plan: (result.plan as AgentTaskPlan | undefined) || undefined,
+                  planAccepted: result.project ? true : m.planAccepted,
+                  diffSummary:
+                    typeof result.diffSummary === 'string' ? result.diffSummary : undefined,
+                  stages:
+                    intent === 'chat'
+                      ? undefined
+                      : (m.stages || []).map((s) => ({ ...s, status: 'done' as const })),
+                }
+              : m,
+          ),
+        );
+        finishResume();
+      };
+
+      const deliverFailure = (message: string) => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text: message,
+                  error: message,
+                  stages: (m.stages || []).map((s) => ({ ...s, status: 'done' as const })),
+                }
+              : m,
+          ),
+        );
+        finishResume();
+      };
+
+      for (let attempt = 0; attempt <= STUDIO_JOB_RESUME_MAX_POLLS; attempt++) {
+        let data: {
+          status?: string;
+          stages?: StudioStageStatusItem[];
+          result?: Record<string, unknown>;
+          error?: { error?: string; hintBn?: string };
+        } | null = null;
+        try {
+          const jobRes = await fetch(
+            resolveApiUrl(`/api/agent/studio-job/${encodeURIComponent(targetRequestId)}`),
+          );
+          if (jobRes.ok) {
+            data = await jobRes.json().catch(() => null);
+          } else if (jobRes.status === 404) {
+            break;
+          }
+        } catch {
+          // Network blip while polling — retry.
+        }
+        if (data) {
+          if (Array.isArray(data.stages)) {
+            const stages = data.stages;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, stages } : m)),
+            );
+            if (data.status === 'running') setActiveStages(stages);
+          }
+          if (data.status === 'completed' && data.result) {
+            deliverResult(data.result);
+            return;
+          }
+          if (data.status === 'failed') {
+            deliverFailure(
+              String(
+                data.error?.hintBn ||
+                  data.error?.error ||
+                  (isBn ? 'আগের কাজটি শেষ করা যায়নি।' : 'The earlier request could not be completed.'),
+              ),
+            );
+            return;
+          }
+        }
+        if (attempt === STUDIO_JOB_RESUME_MAX_POLLS) break;
+        await new Promise((r) => setTimeout(r, STUDIO_JOB_RESUME_POLL_MS));
+      }
+      // Still running after ~10 minutes of polling: leave an honest note —
+      // the job keeps running on the server and will be picked up on the
+      // next visit. Do not mark it delivered.
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                text: isBn
+                  ? 'কাজটি এখনো চলছে — একটু পরে আবার খুললে ফলাফল এখানেই দেখতে পাবেন।'
+                  : 'Still working — check back in a bit and the result will be here.',
+              }
+            : m,
+        ),
+      );
+    } catch {
+      // Resume is best-effort; never break the chat.
+    } finally {
+      resumeInFlightRef.current = false;
+    }
+  }, [loadProjectIntoLivePreview, lang]);
+
+  // Resume once on mount, and again whenever the app comes back to the
+  // foreground (the stream may have died while backgrounded).
+  useEffect(() => {
+    if (resumeAttemptedRef.current) return;
+    resumeAttemptedRef.current = true;
+    void resumeInterruptedStudioJobs();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void resumeInterruptedStudioJobs();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [resumeInterruptedStudioJobs]);
 
   const handleConfirmPlan = async (msgId: string, plan: AgentTaskPlan) => {
     // The confirm button stays live until the POST returns — a double-click
