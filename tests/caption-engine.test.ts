@@ -5,6 +5,7 @@ import {
   buildCaptionAssDialogue,
   captionDuplicatesOnScreen,
   captionMood,
+  captionWords,
   resolveCaptionStyles,
   wordTimings,
 } from '../src/utils/captionEngine.ts';
@@ -69,6 +70,55 @@ test('captionDuplicatesOnScreen mirrors the old inline rule', () => {
   assert.equal(captionDuplicatesOnScreen('জায়নামাজে দাঁড়িয়ে নাম নিলাম', 'জায়নামাজে দাঁড়িয়ে নাম নিলাম'), true);
   assert.equal(captionDuplicatesOnScreen('শান্তি', 'আজ আকাশ খুব সুন্দর'), false);
   assert.equal(captionDuplicatesOnScreen('', 'কিছু একটা'), false);
+});
+
+test('captionWords keeps Bengali words whole (matras are combining marks, not punctuation)', () => {
+  // Regression: the old /[^\p{L}\p{N}\s]/ tokenizer stripped matras and
+  // shattered "খুশির লাফ" into ["খ","শ","র","ল","ফ"].
+  assert.deepEqual(captionWords('খুশির লাফ'), ['খুশির', 'লাফ']);
+  assert.deepEqual(captionWords('মিনি দুধের বাটি দেখে খুশিতে লাফ দিল।'), [
+    'মিনি', 'দুধের', 'বাটি', 'দেখে', 'খুশিতে', 'লাফ', 'দিল',
+  ]);
+  // Latin behaviour unchanged.
+  assert.deepEqual(captionWords('Hello, World! 123'), ['hello', 'world', '123']);
+});
+
+test('captionDuplicatesOnScreen: one shared Bengali word is not a duplicate', () => {
+  // Only "লাফ" is shared between the title and the caption — 1/2 title
+  // words, well under the 0.8 threshold. The old tokenizer reported 5/5.
+  assert.equal(
+    captionDuplicatesOnScreen('খুশির লাফ', 'মিনি দুধের বাটি দেখে খুশিতে লাফ দিল।'),
+    false,
+  );
+});
+
+test('captionDuplicatesOnScreen: a genuinely duplicated Bengali title still hides the caption', () => {
+  assert.equal(
+    captionDuplicatesOnScreen('মিনি দুধের বাটি', 'মিনি দুধের বাটি দেখে খুশিতে লাফ দিল।'),
+    true,
+  );
+});
+
+test('captionDuplicatesOnScreen: cat-story v2 JSON — no scene hides its subtitle', () => {
+  // Foysal's exported v2 cat story (5 scenes, onScreenText + subtitleText
+  // per scene), embedded inline so the test is self-contained — the earlier
+  // version read the JSON from an absolute path that only exists on the
+  // author's machine and failed CI with ENOENT.
+  const scenes: Array<{ id: string; onScreenText: string; subtitleText: string }> = [
+    { id: 'scene-1', onScreenText: 'ঘুম ভাঙল', subtitleText: 'সকালে ছোট্ট বিড়াল মিনি ঘুম থেকে উঠল।' },
+    { id: 'scene-2', onScreenText: 'খুশির লাফ', subtitleText: 'মিনি দুধের বাটি দেখে খুশিতে লাফ দিল।' },
+    { id: 'scene-3', onScreenText: 'বাগানে দৌড়', subtitleText: 'তারপর মিনি বাগানে প্রজাপতির পেছনে দৌড়াল।' },
+    { id: 'scene-4', onScreenText: 'বন্ধুত্ব', subtitleText: 'প্রজাপতি মিনির বন্ধু হয়ে গেল।' },
+    { id: 'scene-5', onScreenText: 'মিষ্টি ঘুম', subtitleText: 'দিন শেষে মিনি খুশি মনে ঘুমাতে গেল।' },
+  ];
+  assert.equal(scenes.length, 5);
+  for (const scene of scenes) {
+    assert.equal(
+      captionDuplicatesOnScreen(scene.onScreenText, scene.subtitleText),
+      false,
+      `${scene.id}: "${scene.onScreenText}" must not hide "${scene.subtitleText}"`,
+    );
+  }
 });
 
 test('buildCaptionAssDialogue: every style yields a valid Dialogue line', () => {

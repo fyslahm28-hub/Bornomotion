@@ -205,17 +205,21 @@ export function captionAnchorY(scene: CaptionSceneLike | undefined | null, fallb
 
 // ───────────────────────── duplicate guard ─────────────────────────
 
-const words = (t: string) =>
+// \p{M} (combining marks) must be kept: Bengali vowel signs / matras
+// (ি, ু, ো, ্, …) are marks, not letters — stripping them shatters every
+// Bengali word into single consonants and the ≥80% overlap test below
+// then wrongly hides captions that share only one real word with the title.
+export const captionWords = (t: string) =>
   t
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter(Boolean);
 
 /** True when the big on-screen text and the caption would show (almost) the same words. */
 export function captionDuplicatesOnScreen(onScreenText: string | undefined, caption: string): boolean {
-  const onWords = words(onScreenText || '');
-  const capWords = words(caption || '');
+  const onWords = captionWords(onScreenText || '');
+  const capWords = captionWords(caption || '');
   if (!onWords.length || !capWords.length) return false;
   const on = new Set(onWords);
   const cap = new Set(capWords);
