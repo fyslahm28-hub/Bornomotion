@@ -15,16 +15,24 @@
  * ffmpeg on the server. It uses `puppeteer-core` (no browser is downloaded
  * at install time) and resolves Chrome in this order:
  *   1. PUPPETEER_EXECUTABLE_PATH / CHROME_PATH env var (when set + exists)
- *   2. (no other source) — otherwise the render fails with a clear
- *      Bengali error instead of crashing the server.
- * On Render's free tier the native Node image does NOT ship Chrome or its
- * shared libraries, so this render will fail there until Chrome is
- * provided (Docker service with Chrome installed, or a render worker with
- * Chrome). The client falls back to the ZIP bundle in that case — see
- * EditorWorkspace/CreateView export handlers. Do NOT claim this works on
- * Render free until a real deploy proves it.
+ *   2. PUPPETEER_CACHE_DIR, when set — the @puppeteer/browsers cache;
+ *      authoritative: the defaults below are NOT consulted then.
+ *   3. ~/.cache/puppeteer (the puppeteer library's default cache)
+ *   4. <cwd>/.cache/puppeteer — where this repo's render.yaml installs
+ *      Chrome on Render (see the buildCommand), so the build and the
+ *      resolver agree without depending on the build user's $HOME.
+ * Each cache root is scanned for the newest chrome/<platform>-<buildId>/
+ * folder; both chrome-linux64/chrome and chrome-linux/chrome are accepted.
+ * If nothing is found the render fails with a clear Bengali error instead
+ * of crashing the server. On Render's free tier the native Node image
+ * does NOT ship Chrome, so render.yaml installs it at build time — but
+ * a 512 MB box running a 1080x1920 360-frame screenshot + ffmpeg pipe may
+ * still OOM or be very slow. Do NOT claim this works on Render free
+ * until a real deploy proves it. The client falls back to the ZIP bundle
+ * in that case — see EditorWorkspace/CreateView export handlers.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { BornoProject, ProjectFile } from '../src/types/bornomotion.ts';
@@ -94,10 +102,81 @@ export function writeHtmlProjectFiles(files: ProjectFile[], dir: string): string
   return written;
 }
 
-async function resolveChromeExecutablePath(): Promise<string> {
+/**
+ * Finds an installed Chrome binary inside an @puppeteer/browsers cache
+ * root (the folder that holds `chrome/<platform>-<buildId>/`). Picks the
+ * newest buildId that actually has a binary, so a stale install never
+ * shadows a newer one. Accepts both `chrome-linux64/chrome` (current
+ * Chrome-for-Testing layout) and `chrome-linux/chrome` (older layout).
+ * Returns null when the cache holds no usable binary. Pure + testable:
+ * pass a temp fake cache dir in tests — never downloads a browser.
+ */
+export function findChromeInPuppeteerCache(cacheRoot: string): string | null {
+  const chromeDir = path.join(cacheRoot, 'chrome');
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(chromeDir, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const candidates = entries
+    .filter((e) => e.isDirectory())
+    .map((e) => {
+      const versionMatch = e.name.match(/(\d+(?:\.\d+)+)$/);
+      const version = versionMatch
+        ? versionMatch[1].split('.').map((n) => Number(n))
+        : [0];
+      let mtime = 0;
+      try {
+        mtime = fs.statSync(path.join(chromeDir, e.name)).mtimeMs;
+      } catch {
+        /* ignore — version order decides */
+      }
+      return { name: e.name, version, mtime };
+    })
+    .sort((a, b) => {
+      const len = Math.max(a.version.length, b.version.length);
+      for (let i = 0; i < len; i++) {
+        const diff = (b.version[i] ?? 0) - (a.version[i] ?? 0);
+        if (diff !== 0) return diff;
+      }
+      return b.mtime - a.mtime;
+    });
+  for (const c of candidates) {
+    for (const sub of ['chrome-linux64', 'chrome-linux']) {
+      const binary = path.join(chromeDir, c.name, sub, 'chrome');
+      if (fs.existsSync(binary)) return binary;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the Chrome binary for the frame renderer:
+ *   1. PUPPETEER_EXECUTABLE_PATH / CHROME_PATH env var (when set + exists)
+ *   2. PUPPETEER_CACHE_DIR when set — authoritative, the defaults below
+ *      are not consulted then (so a test or an operator can pin the cache)
+ *   3. ~/.cache/puppeteer, then <cwd>/.cache/puppeteer (where this repo's
+ *      render.yaml build installs Chrome on Render)
+ * Throws the same clear Bengali error as before when nothing is found.
+ */
+export async function resolveChromeExecutablePath(): Promise<string> {
   const envPath =
     process.env.PUPPETEER_EXECUTABLE_PATH || process.env.CHROME_PATH || '';
   if (envPath && fs.existsSync(envPath)) return envPath;
+  const cacheEnv = process.env.PUPPETEER_CACHE_DIR || '';
+  if (cacheEnv) {
+    const found = findChromeInPuppeteerCache(cacheEnv);
+    if (found) return found;
+  } else {
+    for (const root of [
+      path.join(os.homedir(), '.cache', 'puppeteer'),
+      path.join(process.cwd(), '.cache', 'puppeteer'),
+    ]) {
+      const found = findChromeInPuppeteerCache(root);
+      if (found) return found;
+    }
+  }
   throw new Error(
     'HTML ভিডিও রেন্ডার করতে Chrome দরকার — এই সার্ভারে Chrome পাওয়া যায়নি। ' +
       'সার্ভারে CHROME_PATH সেট করুন (Chrome/Chromium বাইনারির পথ)।',
