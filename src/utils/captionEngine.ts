@@ -13,6 +13,9 @@
 // Pure TypeScript. No DOM, no Node APIs, no side effects — safe on both sides.
 // ---------------------------------------------------------------------------
 import { normalizeCaptionStyleId, type CaptionStyleCatalogId } from './bornoCatalog.ts';
+import { wordTimeline, captionPages, activePage, type CaptionPage } from './speechTiming.ts';
+export { captionPages, activePage };
+export type { CaptionPage };
 
 export type CaptionStyleId = CaptionStyleCatalogId;
 export type CaptionMood = 'energetic' | 'calm' | 'neutral';
@@ -92,23 +95,13 @@ export function wordTimings(
   const words = (Array.isArray(input) ? input : String(input || '').split(/\s+/)).filter(Boolean);
   if (!words.length) return [];
   const dur = Math.max(0.4, Number(durSec) || 0.4);
-  const lead = Math.min(opts.lead ?? 0.15, dur * 0.2);
-  const tail = Math.min(opts.tail ?? 0.28, dur * 0.18);
-  const span = Math.max(0.2, dur - lead - tail);
-
-  const weights = words.map((w) => {
-    const core = w.replace(TRAILING_PUNCT, '') || w;
-    const pause = STRONG_PAUSE.test(w) ? 3 : SOFT_PAUSE.test(w) ? 1.5 : 0;
-    return Math.max(1, graphemeLength(core)) + pause;
-  });
-  const total = weights.reduce((a, b) => a + b, 0);
-
-  let t = lead;
+  // Syllable-weighted natural speaking pace + pauses at , । ! ? (see speechTiming.ts) — NOT stretched over silence.
+  const slots = wordTimeline(words, dur, { tail: opts.tail ?? 0.28 });
+  // highlight stays on a word through the pause that follows it (contiguous, no flicker)
   return words.map((word, i) => {
-    const d = (span * weights[i]) / total;
-    const out = { word, start: t, end: t + d };
-    t += d;
-    return out;
+    const start = slots[i].start;
+    const end = i + 1 < words.length ? slots[i + 1].start : Math.max(slots[i].end, start + 0.05);
+    return { word, start, end: Math.max(end, start + 0.02) };
   });
 }
 
@@ -291,6 +284,8 @@ export interface CaptionAssArgs {
   anchorY?: number;
   mood?: CaptionMood;
   layer?: number;
+  /** explicit per-word timings relative to the dialogue start (used for caption pages) */
+  timings?: WordTiming[];
 }
 
 /** One ready-to-append `Dialogue:` line for the chosen caption style, or null if empty. */
@@ -299,7 +294,7 @@ export function buildCaptionAssDialogue(a: CaptionAssArgs): string | null {
   if (!clean) return null;
   const layer = a.layer ?? 5;
   const styleName = assStyleNameFor(a.style);
-  const timings = wordTimings(clean, a.durSec);
+  const timings = a.timings && a.timings.length ? a.timings : wordTimings(clean, a.durSec);
   const cx = Math.round(a.width / 2);
   const mood = a.mood ?? 'neutral';
   const hasAnchor = typeof a.anchorY === 'number';
