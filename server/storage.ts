@@ -7,6 +7,7 @@ import type {
   AppSettings,
   BornoProject,
   ConversationState,
+  ConversationSummary,
   LicenseActivityLog,
   LicenseRecord,
   LicenseRenewalRequest,
@@ -536,14 +537,76 @@ export function rotateEncryptedSecretsToActiveKey(): {
  * Unified Conversational Agent — conversation persistence.
  * Additive helpers: conversations live alongside projects in the same store.
  */
+
+/** Max conversations kept per device, and max messages kept per conversation. */
+export const MAX_CONVERSATIONS_PER_DEVICE = 20;
+export const MAX_MESSAGES_PER_CONVERSATION = 100;
+
+/**
+ * A conversation is visible to a device when it belongs to that device, or
+ * when it predates device scoping (no deviceId — e.g. voice turns), which
+ * stay visible to any device that knows their id.
+ */
+export function isConversationVisibleToDevice(
+  conv: ConversationState,
+  deviceId?: string,
+): boolean {
+  if (!conv.deviceId) return true;
+  return Boolean(deviceId) && conv.deviceId === deviceId;
+}
+
+export function toConversationSummary(conv: ConversationState): ConversationSummary {
+  const firstUser = conv.messages.find((m) => m.role === 'user');
+  const last = conv.messages[conv.messages.length - 1];
+  return {
+    id: conv.id,
+    title:
+      conv.title ||
+      firstUser?.content.slice(0, 40).trim() ||
+      'নতুন কথোপকথন',
+    createdAt: conv.createdAt,
+    updatedAt: conv.updatedAt,
+    messageCount: conv.messages.length,
+    lastSnippet: last ? last.content.slice(0, 80) : '',
+    activeProjectId: conv.activeProjectId,
+  };
+}
+
+/** Newest-first summaries visible to a device, capped for the list UI. */
+export function listConversations(deviceId?: string): ConversationSummary[] {
+  return loadStore()
+    .conversations.map((c, i) => ({ c, i }))
+    .filter(({ c }) => isConversationVisibleToDevice(c, deviceId))
+    // updatedAt ties (same millisecond) break toward later insertion, so
+    // the newest conversation is never the one pruned or listed last.
+    .sort((a, b) => b.c.updatedAt.localeCompare(a.c.updatedAt) || b.i - a.i)
+    .slice(0, MAX_CONVERSATIONS_PER_DEVICE)
+    .map(({ c }) => toConversationSummary(c));
+}
+
 export function getConversation(id: string): ConversationState | undefined {
   return loadStore().conversations.find((c) => c.id === id);
 }
 
 export function upsertConversation(conv: ConversationState): void {
+  // Bound store growth: keep only the newest messages per conversation…
+  conv.messages = conv.messages.slice(-MAX_MESSAGES_PER_CONVERSATION);
   const store = loadStore();
   const idx = store.conversations.findIndex((c) => c.id === conv.id);
   if (idx >= 0) store.conversations[idx] = conv;
   else store.conversations.push(conv);
+  // …and only the newest conversations per device (unscoped legacy ones exempt).
+  if (conv.deviceId) {
+    const owned = store.conversations
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => c.deviceId === conv.deviceId)
+      .sort((a, b) => b.c.updatedAt.localeCompare(a.c.updatedAt) || b.i - a.i);
+    const keep = new Set(
+      owned.slice(0, MAX_CONVERSATIONS_PER_DEVICE).map(({ c }) => c.id),
+    );
+    store.conversations = store.conversations.filter(
+      (c) => c.deviceId !== conv.deviceId || keep.has(c.id),
+    );
+  }
   saveStore(store);
 }
