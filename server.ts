@@ -17,6 +17,7 @@ import {
   addEncryptedProviderKey,
   getConversation,
   getNarrationCredentialsState,
+  listConversations,
   loadStore,
   rotateEncryptedSecretsToActiveKey,
   sanitizeProvidersForClient,
@@ -58,6 +59,14 @@ import {
   runConversationalStudioTurn,
 } from './server/orchestrator.ts';
 import { approvePendingPlan, runConversationTurn } from './server/conversationAgent.ts';
+import {
+  appendStudioAssistantError,
+  appendStudioAssistantReply,
+  appendStudioUserMessage,
+  historyForTurn,
+  markStudioPlanConsumed,
+  resolveStudioConversation,
+} from './server/studioMemory.ts';
 import { getPublicSkillList } from './server/skills.ts';
 import {
   OWNER_EMAIL,
@@ -337,6 +346,17 @@ async function startServer() {
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create project.' });
     }
+  });
+
+  // Fetch one project by id — used when reopening a past conversation to
+  // restore its active project into the Live Preview. (The client already
+  // PUTs to this path; a GET was the missing piece.)
+  app.get('/api/projects/:id', (req, res) => {
+    const project = loadStore().projects.find((p) => p.id === req.params.id);
+    if (!project) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+    res.json({ project });
   });
 
   /**
@@ -1521,6 +1541,51 @@ async function startServer() {
     res.json({ ok: true, conversation: state });
   });
 
+  // Studio chat memory (see server/studioMemory.ts): list the past
+  // conversations of one device, newest first, so the user can reopen and
+  // continue one. The app has no per-user auth — memory is per device.
+  app.get('/api/agent/conversations', (req, res) => {
+    const deviceId =
+      typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined;
+    res.json({ ok: true, conversations: listConversations(deviceId) });
+  });
+
+  // Restore one past Studio conversation (full message history) for the chat
+  // UI. A conversation that belongs to another device is reported as
+  // missing — one device can never read another device's conversations.
+  app.get('/api/agent/conversations/:conversationId', (req, res) => {
+    const state = getConversation(req.params.conversationId);
+    const deviceId =
+      typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined;
+    if (!state) {
+      return res.status(404).json({ ok: false, error: 'Conversation not found.' });
+    }
+    if (state.deviceId && state.deviceId !== deviceId) {
+      return res.status(404).json({ ok: false, error: 'Conversation not found.' });
+    }
+    res.json({ ok: true, conversation: state });
+  });
+
+  // Mark a plan-first plan as consumed after the user confirms it in the UI
+  // (which creates the project via POST /api/projects, outside the
+  // studio-stream turn): without this, reopening the conversation would
+  // offer to create the same plan again.
+  app.post('/api/agent/conversations/:conversationId/plan-consumed', (req, res) => {
+    const body = (req.body || {}) as { projectId?: string; deviceId?: string };
+    if (!body.projectId) {
+      return res.status(400).json({ ok: false, error: 'projectId is required.' });
+    }
+    const ok = markStudioPlanConsumed(
+      req.params.conversationId,
+      body.projectId,
+      body.deviceId,
+    );
+    if (!ok) {
+      return res.status(404).json({ ok: false, error: 'Conversation not found.' });
+    }
+    res.json({ ok: true });
+  });
+
   // Execute ONE plan step for real via its specialist agent.
   // The step record is 'done' only when the agent returned output;
   // failures return the step record with status 'failed' + the real error.
@@ -1585,6 +1650,16 @@ async function startServer() {
     resultPayload?: Record<string, unknown>;
     errorPayload?: Record<string, unknown>;
     promise?: Promise<void>;
+    /**
+     * Studio chat memory (server/studioMemory.ts): the device-scoped
+     * conversation this turn belongs to, the persisted history loaded into
+     * the turn, and whether the user's message was already appended — so a
+     * failed job that is retried with the same requestId does not record
+     * the same user message twice.
+     */
+    conversationId?: string;
+    turnHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
+    userAppended?: boolean;
   }
   const studioStreamJobs = new Map<string, StudioStreamJobRecord>();
   const pruneOldStudioJobs = () => {
@@ -1616,6 +1691,10 @@ async function startServer() {
     pruneOldStudioJobs();
     const body = (req.body || {}) as Parameters<typeof runConversationalStudioTurn>[0] & {
       requestId?: string;
+      /** Studio chat memory: the conversation this turn belongs to. */
+      conversationId?: string;
+      /** Device that owns the conversation (licence device id). */
+      deviceId?: string;
     };
     if (!body.message || !String(body.message).trim()) {
       return res.status(400).json({
@@ -1681,20 +1760,36 @@ async function startServer() {
       }
 
       if (!job || job.status === 'failed') {
-        const record: StudioStreamJobRecord = {
+        const record: StudioStreamJobRecord = job ?? {
           requestId,
           status: 'running',
           startedAt: Date.now(),
           updatedAt: Date.now(),
           stages: [],
         };
-        studioStreamJobs.set(requestId, record);
+        if (!job) studioStreamJobs.set(requestId, record);
         job = record;
+
+        // Studio chat memory: resolve (or start) the device-scoped
+        // conversation once per job, load its persisted history into the
+        // turn, and record the user's message. On a failed-job retry the
+        // same job record is reused, so the user message is not recorded
+        // twice. Persisted history wins over the client's in-memory
+        // `history` fallback; the fallback covers the very first turn.
+        if (!record.conversationId) {
+          const conv = resolveStudioConversation(body.conversationId, body.deviceId);
+          record.conversationId = conv.id;
+          record.turnHistory = historyForTurn(conv);
+          appendStudioUserMessage(conv, String(body.message));
+          record.userAppended = true;
+        }
+        const turnHistory = record.turnHistory ?? [];
 
         record.promise = (async () => {
           try {
             const result = await runConversationalStudioTurn({
               ...body,
+              history: turnHistory.length > 0 ? turnHistory : body.history,
               onProgress: (ev) => {
                 record.updatedAt = Date.now();
                 const idx = record.stages.findIndex((s) => s.stage === ev.stage);
@@ -1709,11 +1804,28 @@ async function startServer() {
                 emit({ type: 'stage', ...ev });
               },
             });
+            if (record.conversationId) {
+              const conv = resolveStudioConversation(
+                record.conversationId,
+                body.deviceId,
+              );
+              appendStudioAssistantReply(conv, result);
+            }
             record.status = 'completed';
             record.updatedAt = Date.now();
-            record.resultPayload = result as unknown as Record<string, unknown>;
+            record.resultPayload = {
+              ...(result as unknown as Record<string, unknown>),
+              conversationId: record.conversationId,
+            };
           } catch (err) {
             const diagnostics = extractAgentErrorDiagnostics(err, 'orchestrator');
+            if (record.conversationId) {
+              const conv = resolveStudioConversation(
+                record.conversationId,
+                body.deviceId,
+              );
+              appendStudioAssistantError(conv, diagnostics.message);
+            }
             record.status = 'failed';
             record.updatedAt = Date.now();
             record.errorPayload = {
