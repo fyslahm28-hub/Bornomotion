@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import {
   activeWordIndex,
   buildCaptionAssDialogue,
@@ -103,13 +101,18 @@ test('captionDuplicatesOnScreen: a genuinely duplicated Bengali title still hide
 
 test('captionDuplicatesOnScreen: cat-story v2 JSON — no scene hides its subtitle', () => {
   // Foysal's exported v2 cat story (5 scenes, onScreenText + subtitleText
-  // per scene). Read-only: this test never writes the file.
-  const jsonPath = join(process.env.HOME || '', 'workspace', 'bornomotion-test-cat-story-v2.json');
-  const project = JSON.parse(readFileSync(jsonPath, 'utf8')) as {
-    scenes: Array<{ id: string; onScreenText: string; subtitleText: string }>;
-  };
-  assert.equal(project.scenes.length, 5);
-  for (const scene of project.scenes) {
+  // per scene), embedded inline so the test is self-contained — the earlier
+  // version read the JSON from an absolute path that only exists on the
+  // author's machine and failed CI with ENOENT.
+  const scenes: Array<{ id: string; onScreenText: string; subtitleText: string }> = [
+    { id: 'scene-1', onScreenText: 'ঘুম ভাঙল', subtitleText: 'সকালে ছোট্ট বিড়াল মিনি ঘুম থেকে উঠল।' },
+    { id: 'scene-2', onScreenText: 'খুশির লাফ', subtitleText: 'মিনি দুধের বাটি দেখে খুশিতে লাফ দিল।' },
+    { id: 'scene-3', onScreenText: 'বাগানে দৌড়', subtitleText: 'তারপর মিনি বাগানে প্রজাপতির পেছনে দৌড়াল।' },
+    { id: 'scene-4', onScreenText: 'বন্ধুত্ব', subtitleText: 'প্রজাপতি মিনির বন্ধু হয়ে গেল।' },
+    { id: 'scene-5', onScreenText: 'মিষ্টি ঘুম', subtitleText: 'দিন শেষে মিনি খুশি মনে ঘুমাতে গেল।' },
+  ];
+  assert.equal(scenes.length, 5);
+  for (const scene of scenes) {
     assert.equal(
       captionDuplicatesOnScreen(scene.onScreenText, scene.subtitleText),
       false,
