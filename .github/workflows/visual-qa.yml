@@ -25,6 +25,10 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Render real frames and judge them
         run: node scripts/render-check.mjs
+      - name: Beat check (phrase-synced captions and pictures)
+        run: node scripts/beat-check.mjs
+      - name: Audio check (SFX audible, on time, not clipping)
+        run: node scripts/audio-check.mjs
       - name: Upload contact sheets
         if: always()
         uses: actions/upload-artifact@v4
