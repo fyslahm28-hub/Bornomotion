@@ -953,6 +953,9 @@ export function normalizeImportedSceneItem(scRaw: Record<string, any>, idx: numb
     ...(typeof sc.imageDataUrl === 'string' && sc.imageDataUrl.trim()
       ? { imageDataUrl: sc.imageDataUrl }
       : {}),
+    ...(Array.isArray(sc.phrasePics)
+      ? { phrasePics: sc.phrasePics.slice(0, 24).map((x: unknown) => (typeof x === 'string' && sanitizeSvg(x) ? sanitizeSvg(x) : null)) }
+      : {}),
     ...(typeof sc.backgroundStyle === 'string' && sc.backgroundStyle.trim()
       ? { backgroundStyle: sc.backgroundStyle }
       : {}),

@@ -12,7 +12,7 @@ const MIN_EDGE = Number(process.env.QA_MIN_EDGE || 0.008);         // share of p
 const W = 360, H = 640;
 
 // ---------- 1. transpile browser code ----------
-function build() {
+export function build() {
   fs.rmSync(BUILD, { recursive: true, force: true });
   for (const dir of ['src/utils', 'src/types']) {
     fs.mkdirSync(path.join(BUILD, dir), { recursive: true });
@@ -63,7 +63,7 @@ async function samples() {
 }
 
 // ---------- 3. browser ----------
-async function loadPlaywright() {
+export async function loadPlaywright() {
   try { return await import('playwright'); } catch { /* fall through */ }
   const root = execSync('npm root -g').toString().trim(); return createRequire(path.join(root, 'x.js'))('playwright');
 }

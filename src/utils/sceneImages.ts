@@ -1,6 +1,6 @@
 // src/utils/sceneImages.ts — pictures inside scenes. Works with: scene.illustrationSvg (AI-written SVG, works with ANY text model)
 // and scene.imageDataUrl (generated/uploaded picture). The renderer is synchronous, so images are decoded into a cache first.
-export interface SceneImageFields { id: string; illustrationSvg?: string; imageDataUrl?: string; }
+export interface SceneImageFields { id: string; illustrationSvg?: string; imageDataUrl?: string; phrasePics?: Array<string | null>; }
 
 const cache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
 const keyOf = (s: SceneImageFields) => `${s.id}:${(s.illustrationSvg || s.imageDataUrl || '').length}:${(s.illustrationSvg || s.imageDataUrl || '').slice(-24)}`;
@@ -34,7 +34,13 @@ export function sanitizeSvg(raw: string): string {
 }
 
 /** Call before preview/export. Resolves when every scene picture is decoded (or failed). */
-export function preloadSceneImages(scenes: SceneImageFields[]): Promise<void> {
+export function preloadSceneImages(input: SceneImageFields[]): Promise<void> {
+  // phrase pictures (one per spoken phrase) are decoded up-front too, under id `${scene.id}:p${k}`
+  const scenes: SceneImageFields[] = [];
+  for (const s of input) {
+    scenes.push(s);
+    (s.phrasePics || []).forEach((svg, k) => { if (svg) scenes.push({ id: `${s.id}:p${k}`, illustrationSvg: svg }); });
+  }
   const jobs = scenes.map((s) => new Promise<void>((resolve) => {
     const src = sceneImageSrc(s); if (!src) return resolve();
     const k = keyOf(s); if (cache.has(k) && cache.get(k) !== 'loading') return resolve();

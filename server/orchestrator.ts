@@ -83,6 +83,8 @@ import { ILLUSTRATION_PROMPT } from './illustrationPrompt.ts';
 import { assignSceneVisuals, enforceGlobalTitleUniqueness } from './subjectVisuals.ts';
 import { uniquifyScreenText } from './screenText.ts';
 import { paintScenes } from './sceneArtist.ts';
+import { planPhrasePictures } from './beatPlanner.ts';
+import { planSfx } from '../src/utils/sfxPlanner.ts';
 import { scoreScenes } from './qualityGate.ts';
 import { sanitizeSvg } from '../src/utils/sceneImages.ts';
 import { EXECUTION_CONTRACT, guardAdvice } from './executionGuard.ts';
@@ -1068,6 +1070,9 @@ ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting
   );
   // Steps are 'done' ONLY because this generation call actually ran and
   // produced the plan — bound to its execution id, provider, model, latency.
+  // Every spoken phrase gets its own picture/camera beat, and every sound effect lands on a real spoken word.
+  scenes = planPhrasePictures(scenes as any) as any;
+  scenes = planSfx(scenes as any, { forbidden: isCalmOrIslamic ? SFX_NOT_ISLAMIC : undefined }) as any;
   const qualityReport = scoreScenes(scenes as any, { scriptUnits: scriptUnits.length, summary: parsed.summary, skillReason: parsed.skillReason, targetDurationSec: totalSec, endCardSec });
   const planExecutionId = newExecutionId();
   const stepRecords = bindStepsToExecution(parsed.steps ?? [], {

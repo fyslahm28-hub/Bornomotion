@@ -82,6 +82,7 @@ import {
   TEXT_ANIMS,
   TRANSITION_LABELS,
   TRANSITIONS,
+  SFX_NOT_ISLAMIC,
 } from '../utils/bornoCatalog';
 import {
   exportProjectBundleZip,
@@ -108,6 +109,7 @@ import { PreviewEditOverlay } from './PreviewEditOverlay';
 import { ProviderSelector } from './ui/ProviderSelector';
 import { preloadSceneImages } from '../utils/sceneImages.ts';
 import { browserSyncedVoice } from '../utils/syncedVoice.ts';
+import { planSfx } from '../utils/sfxPlanner.ts';
 import { AgentErrorBanner } from './ui/AgentErrorBanner';
 
 export type EditorTabId =
@@ -1028,10 +1030,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       );
       const nextProj: BornoProject = {
         ...project,
-        scenes: project.scenes.map((s) => ({
-          ...s,
-          durationSec: synced.scenes.find((x) => x.id === s.id)?.durationSec ?? s.durationSec,
-        })),
+        // scene lengths changed to the real voice length => re-lock every sound effect to its spoken word
+        scenes: planSfx(
+          project.scenes.map((s) => ({
+            ...s,
+            durationSec: synced.scenes.find((x) => x.id === s.id)?.durationSec ?? s.durationSec,
+          })),
+          { forbidden: project.theme === 'Religious' || project.theme === 'Emotional' ? SFX_NOT_ISLAMIC : undefined },
+        ),
         audio: {
           ...project.audio,
           voiceoverDataUrl: synced.voiceoverDataUrl,

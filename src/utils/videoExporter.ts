@@ -12,12 +12,14 @@ import {
 import { isKineticAnim, drawKineticLine } from './kineticText.ts';
 import {
   activeWordIndex,
+  activePage,
   captionAnchorY,
   captionDuplicatesOnScreen,
   resolveCaptionStyles,
   wordTimings,
   type CaptionStyleId,
 } from './captionEngine.ts';
+import { scenePages, beatKick, activePhrasePic } from './sceneBeats.ts';
 import { drawDepthLayers, drawVignetteGrain } from './depthLayers.ts';
 import { idleDrift } from './motionKit.ts';
 import { drawLibraryIcon } from './iconLibrary.ts';
@@ -915,6 +917,10 @@ function getCaptionEnergy(narrationRaw: string): number {
  * Renders all 8 Borno Catalog caption styles with verbatim word-by-word timing,
  * [bracket] voice tag stripping, and full Bengali যুক্তাক্ষর safety.
  */
+/**
+ * Shows ONE spoken phrase (caption page) at a time and switches page with the speech,
+ * instead of the whole sentence at once. Each page restarts the style's entrance animation.
+ */
 function drawCatalogCaptions(
   ctx: CanvasRenderingContext2D,
   scene: SceneItem,
@@ -926,11 +932,30 @@ function drawCatalogCaptions(
   styleOverride?: CaptionStyleId,
 ) {
   if (!visual.captionEnabled) return;
-  const rawSource = scene.subtitleText || scene.narration;
+  const full = stripVoiceTags(scene.subtitleText || scene.narration);
+  if (!full) return;
+  // Same words must not be shown twice (big title + caption) — shared rule in captionEngine.
+  if (captionDuplicatesOnScreen(scene.onScreenText, full)) return;
+  const pg = activePage(scenePages(scene as any, W, H, dur), localTime);
+  if (!pg) return;
+  drawCaptionBlock(ctx, scene, visual, Math.max(0, localTime - pg.start), Math.max(0.3, pg.end - pg.start), W, H, styleOverride, pg.text, pg.slots);
+}
+
+function drawCaptionBlock(
+  ctx: CanvasRenderingContext2D,
+  scene: SceneItem,
+  visual: BornoProject['visual'],
+  localTime: number,
+  dur: number,
+  W: number,
+  H: number,
+  styleOverride?: CaptionStyleId,
+  shownText?: string,
+  slots?: Array<{ start: number; end: number }>,
+) {
+  const rawSource = shownText ?? (scene.subtitleText || scene.narration);
   const cleanText = stripVoiceTags(rawSource);
   if (!cleanText) return;
-  // Same words must not be shown twice (big title + caption) — shared rule in captionEngine.
-  if (captionDuplicatesOnScreen(scene.onScreenText, cleanText)) return;
 
   const u = Math.min(W, H) / 1080;
   const style = styleOverride ?? normalizeCaptionStyleId(scene.captionAnimation || visual.captionStyle);
@@ -1020,7 +1045,10 @@ function drawCatalogCaptions(
   });
 
   // Real-speech-like timing (grapheme + pause weighted) instead of dur / wordCount.
-  const tm = wordTimings(wordItems.map((it) => it.w), dur);
+  const tm =
+    slots && slots.length === wordItems.length
+      ? slots.map((sl, i) => ({ word: wordItems[i].w, start: sl.start, end: i + 1 < slots.length ? slots[i + 1].start : sl.end }))
+      : wordTimings(wordItems.map((it) => it.w), dur);
   const spoken = activeWordIndex(tm, localTime);
   // Styles without a box get a dark outline instead, so they stay readable on any background.
   const boxless = style === 'word_pop' || style === 'zoom_punch' || style === 'elastic' || style === 'word_grow';
@@ -1114,9 +1142,11 @@ function drawSingleScene(
   }
 
   const drift = idleDrift(localTime, progress);
-  ctx.translate(width / 2 + (cam.dx + drift.dx) * width, height / 2 + (cam.dy + drift.dy) * height);
+  const pages = scenePages(scene as any, width, height, dur);
+  const kick = beatKick(pages, localTime); // new spoken phrase => camera punch + nudge
+  ctx.translate(width / 2 + (cam.dx + drift.dx + kick.dx) * width, height / 2 + (cam.dy + drift.dy + kick.dy) * height);
   if (cam.rot) ctx.rotate(cam.rot);
-  ctx.scale(cam.scale * drift.scale, cam.scale * drift.scale);
+  ctx.scale(cam.scale * drift.scale * kick.scale, cam.scale * drift.scale * kick.scale);
   ctx.translate(-width / 2, -height / 2);
 
   // Scene atmospheric gradient
@@ -1124,7 +1154,9 @@ function drawSingleScene(
   const accent = scene.accentColor || visual.accentColor || '#34D399';
   // Visual Upgrade: varied backgrounds + optional scene picture/illustration
   drawSceneBackground(ctx, width, height, localTime, bg, accent, pickBgStyle((scene as any).backgroundStyle, sceneIdx, hashStr(scene.id) % 8), sceneIdx);
-  drawSceneImage(ctx, scene as any, width, height, localTime, dur);
+  const phrasePic = activePhrasePic(scene as any, pages, localTime);
+  if (phrasePic) drawSceneImage(ctx, { id: `${scene.id}:p${phrasePic.k}`, illustrationSvg: phrasePic.svg }, width, height, (localTime - phrasePic.since) * 2, dur);
+  else drawSceneImage(ctx, scene as any, width, height, localTime, dur);
   drawDepthLayers(ctx, width, height, localTime, accent, hashStr(`${scene.id}:depth:${sceneIdx}`));
 
   // Catalog Background FX (93 effects — supports single fx or multiple effects array)
