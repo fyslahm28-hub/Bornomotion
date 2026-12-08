@@ -60,6 +60,7 @@ import { generateSrtFromScenes } from '../utils/audioEngine';
 import {
   exportProjectBundleZip,
   exportScenesVideoFile,
+  logZipFallbackReason,
   type RenderVerificationReport,
 } from '../utils/videoExporter';
 import { exportCodeProjectMp4ViaServer } from '../utils/htmlMp4Export';
@@ -2085,7 +2086,12 @@ export const CreateView: React.FC<CreateViewProps> = ({
               onProgress: (upPct) => setExportProgress(45 + Math.round(upPct * 0.45)),
             });
 
-            const startRes = await fetchWithRetry(resolveApiUrl('/api/render/mp4'), {
+            const renderMp4Url = resolveApiUrl('/api/render/mp4');
+            console.log(
+              `[MP4-EXPORT-CLIENT][FETCH-REQUEST] method=POST url=${renderMp4Url} | ` +
+                `dims=${res.report.width}x${res.report.height} | durationSec=${res.report.durationSec}s`,
+            );
+            const startRes = await fetchWithRetry(renderMp4Url, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -2103,6 +2109,10 @@ export const CreateView: React.FC<CreateViewProps> = ({
                 durationSec: res.report.durationSec,
               }),
             });
+            console.log(
+              `[MP4-EXPORT-CLIENT][FETCH-RESPONSE] method=POST url=${renderMp4Url} | ` +
+                `status=${startRes.status} ${startRes.statusText} | ok=${startRes.ok}`,
+            );
 
             if (!startRes.ok) {
               mp4Notice = isBn ? 'MP4 সার্ভার শুরু হয়নি।' : 'MP4 server did not start.';
@@ -2123,6 +2133,9 @@ export const CreateView: React.FC<CreateViewProps> = ({
                     resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`),
                   );
                   if (!pollRes.ok) {
+                    console.error(
+                      `[MP4-EXPORT-CLIENT][FETCH-NON-OK] url=${resolveApiUrl(`/api/render/${encodeURIComponent(jobId)}`)} | status=${pollRes.status} | poll=${poll}`,
+                    );
                     mp4Notice = isBn
                       ? 'MP4 সার্ভারের সাথে যোগাযোগ ছিন্ন হয়েছে।'
                       : 'Lost contact with the MP4 server while waiting.';
@@ -2250,6 +2263,14 @@ export const CreateView: React.FC<CreateViewProps> = ({
         if (exportCancelRef.current) return;
         if (mp4Notice) {
           // ZIP fallback (only reached when the server MP4 failed)
+          logZipFallbackReason(
+            activeProject,
+            activeBundle?.width ?? 1280,
+            activeBundle?.height ?? 720,
+            'Server MP4 failed — ZIP fallback',
+            mp4Notice,
+            { exportQuality },
+          );
           const zipBlob = await exportProjectBundleZip(activeProject);
           const fileName = `${activeProject.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_code_bundle.zip`;
           const url = URL.createObjectURL(zipBlob);
