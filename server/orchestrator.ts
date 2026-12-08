@@ -41,6 +41,12 @@ import {
   type AgentRequiredCapability,
 } from './providerManager.ts';
 import { generateJsonWithRecovery } from './jsonRecovery.ts';
+import {
+  formatSearchResultsForPrompt,
+  needsWebSearch,
+  searchWeb,
+  type WebSearchOutcome,
+} from './webSearch.ts';
 import { detectGenre, buildScriptDirective, reviewAndRevise, lintScript } from './scriptEngine.ts';
 import { layoutElements, dedupeScreenText } from '../src/utils/sceneLayout.ts';
 import type { AgentAttemptDiagnostic, AgentRole } from '../src/types/bornomotion.ts';
@@ -1846,6 +1852,8 @@ export async function runConversationalStudioTurn(params: {
   plan?: AgentTaskPlan;
   project?: BornoProject;
   diffSummary?: string;
+  /** Web search for this turn (chat intent only): results + sources, or the failure reason. */
+  webSearch?: WebSearchOutcome;
   providerId: string;
   providerName: string;
   modelId: string;
@@ -1877,6 +1885,23 @@ export async function runConversationalStudioTurn(params: {
       ? `Active preview project: "${params.activeProject.name}" (${params.activeProject.scenes.length} scenes, ${params.activeProject.visual.aspectRatio}, theme ${params.activeProject.theme}).`
       : 'No active preview project loaded yet.';
 
+    // Web search: when the question needs external facts the model cannot
+    // know, look them up first (free, no key). A failed search never
+    // blocks the chat — the model answers from its own knowledge and says
+    // so honestly. Covers the Studio chat and /api/agent/chat (both route
+    // through this 'chat' branch).
+    let webSearch: WebSearchOutcome | undefined;
+    if (needsWebSearch(message)) {
+      params.onProgress?.({
+        stage: 'thinking',
+        status: 'running',
+        labelBn: 'তথ্য খুঁজছি...',
+        labelEn: 'Looking up information...',
+      });
+      webSearch = await searchWeb(message, { maxResults: 3 });
+    }
+    const searchBlock = webSearch ? formatSearchResultsForPrompt(webSearch) : '';
+
     const { parsed, res } = await generateJsonWithRecovery<{
       reply: string;
       suggestedVideoPrompt?: string;
@@ -1894,7 +1919,7 @@ Return strictly valid JSON:
   "reply": "Your natural conversational answer",
   "suggestedVideoPrompt": "Optional short prompt to create a video"
 }`,
-        prompt: `${activeSummary}\n${recentHistory ? `Recent conversation:\n${recentHistory}\n\n` : ''}User message: ${message}`,
+        prompt: `${activeSummary}\n${recentHistory ? `Recent conversation:\n${recentHistory}\n\n` : ''}${searchBlock ? `${searchBlock}\n\n` : ''}User message: ${message}`,
         jsonMode: true,
         preferredProviderId: params.providerId,
         preferredModelId: params.modelId,
@@ -1914,6 +1939,7 @@ Return strictly valid JSON:
       intent: 'chat',
       reply: parsed.reply.trim(),
       suggestedVideoPrompt: parsed.suggestedVideoPrompt?.trim() || undefined,
+      webSearch,
       providerId: res.providerId,
       providerName: res.providerName,
       modelId: res.modelId,
