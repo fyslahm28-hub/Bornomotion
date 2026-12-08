@@ -3,12 +3,14 @@ services:
     name: bornomotion-backend
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: 'npm install && npx @puppeteer/browsers install chrome@stable --path "$PWD/.cache/puppeteer" && npm run build'
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: PUPPETEER_HEADLESS
+        value: shell
       - key: NODE_VERSION
         value: "24"
       - key: FIREBASE_APPCHECK_ENFORCE
