@@ -452,7 +452,14 @@ export interface StudioStageEvent {
   labelEn: string;
 }
 
-export async function runMasterOrchestratorPlan(params: {
+/**
+ * Build the Master Orchestrator system instruction + user prompt for a video
+ * request, with all AUTO resolutions applied. Pure: no LLM call, so tests
+ * can measure the real prompt size (tokens) and assert on its contents.
+ * Extracted verbatim from runMasterOrchestratorPlan — the plan path calls
+ * this and uses the returned resolved values downstream.
+ */
+export function buildMasterOrchestratorPrompt(params: {
   topic: string;
   duration: DurationPreset;
   aspectRatio: AutoAspectRatio;
@@ -466,26 +473,27 @@ export async function runMasterOrchestratorPlan(params: {
   subtitlesMode?: SubtitlesMode;
   transitionsMode?: TransitionsMode;
   srtOrNotes?: string;
-  providerId?: string;
-  modelId?: string;
   skillId?: string;
   onProgress?: (ev: StudioStageEvent) => void;
-}): Promise<{
-  plan: AgentTaskPlan;
-  providerId: string;
-  providerName: string;
-  modelId: string;
-  latencyMs: number;
-  failoverAttempted: boolean;
-  attempts: AgentAttemptDiagnostic[];
-}> {
-  params.onProgress?.({
-    stage: 'understanding',
-    status: 'running',
-    labelBn: 'নির্দেশনা ও ভিডিওর ধরন বিশ্লেষণ হচ্ছে...',
-    labelEn: 'Analyzing brief and production parameters...',
-  });
-
+}): {
+  systemInstruction: string;
+  prompt: string;
+  selection: ReturnType<typeof selectSkillForTopic>;
+  activeSkill: AgentSkillDefinition;
+  directorSkillIds: string[];
+  scriptUnits: ScriptUnit[];
+  durRes: ReturnType<typeof resolveAutoDuration>;
+  arRes: ReturnType<typeof resolveAutoAspectRatio>;
+  langRes: ReturnType<typeof resolveAutoLanguage>;
+  themeRes: ReturnType<typeof resolveAutoTheme>;
+  styleRes: ReturnType<typeof resolveAutoVisualStyle>;
+  avRes: ReturnType<typeof resolveAutoAudioAndEffects>;
+  totalSec: number;
+  endCardSec: number;
+  sceneTargetSec: number;
+  scriptGenre: ReturnType<typeof detectGenre>;
+  isCalmOrIslamic: boolean;
+} {
   const selection = selectSkillForTopic({
     skillId: params.skillId,
     topic: params.topic,
@@ -510,7 +518,7 @@ export async function runMasterOrchestratorPlan(params: {
   });
   const scriptUnitsBlock =
     scriptUnits.length > 0
-      ? `SCRIPT UNITS — map EVERY unit below to exactly one scene, in order. Never drop, reorder, paraphrase away or invent a unit:\n${scriptUnits
+      ? `SCRIPT UNITS — one scene per unit below, in order; never drop, reorder, paraphrase or invent a unit:\n${scriptUnits
           .map(
             (u) =>
               `- [${u.id}] (${u.kind}${u.kind === 'srt' ? ` ${u.startSec}s-${u.endSec}s` : ''}) ${u.text}`,
@@ -556,7 +564,7 @@ export async function runMasterOrchestratorPlan(params: {
     : 0;
   const sceneTargetSec = Math.max(2, totalSec - endCardSec);
   const availableSkillSummary = getPublicSkillList()
-    .map((s) => `- "${s.id}": ${s.nameBn} (${s.nameEn})`)
+    .map((s) => `- "${s.id}": ${s.nameBn}`)
     .join('\n');
 
   const defaultScenesForSkill =
@@ -577,12 +585,12 @@ export async function runMasterOrchestratorPlan(params: {
       "name": "Character name",
       "role": "protagonist / foil / narrator",
       "personality": "Core traits",
-      "silhouette": "Distinct outline & build visible at phone size",
+      "silhouette": "Distinct outline & build, visible at phone size",
       "proportions": "Head-to-body ratio and stature",
-      "facialFeatures": "Eyes, brows, nose, mouth details",
+      "facialFeatures": "Eyes, brows, nose, mouth",
       "hairOrHijab": "Locked hair or hijab silhouette",
       "garmentAndPalette": "Exact outfit + hex palette",
-      "posture": "Default stance and movement style",
+      "posture": "Default stance and movement",
       "signatureExpressions": ["expr1", "expr2", "expr3"]
     }
   ],`
@@ -593,8 +601,8 @@ export async function runMasterOrchestratorPlan(params: {
       "title": "Short beat headline",
       "durationSec": 15,
       "kineticText": "Max 2-line punchy Bengali headline",
-      "highlightKeyword": "Exact single accented keyword on this screen",
-      "visualConcept": "Vector shapes, badges, cards, and slow push-in description"
+      "highlightKeyword": "Exact single accented keyword",
+      "visualConcept": "Vector shapes, badges, cards, slow push-in"
     }
   ],`
         : `"posePlan": [
@@ -605,7 +613,7 @@ export async function runMasterOrchestratorPlan(params: {
         {
           "name": "Stickman Boy",
           "pose": "stand | walk | wave | point | sit",
-          "movement": "Exact limb angles & horizontal movement rule",
+          "movement": "Limb angles & horizontal movement",
           "appearance": "Bright yellow/white 6-8px stroke stickman"
         }
       ]
@@ -614,7 +622,7 @@ export async function runMasterOrchestratorPlan(params: {
 
   const overrideInstruction =
     selection.mode === 'auto'
-      ? `Auto-selected skill is "${activeSkill.id}". Only override "skillId" if the topic unmistakably fits one of the other registered skills below, and explain why in "skillReason":\n${availableSkillSummary}`
+      ? `Auto-selected skill is "${activeSkill.id}" — override "skillId" only if the topic unmistakably fits another skill below; explain why in "skillReason":\n${availableSkillSummary}`
       : `User explicitly locked skillId "${activeSkill.id}". Do NOT override "skillId".`;
 
   const isCalmOrIslamic =
@@ -623,16 +631,16 @@ export async function runMasterOrchestratorPlan(params: {
     /islam|quran|hadith|dua|allah|prayer|নবী|কুরআন|দোয়া|ইসলাম|নামাজ|হাদিস/i.test(params.topic);
 
   const scriptGenre = detectGenre(params.topic, params.srtOrNotes || '');
-  const scriptDirective = buildScriptDirective(scriptGenre, langRes.language, totalSec);
+  const scriptDirective = buildScriptDirective(scriptGenre, langRes.language, totalSec, { compact: true });
 
   const systemInstruction = `${EXECUTION_CONTRACT}
 
 You are the BornoMotion Master Orchestrator Agent coordinating Research, Script, Storyboard, Design, Animation, Audio, and QA sub-agents.
 
-${buildSkillPromptFence(activeSkill)}
+${buildSkillPromptFence(activeSkill, { compact: true })}
 
 ${scriptDirective}
-${recipePromptBlock()}
+${recipePromptBlock({ compact: true })}
 ${ILLUSTRATION_PROMPT}
 
 ${overrideInstruction}
@@ -643,14 +651,7 @@ Return strictly valid JSON matching this schema:
   "skillReason": "One crisp sentence in Bengali (বাংলা) explaining why this skill fits the topic",
   ${skillSpecificSchemaHint}
   "summary": "1-2 sentence production summary in ${langRes.language}",
-  "steps": [
-    { "id": "st-1", "agent": "research", "title": "short step title", "description": "concise description" },
-    { "id": "st-2", "agent": "script", "title": "...", "description": "..." },
-    { "id": "st-3", "agent": "storyboard", "title": "...", "description": "..." },
-    { "id": "st-4", "agent": "design", "title": "...", "description": "..." },
-    { "id": "st-5", "agent": "animation", "title": "...", "description": "..." },
-    { "id": "st-6", "agent": "qa", "title": "...", "description": "..." }
-  ],
+  "steps": [ {"id":"st-1","agent":"research","title":"…","description":"…"}, {"id":"st-2","agent":"script","title":"…","description":"…"}, {"id":"st-3","agent":"storyboard","title":"…","description":"…"}, {"id":"st-4","agent":"design","title":"…","description":"…"}, {"id":"st-5","agent":"animation","title":"…","description":"…"}, {"id":"st-6","agent":"qa","title":"…","description":"…"} ],
   "proposedScenes": [
     {
       "id": "sc-1",
@@ -659,18 +660,18 @@ Return strictly valid JSON matching this schema:
       "slots": { "headline": "real on-screen copy for this scene" },
       "title": "Scene title",
       "durationSec": 5,
-      "narration": "Spoken dialogue/story line the viewer hears — never instructions, never a list of steps, never how-to. Example comedy voice to imitate (never copy the words): \"আরে ভাই, জিপিএস বলছে ডানে যাও — ডানে তো নদী!\"",
-      "onScreenText": "Concise on-screen display text obeying ACTIVE SKILL rules",
-      "arabicText": "Optional Arabic Ayah/Dua if religious topic",
-      "referenceText": "Optional reference (e.g. সূরা ইবরাহীম, ১৪:৭) if religious/quote topic",
-      "subtitleText": "Verbatim subtitle/caption line matching narration word-for-word (with [bracket] tags stripped)",
-      "sourceUnitId": "Script unit id from the brief (e.g. srt-2 or sen-3) — exactly one scene per unit",
+      "narration": "Spoken dialogue/story line the viewer hears — never instructions, never a list of steps, never how-to.",
+      "onScreenText": "Short on-screen text (ACTIVE SKILL rules)",
+      "arabicText": "Optional Arabic Ayah/Dua",
+      "referenceText": "Optional reference, if religious/quote topic",
+      "subtitleText": "Verbatim subtitle = narration word-for-word ([bracket] tags stripped)",
+      "sourceUnitId": "Script unit id (e.g. srt-2) — one scene per unit",
       "sourceText": "Verbatim script unit text this scene visualizes",
-      "requiredSkill": "Skill id for this scene — primary or a supporting skill when its capability is genuinely needed",
-      "visualConcept": "Subject + location + metaphor in a few words (e.g. 'lonely boy at dawn window, hope as first light')",
+      "requiredSkill": "Skill id for this scene",
+      "visualConcept": "Subject + location + metaphor, in a few words",
       "highlightedKeyword": "Single accent keyword if motion-graphics",
       "pose": "Pose table entry & movement if stickman-animation",
-      "motionKeyframes": ["kf1: expression/pose change", "kf2: gesture/weight shift"],
+      "motionKeyframes": ["kf1: …", "kf2: …"],
       "audioCue": "Emotion, SFX source & music mood cue",
       "camera": "<catalog camera id, DIFFERENT from previous scene>",
       "transition": "${avRes.resolvedTransition}",
@@ -683,7 +684,7 @@ Return strictly valid JSON matching this schema:
       "sfx": [
         { "type": "<id from SKILL POOL>", "at": 0.1, "volume": 0.5 }
       ],
-      "visualPrompt": "Detailed visual + shot composition description obeying ACTIVE SKILL & ${styleRes.style}",
+      "visualPrompt": "Detailed visual + shot description (ACTIVE SKILL)",
       "backgroundType": "gradient",
       "backgroundColor": "<hex, DIFFERENT palette per scene>",
       "accentColor": "<hex, DIFFERENT palette per scene>"
@@ -693,31 +694,28 @@ Return strictly valid JSON matching this schema:
 DESIGN DIRECTOR RULES (mandatory):
 - SKILL VISUAL POOL (prefer these): ${JSON.stringify(profileFor(activeSkill.id, isCalmOrIslamic))}
 - Every scene must differ from the previous scene in camera, textAnimation, fx, elements and sfx. Never copy the example values.
-- DISTINCT TITLES: every scene's "title" and "onScreenText" must be DIFFERENT from the previous scene's — derive each headline from that scene's own sentence. Never repeat a headline across scenes: a repeated headline makes two scenes look like one frozen frame.
+- DISTINCT TITLES: every scene's "title" and "onScreenText" must DIFFER from the previous scene's — derive each headline from that scene's own sentence.
 - Each scene uses a different background/accent palette that fits the theme; final scene transition = fade.
 - onScreenText is a SHORT hook (max 6 words) and must NOT repeat the subtitle: add the key term, a number, a question, or the reference. subtitleText = the full narration sentence.
 - NO REPEATS ANYWHERE: across the WHOLE video no two scenes may share the same title or the same onScreenText (an end-card line appears ONCE, on the last scene only). A title must not simply be the first words of subtitleText.
 - elements: max 2 per scene, small (size ≤ 0.15), never in the middle text band (the app places them in top/bottom slots).
 - sfx: max 2 per scene, timed to the text entrance (at 0.1–0.6s) and the key word.
-- Output ONLY compact JSON. visualPrompt: 250-500 characters per scene — subject, action, environment, props, composition, shot size, camera movement, lighting, visual style, character appearance, expression, animation, layer relationships, continuity. No filler words just to add length.
-- SCRIPT-TO-SCENE (mandatory): every script unit in the brief gets exactly one scene, in order, with matching "sourceUnitId" and verbatim "sourceText". Never drop, reorder, paraphrase away or invent narration. Long units are already split at natural visual beats.
-- ONE SENTENCE PER SCENE (mandatory): each scene's "narration" is exactly ONE sentence. Never put two sentences in one scene. A story with 8 sentences needs 8 scenes — a whole story in one scene shows one static frame for the full video.
-- MINIMUM STORY LENGTH (mandatory, generated mode only — NEVER invent or expand a user-supplied script/SRT; those lines are the script): a vague topic is NOT a 1-sentence story. Expand it into a full story of AT LEAST 5 sentences (at least 5 scenes) with a beginning, middle and end. A 1–2 sentence story is a failure — the video would be one static frame for its whole length.
-- EVERY scene needs a subject visual: "elements" must include at least one element matching the scene's subject (banana scene → banana picture, mosque scene → mosque). Never use "question_mark" as filler — a "?" is not a picture.
-- MULTI-SKILL: primary skill "${activeSkill.id}". Supporting skills: ${multiSkill.supporting.length > 0 ? multiSkill.supporting.map((s) => s.id).join(', ') : 'none'}. Set each scene's "requiredSkill" to the skill that fits that scene; use a supporting skill only where its capability is genuinely needed. One skill's work must never break another skill's rules.
-- SEMANTIC DIVERSITY: each scene must show its narration through a DIFFERENT visual concept (different subject, action, location or metaphor — see "visualConcept"). Changing only colour, zoom, camera or SFX does not make a new scene.
-- CONTEXT & CONTINUITY: keep character appearance and outfit from characterBible identical in every scene; keep locations consistent; respect user corrections in the brief (e.g. "keep previous style", "use stickman for this section") on the right scenes only, without rebuilding unrelated scenes.
-Use ONLY valid IDs from BORNO MOTION AGENT — COMPLETE CATALOG above for camera, transition, textAnimation, fx, look, elements[].type, elements[].animation, and sfx[].type.
+- Output ONLY compact JSON. visualPrompt: 250-500 characters per scene — subject, action, environment, props, composition, shot, camera, lighting, style, character, expression, animation, continuity. No filler.
+- SCRIPT-TO-SCENE (mandatory): every script unit gets exactly one scene, in order, with matching "sourceUnitId" and verbatim "sourceText". Never drop, reorder, paraphrase or invent narration.
+- ONE SENTENCE PER SCENE (mandatory): each scene's "narration" is exactly ONE sentence — never two in one scene.
+- MINIMUM STORY LENGTH (mandatory, generated mode only — NEVER invent or expand a user-supplied script/SRT): a vague topic is NOT a 1-sentence story — expand it into a full story of AT LEAST 5 sentences (5 scenes) with a beginning, middle and end.
+- EVERY scene needs a subject visual: "elements" must include at least one element matching the scene's subject. Never use "question_mark" as filler.
+- MULTI-SKILL: primary skill "${activeSkill.id}", supporting: ${multiSkill.supporting.length > 0 ? multiSkill.supporting.map((s) => s.id).join(', ') : 'none'}. Set each scene's "requiredSkill" to the fitting skill; use a supporting skill only where genuinely needed.
+- SEMANTIC DIVERSITY: each scene shows its narration through a DIFFERENT visual concept (subject, action, location or metaphor). Changing only colour, zoom, camera or SFX does not make a new scene.
+- CONTEXT & CONTINUITY: keep character appearance/outfit and locations consistent across scenes; apply user corrections only to the scenes they name.
+Use ONLY valid IDs from the COMPACT CATALOG above (camera, transition, textAnimation, fx, look, elements[].type, elements[].animation, sfx[].type) or the SKILL VISUAL POOL below.
 Ensure the sum of scene durationSec approximates ${sceneTargetSec} seconds across ~${defaultScenesForSkill} scenes (and NEVER drop or truncate provided script/SRT lines).${endCardSec > 0 ? ` A ${endCardSec}s end card is appended after the last scene, so the finished video is ~${totalSec}s in total.` : ''}
 Keep target language text natural and accurately spelled (including Bengali যুক্তাক্ষর when writing Bengali).`;
 
-  const prompt = `MAKE THE VIDEO NOW. The line below is a command from the user, not a question. Produce the finished scene storyboard JSON by following the ACTIVE production rules and the resolved AUTO settings. Do not advise, do not ask, do not explain.
+  const prompt = `MAKE THE VIDEO NOW — produce the finished scene storyboard JSON by following the ACTIVE production rules and resolved AUTO settings. Do not advise, ask, or explain.
 User command: ${params.topic}
 Resolved Target Duration: ${totalSec} seconds (${durRes.mode.toUpperCase()} — ${durRes.reason})
-Resolved Aspect Ratio: ${arRes.aspectRatio} (${arRes.mode.toUpperCase()})
-Resolved Content Language: ${langRes.language} (${langRes.mode.toUpperCase()})
 Resolved Theme: ${themeRes.theme} (${themeRes.mode.toUpperCase()})
-Resolved Visual Style: ${styleRes.style} (${styleRes.mode.toUpperCase()})
 Visual Assets Plan: ${avRes.resolvedAssets}
 Music & SFX Plan: ${avRes.resolvedMusic}
 Default Transition: ${avRes.resolvedTransition}
@@ -725,6 +723,82 @@ Subtitles Enabled: ${avRes.resolvedSubtitles ? 'Yes' : 'No'}
 ${params.srtOrNotes ? `Attached Notes/SRT:\n${params.srtOrNotes.slice(0, 6000)}` : ''}
 ${scriptUnitsBlock}
 ${multiSkill.supporting.length > 0 ? `Supporting Skills: ${multiSkill.supporting.map((s) => `${s.id} (${s.nameBn})`).join(', ')} — ${multiSkill.reasonBn}` : ''}`;
+  return {
+    systemInstruction,
+    prompt,
+    selection,
+    activeSkill,
+    directorSkillIds,
+    scriptUnits,
+    durRes,
+    arRes,
+    langRes,
+    themeRes,
+    styleRes,
+    avRes,
+    totalSec,
+    endCardSec,
+    sceneTargetSec,
+    scriptGenre,
+    isCalmOrIslamic,
+  };
+}
+
+
+export async function runMasterOrchestratorPlan(params: {
+  topic: string;
+  duration: DurationPreset;
+  aspectRatio: AutoAspectRatio;
+  language: ContentLanguage;
+  uiLanguage?: UILanguage;
+  theme: ProjectTheme;
+  visualStyle?: VisualStylePreset;
+  voiceMode?: VoiceSelectionMode;
+  visualAssetsMode?: VisualAssetsMode;
+  musicSfxMode?: MusicSfxMode;
+  subtitlesMode?: SubtitlesMode;
+  transitionsMode?: TransitionsMode;
+  srtOrNotes?: string;
+  providerId?: string;
+  modelId?: string;
+  skillId?: string;
+  onProgress?: (ev: StudioStageEvent) => void;
+}): Promise<{
+  plan: AgentTaskPlan;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  latencyMs: number;
+  failoverAttempted: boolean;
+  attempts: AgentAttemptDiagnostic[];
+}> {
+  params.onProgress?.({
+    stage: 'understanding',
+    status: 'running',
+    labelBn: 'নির্দেশনা ও ভিডিওর ধরন বিশ্লেষণ হচ্ছে...',
+    labelEn: 'Analyzing brief and production parameters...',
+  });
+
+  const built = buildMasterOrchestratorPrompt(params);
+  const {
+    systemInstruction,
+    prompt,
+    selection,
+    activeSkill,
+    directorSkillIds,
+    durRes,
+    arRes,
+    langRes,
+    themeRes,
+    styleRes,
+    avRes,
+    totalSec,
+    endCardSec,
+    sceneTargetSec,
+    scriptGenre,
+    isCalmOrIslamic,
+  } = built;
+  let scriptUnits = built.scriptUnits;
 
   const guarded = await guardAdvice(
     async (extra) => {
@@ -1369,7 +1443,7 @@ export async function runTargetedProjectEdit(params: {
   const isCodeProject = params.project.projectType !== 'bornomotion-scenes';
   const activeSkill = getSkillById(params.project.skillId);
   const skillBlock = activeSkill
-    ? `\n\n${buildSkillPromptFence(activeSkill)}\nIMPORTANT: Preserve all ACTIVE SKILL rules during edits (e.g., if foysal-ultra-fusion, never paraphrase verbatim captions; if motion-graphics, keep max 2 lines on screen, 1 highlight keyword, hard cuts only, flat vector visuals; if stickman-animation, keep joint pose rules and flat vector sets).\n`
+    ? `\n\n${buildSkillPromptFence(activeSkill, { compact: true })}\nIMPORTANT: Preserve all ACTIVE SKILL rules during edits (e.g., if foysal-ultra-fusion, never paraphrase verbatim captions; if motion-graphics, keep max 2 lines on screen, 1 highlight keyword, hard cuts only, flat vector visuals; if stickman-animation, keep joint pose rules and flat vector sets).\n`
     : '';
 
   const systemInstruction = isCodeProject
@@ -1485,7 +1559,7 @@ export async function runAutoRepairCode(params: {
 }> {
   const activeSkill = getSkillById(params.skillId);
   const skillBlock = activeSkill
-    ? `\n\n${buildSkillPromptFence(activeSkill)}\nRespect the active skill's layout, text, and vector rules while repairing errors.\n`
+    ? `\n\n${buildSkillPromptFence(activeSkill, { compact: true })}\nRespect the active skill's layout, text, and vector rules while repairing errors.\n`
     : '';
 
   const systemInstruction = `You are the BornoMotion Debugging Agent. Diagnose the build/runtime error and return the minimal non-destructive patch.${skillBlock}

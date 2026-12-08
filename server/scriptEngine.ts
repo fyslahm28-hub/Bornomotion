@@ -127,8 +127,30 @@ export function detectGenre(topic: string, notes = ''): GenreId {
 }
 
 /** Text block injected into the orchestrator systemInstruction. */
-export function buildScriptDirective(genre: GenreId, language: string, totalSec: number): string {
+export function buildScriptDirective(genre: GenreId, language: string, totalSec: number, opts?: { compact?: boolean }): string {
   const g = GENRES[genre];
+  if (opts?.compact) {
+    // Compact variant for the Master Orchestrator prompt (TPM-ceilinged
+    // providers): same rules, tighter prose. The "Before writing" line and
+    // the COHERENCE tail are the only cuts — hook, story shape, genre
+    // rules, forbidden openings, the PERFORMANCE block and the ending all
+    // stay verbatim, so narration quality rules are unchanged.
+    return `
+SCRIPT INTELLIGENCE (mandatory — applies to narration, onScreenText, subtitleText)
+Detected genre: ${g.label}. Language: ${language}. Length: ~${totalSec}s.
+HOOK (scene 1, first 3 seconds): ${g.hook}
+STORY SHAPE (map scenes to these beats in order): ${g.structure.join(' -> ')}
+RULES:
+${g.rules.map((r) => '- ' + r).join('\n')}
+FORBIDDEN: ${g.avoid.join('; ')}.
+GLOBAL FORBIDDEN OPENINGS (unless the user asked verbatim): "আজকের ভিডিওটি হবে…", "আজ আমরা … দেখব", "আজকের বিষয় হলো…", "এই ভিডিওতে আমরা জানব…", "Today we will…", "In this video…".
+NARRATION IS PERFORMANCE, NOT INSTRUCTIONS (mandatory): narration is ONLY the dialogue and story the viewer hears on screen — a scene actually happening, not a lesson about making videos.
+FORBIDDEN in narration: addressing the viewer with how-to steps ("তোমার … লাগবে", "প্রথমে… দ্বিতীয়… তৃতীয়…", "ধাপ ১…", "step 1…", "you need N things"), listing the video's own beats/structure ("৩টা বিষয়", "৩টা দৃশ্য"), announcing the genre, "আজকের ভিডিওতে শিখবেন" / "in this video you will learn". Never explain how the video was made; never tell the viewer what a funny/good video needs — PERFORM it.
+${g.factual ? 'FACTUAL SAFETY: never invent facts, numbers, dates, quotations or references. If unsure, stay general.' : ''}
+ENDING: ${g.ending}
+COHERENCE: every scene continues the previous one; subtitleText is the narration verbatim; onScreenText is a short keyword/phrase, never the narration.
+The script you write is the source of truth: visuals must illustrate what is said in each scene.`.trim();
+  }
   return `
 SCRIPT INTELLIGENCE (mandatory — applies to narration, onScreenText, subtitleText)
 Detected genre: ${g.label}. Language: ${language}. Length: ~${totalSec}s.

@@ -57,9 +57,23 @@ export const RECIPES: Recipe[] = [
 const BY_ID = new Map(RECIPES.map((r) => [r.id, r]));
 
 /** Prompt block for the orchestrator. */
-export function recipePromptBlock(): string {
+/** Compact `use` blurbs for the orchestrator prompt (TPM-ceilinged
+ * providers): same meaning, fewer words. stat_reveal keeps its full
+ * blurb — "one important number or percentage" is how the model knows
+ * to use it for numbers (the counter rule). */
+const SHORT_USE: Record<string, string> = {
+  hook_question: 'scene 1: sharp question or claim',
+  kinetic_title: 'statement / chapter title',
+  list_stagger: '2–4 short points, staggered',
+  quote_card: 'quote / saying / reference (never invent)',
+  calm_reflect: 'slow reflective / emotional beat',
+};
+
+export function recipePromptBlock(opts?: { compact?: boolean }): string {
+  const line = (r: Recipe) =>
+    `- ${r.id} [${r.energy}] slots(${r.slots.join(', ')}): ${opts?.compact ? (SHORT_USE[r.id] ?? r.use) : r.use}`;
   return `SCENE RECIPES (preferred). For each scene set "recipe" and "slots"; the engine adds layout, camera, text animation, FX and SFX itself.
-${RECIPES.map((r) => `- ${r.id} [${r.energy}] slots(${r.slots.join(', ')}): ${r.use}`).join('\n')}
+${RECIPES.map(line).join('\n')}
 Rules: scene 1 = hook_question (or the genre's hook). Last scene = end_card. ONE hero idea per scene. Alternate energy (high -> low -> mid …); never 3 scenes of the same energy in a row; never use the same recipe 3 times in a row.
 Slots must contain REAL content from this script (no placeholders). Keep narration/subtitleText as written; slots are only the on-screen copy.
 Example shape: "recipe":"stat_reveal","slots":{"value":90,"suffix":"%","label":"লেখার"}`;

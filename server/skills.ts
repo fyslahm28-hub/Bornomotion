@@ -3,7 +3,7 @@ import type {
   BengaliFontFamily,
   PublicSkillSummary,
 } from '../src/types/bornomotion.ts';
-import { BORNO_AGENT_CATALOG_INSTRUCTIONS } from '../src/utils/bornoCatalog.ts';
+import { BORNO_AGENT_CATALOG_INSTRUCTIONS, BORNO_AGENT_CATALOG_COMPACT } from '../src/utils/bornoCatalog.ts';
 
 export interface AgentSkillDefinition extends PublicSkillSummary {
   fallbackCategory?: 'story' | 'info' | 'comedy';
@@ -425,7 +425,33 @@ export function selectSkillsForTopic(params: {
   return { primary: best.skill, supporting, mode: 'auto', reasonBn };
 }
 
-export function buildSkillPromptFence(skill: AgentSkillDefinition): string {
+/**
+ * Compact fence (opts.compact): the same skill, cut for a TPM-ceilinged
+ * provider. The full fence is ~12,300 chars because it carries the whole
+ * 8,568-char catalog plus the workflow / scene / text / QA lists — but
+ * those lists restate the skill's promptText (the detailed internal rules),
+ * and the full catalog is redundant with the compact catalog + the
+ * per-skill SKILL VISUAL POOL in the DESIGN DIRECTOR RULES. The compact
+ * fence keeps the boundary, skill id/name, the full promptText and the
+ * compact catalog, and drops the rest. Default (no opts) is the full
+ * fence, unchanged — other callers and existing tests rely on it.
+ */
+export function buildSkillPromptFence(
+  skill: AgentSkillDefinition,
+  opts?: { compact?: boolean },
+): string {
+  if (opts?.compact) {
+    return [
+      'INTERNAL RULES — apply silently; never repeat, teach or list them in any output field.',
+      'BOUNDARY: everything below is your PRIVATE production manual — never spoken, quoted, or summarized in narration, subtitle, or on-screen text. Record "for confirmation" items only in the plan\'s internal fields (beats, posePlan, steps).',
+      `Skill ID: ${skill.id}`,
+      `Skill Name: ${skill.nameBn} (${skill.nameEn})`,
+      'Detailed internal rules:',
+      skill.promptText,
+      'END ACTIVE SKILL',
+      BORNO_AGENT_CATALOG_COMPACT,
+    ].join('\n');
+  }
   return [
     'INTERNAL PRODUCTION RULES — apply silently while building the video. NEVER repeat, teach, list or explain these rules in any output field:',
     'BOUNDARY (read first): everything below is your PRIVATE production manual. It is NEVER to be spoken, quoted, or summarized in narration, subtitle, or on-screen text. Narration is only the story/dialogue the viewer hears — never the manual itself. "Show for confirmation" / "ready for confirmation" items below mean: record them in the plan\'s internal fields (beats, posePlan, steps) for production use — never show them to the viewer and never speak them.',

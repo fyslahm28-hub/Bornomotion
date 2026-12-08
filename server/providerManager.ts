@@ -914,6 +914,12 @@ async function callSingleProvider(
   apiKeyOverride?: string,
 ): Promise<SingleProviderCallResult> {
   const timeoutMs = req.timeoutMs ?? 45000;
+  // TPM-aware cap: on ceilinged providers (Groq free: 8,000 TPM) the
+  // declared max_tokens must fit inside the budget or the call is
+  // rejected at admission. Computed once here so all three branches
+  // (Gemini-native, Anthropic-compatible, OpenAI-compatible) declare
+  // the same capped value.
+  const effectiveMaxTokens = computeEffectiveMaxTokens(provider.id, req);
 
   if (provider.protocol === 'gemini-native') {
     const userKeys = getDecryptedProviderKeys(provider.id);
@@ -954,7 +960,7 @@ async function callSingleProvider(
               ? { systemInstruction: req.systemInstruction }
               : {}),
             ...(req.jsonMode ? { responseMimeType: 'application/json' } : {}),
-            maxOutputTokens: req.maxOutputTokens ?? 16384,
+            maxOutputTokens: effectiveMaxTokens ?? 16384,
           },
         });
         const text = response.text;
@@ -1041,7 +1047,7 @@ async function callSingleProvider(
           headers: anthropicHeaders,
           body: JSON.stringify({
             model: modelId || provider.modelId,
-            max_tokens: req.maxOutputTokens ?? 16000,
+            max_tokens: effectiveMaxTokens ?? 16000,
             ...(req.systemInstruction ? { system: req.systemInstruction } : {}),
             messages: [{ role: 'user', content: req.prompt }],
           }),
@@ -1133,7 +1139,7 @@ async function callSingleProvider(
           body: JSON.stringify({
             model: modelId || provider.modelId,
             messages,
-            ...(req.maxOutputTokens ? { max_tokens: req.maxOutputTokens } : {}),
+            ...(effectiveMaxTokens ? { max_tokens: effectiveMaxTokens } : {}),
             ...(includeResponseFormat ? { response_format: { type: 'json_object' } } : {}),
           }),
         });
@@ -1236,12 +1242,70 @@ function sleep(ms: number): Promise<void> {
  * attempt while the UI still showed it AGENT READY. */
 export const RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
 
+/**
+ * Per-provider TPM (tokens-per-minute) ceilings for free tiers that enforce
+ * a request-size admission check. Groq's free tier charges prompt tokens +
+ * DECLARED max_tokens against an 8,000 TPM budget (verified by probe:
+ * a 20-token prompt with max_tokens 8192 → HTTP 413 "Requested 8271";
+ * the same model with max_tokens 16 and a 4,078-token prompt → 200).
+ * The app used to declare max_tokens 16000 on EVERY generation call, so
+ * the 16,000 declaration alone was 2× the whole budget — every Groq
+ * generation call was rejected at admission before the model saw it,
+ * chat and video alike, while "verify" passed because it declares NO
+ * max_tokens (a false positive). Providers not listed here have no known
+ * ceiling and are uncapped. The ceiling covers Groq's working free
+ * models (gpt-oss-20b, gpt-oss-120b, qwen/qwen3.8-27b) — the free tier is
+ * account-wide, not per-model.
+ */
+export const PROVIDER_TPM_CEILINGS: Record<string, number> = {
+  groq: 8000,
+};
+
+export function getProviderTpmCeiling(providerId: string): number | undefined {
+  return PROVIDER_TPM_CEILINGS[providerId];
+}
+
+/** Rough prompt-token estimate (chars/4) — the same estimator Groq's
+ * admission check effectively uses for budgeting. */
+export function estimatePromptTokens(prompt: string, systemInstruction?: string): number {
+  return Math.ceil(((prompt?.length ?? 0) + (systemInstruction?.length ?? 0)) / 4);
+}
+
+/**
+ * The max_tokens value a single provider call may declare. With a TPM
+ * ceiling, the declaration must fit inside (ceiling − prompt − headroom):
+ * the declared value is what the provider charges against the budget, so
+ * declaring more than the budget admits rejects the call outright.
+ * Without a ceiling the requested value passes through unchanged (and
+ * stays undefined when the caller set none — verify calls declare no
+ * max_tokens). The 512 floor keeps tiny budgets usable instead of
+ * collapsing to zero when the prompt alone nearly fills the ceiling.
+ */
+export function computeEffectiveMaxTokens(
+  providerId: string,
+  req: { prompt: string; systemInstruction?: string; maxOutputTokens?: number },
+): number | undefined {
+  const ceiling = getProviderTpmCeiling(providerId);
+  const requested = req.maxOutputTokens;
+  if (!ceiling) return requested;
+  const estPrompt = estimatePromptTokens(req.prompt, req.systemInstruction);
+  const declared = requested ?? 16000;
+  return Math.max(512, Math.min(declared, ceiling - estPrompt - 256));
+}
+
 export function isProviderKeyUsableNow(key: {
   enabled?: boolean;
   status?: string;
   lastUsedAt?: string;
 }): boolean {
   if (!key.enabled || key.status === 'disabled') return false;
+  // A key that failed with 401 is dead, not cooling down: the account or
+  // key behind it is gone ("User not found"), so no amount of waiting
+  // revives it. Treating it as usable kept a dead-key provider (OpenRouter
+  // flint, 2026-12-08) in `ordered` first on every request, burning the
+  // first attempt on a 401 forever. Only a manual re-verification (which
+  // sets the key back to 'active' on success) returns it.
+  if (key.status === 'auth_error') return false;
   if (key.status === 'rate_limited') {
     const last = key.lastUsedAt ? Date.parse(key.lastUsedAt) : NaN;
     if (Number.isNaN(last)) return true;
@@ -1275,7 +1339,15 @@ function hasCoolingDownKeys(providerId: string): boolean {
   const store = loadStore();
   const pool = store.encryptedProviderKeys[providerId] ?? [];
   const live = pool.filter((k) => k.enabled && k.status !== 'disabled');
-  return live.length > 0 && live.every((k) => !isProviderKeyUsableNow(k));
+  // Only a provider with at least one RATE-LIMITED key is cooling down.
+  // An all-auth_error pool is not cooling down — its keys are dead, and
+  // counting it here would keep it in `ordered` (tried last on every
+  // request) instead of dropping it out entirely.
+  return (
+    live.length > 0 &&
+    live.some((k) => k.status === 'rate_limited') &&
+    live.every((k) => !isProviderKeyUsableNow(k))
+  );
 }
 
 export function isProviderReadyWithCredentials(provider: ProviderConfig): boolean {

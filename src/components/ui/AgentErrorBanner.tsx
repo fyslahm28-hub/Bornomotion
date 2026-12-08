@@ -46,6 +46,15 @@ export const AgentErrorBanner: React.FC<AgentErrorBannerProps> = ({
       `ত্রুটির ধরন: ${categoryBn || ''}${diagnostics?.httpStatus ? ` (HTTP ${diagnostics.httpStatus})` : ''}`,
       `বিকল্প প্রোভাইডারে চেষ্টা: ${diagnostics?.failoverAttempted ? 'হ্যাঁ' : 'না'}`,
       `উপযুক্ত প্রোভাইডার আছে কি: ${diagnostics?.compatibleProviderAvailable ? `হ্যাঁ (${diagnostics.compatibleProvidersCount})` : 'না'}`,
+      ...(diagnostics?.attempts?.length
+        ? [
+            'চেষ্টাগুলো:',
+            ...diagnostics.attempts.map(
+              (a) =>
+                `- ${a.providerName || a.providerId} / ${a.modelId || ''}${a.errorClass ? ` [${a.errorClass}]` : ''}${a.httpStatus ? ` HTTP ${a.httpStatus}` : ''}${a.message ? `: ${a.message}` : ''}`,
+            ),
+          ]
+        : []),
       `বার্তা: ${safeMessage}`,
     ].join('\n');
     try {
@@ -111,6 +120,34 @@ export const AgentErrorBanner: React.FC<AgentErrorBannerProps> = ({
                     : 'না'}
                 </span>
               </div>
+            </div>
+          )}
+          {diagnostics && diagnostics.attempts && diagnostics.attempts.length > 0 && (
+            <div className="pt-1.5 border-t border-red-500/20 font-mono-tabular text-[11px] text-red-200/90 space-y-1">
+              <div className="text-red-300/75">চেষ্টাগুলো (কোন প্রোভাইডারে কী হলো):</div>
+              <ul className="space-y-1">
+                {diagnostics.attempts.map((a, i) => (
+                  <li key={`${a.providerId}-${a.modelId}-${i}`} className="break-words">
+                    <span className="text-red-300/75">{i + 1}.</span>{' '}
+                    <span>{a.providerName || a.providerId}</span>
+                    {' / '}
+                    <span>{a.modelId || 'none'}</span>
+                    {a.errorClass ? (
+                      <>
+                        {' '}
+                        <span>[{a.errorClass}]</span>
+                      </>
+                    ) : null}
+                    {a.httpStatus ? <span> HTTP {a.httpStatus}</span> : null}
+                    {a.message ? (
+                      <>
+                        {': '}
+                        <span>{a.message}</span>
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
           {diagnostics?.errorCategory === 'no_active_provider' && (

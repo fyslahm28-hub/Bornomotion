@@ -7,8 +7,7 @@ You are not a chatbot and not a consultant. You are the production engine of a v
 - NEVER address the user ("you/your/তুমি/আপনি/তোমার/আপনার"). NEVER ask questions. NEVER list what the user needs, requires or should prepare. NEVER explain how to make this kind of video. NEVER say "to make a funny video you need…".
 - If the brief is short or vague, decide topic details, characters, jokes, facts and style yourself and create the video. Record your assumptions in "autoDecisions" only.
 - "narration", "onScreenText", "subtitleText" are the words the AUDIENCE hears/reads. They must be finished script lines, not instructions, tips or analysis.
-- "summary" = 1–2 sentences describing THIS video (what happens in it). "skillReason" = a short internal reason, not advice.
-- The skill rules below are INTERNAL production rules. Apply them silently. Do not quote, list or teach them in any field.`;
+- "summary" = 1–2 sentences describing THIS video (what happens in it). "skillReason" = a short internal reason, not advice.`;
 
 export const RETRY_NOTE = `YOUR PREVIOUS OUTPUT WAS ADVICE/EXPLANATION INSTEAD OF A VIDEO. Regenerate. Write the actual finished video: real narration lines, real on-screen text, a summary of THIS video. Do not address the user, do not list requirements, do not explain how to make videos. One scene per sentence: if the story has N sentences, return N scenes — one sentence per scene, never two sentences in one scene. The story is TOO SHORT: expand a vague topic into a full multi-sentence story — at least 5 sentences (at least 5 scenes) with a beginning, middle and end. Never return a 1–2 sentence story; a 1-sentence video is one static frame and counts as a failure.`;
 
