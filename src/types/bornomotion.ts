@@ -724,6 +724,16 @@ export interface ConversationState {
   id: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Device that owns this conversation (licence device id, e.g. DEV-...).
+   * The app has no per-user auth, so memory is scoped per device, not per
+   * user — conversations never sync across devices. Absent for legacy
+   * conversations created before device scoping (e.g. voice turns), which
+   * stay visible to any device that knows their id.
+   */
+  deviceId?: string;
+  /** Short title for the conversation list, derived from the first user message. */
+  title?: string;
   messages: ConversationMessage[];
   currentIntent: AgentIntent;
   /** Set once a plan exists for this conversation and is awaiting the user's one approval. */
@@ -731,6 +741,18 @@ export interface ConversationState {
   pendingPlanSnapshotId?: string;
   awaitingApproval: boolean;
   /** Set once approved + a project has been created from the plan. */
+  activeProjectId?: string;
+}
+
+/** Lightweight list entry for the "past conversations" UI — no message bodies. */
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  /** First ~80 chars of the last message, for the list preview. */
+  lastSnippet: string;
   activeProjectId?: string;
 }
 

@@ -12,6 +12,8 @@ import type {
   CaptionStyle,
   ClientLicenseState,
   ContentLanguage,
+  ConversationState,
+  ConversationSummary,
   DurationPreset,
   MusicSfxMode,
   NarrationCredentialsState,
@@ -31,7 +33,7 @@ import type {
 } from '../types/bornomotion';
 import { t } from '../i18n/translations';
 import { BUILTIN_TEMPLATES } from '../../server/defaults';
-import { hasFeaturePermission } from '../utils/licenseClient';
+import { getOrCreateDeviceInfo, hasFeaturePermission } from '../utils/licenseClient';
 import {
   fetchWithRetry,
   isNativeAndroid,
@@ -92,6 +94,48 @@ function makeWelcomeMessage(lang: UILanguage): StudioChatMessage {
   };
 }
 
+/** localStorage key for the open Studio conversation (separate from the voice flow's key). */
+const STUDIO_CONVERSATION_ID_KEY = 'bornomotion-studio-conversation-id';
+
+/**
+ * Map a persisted ConversationState back to chat messages when reopening a
+ * past conversation. Only the latest plan message may still be awaiting
+ * approval — earlier plan messages were already acted on (or superseded),
+ * so their Approve card stays hidden. A plan confirmed in the UI is
+ * consumed server-side (plan-consumed), so awaitingApproval is false for it
+ * on reopen and its card does not come back.
+ */
+function conversationStateToStudioMessages(state: ConversationState): StudioChatMessage[] {
+  const planMsgIndices: number[] = [];
+  const mapped = state.messages.map((m, idx) => {
+    const msg: StudioChatMessage = {
+      id: m.id,
+      role: m.role,
+      text: m.content,
+      timestamp: new Date(m.timestamp).toISOString(),
+      intent: m.role === 'user' ? undefined : 'chat',
+      suggestedVideoPrompt: m.suggestedVideoPrompt,
+    };
+    const att = m.attachment;
+    if (att?.type === 'video_plan') {
+      msg.plan = att.plan;
+      msg.intent = 'plan';
+      planMsgIndices.push(idx);
+    } else if (att?.type === 'video_result') {
+      msg.intent = 'create';
+      msg.planAccepted = true;
+    } else if (att?.type === 'error') {
+      msg.error = att.message;
+    }
+    return msg;
+  });
+  planMsgIndices.forEach((idx, i) => {
+    const isLatest = i === planMsgIndices.length - 1;
+    mapped[idx].planAccepted = isLatest ? !state.awaitingApproval : true;
+  });
+  return mapped;
+}
+
 export const CreateView: React.FC<CreateViewProps> = ({
   lang,
   initialMode,
@@ -122,6 +166,18 @@ export const CreateView: React.FC<CreateViewProps> = ({
 
   // Conversational Chat States
   const [messages, setMessages] = useState<StudioChatMessage[]>(() => [makeWelcomeMessage(lang)]);
+  // Studio chat memory (server/studioMemory.ts): the server persists every
+  // studio-stream turn in a device-scoped conversation, so the agent can
+  // remember earlier turns across reloads. The id of the open conversation
+  // lives in localStorage; a fresh chat clears it (see handleResetChat).
+  const [deviceId] = useState(() => getOrCreateDeviceInfo().deviceId);
+  const [studioConversationId, setStudioConversationId] = useState<string | null>(() =>
+    typeof window === 'undefined'
+      ? null
+      : window.localStorage.getItem(STUDIO_CONVERSATION_ID_KEY),
+  );
+  const [studioConversations, setStudioConversations] = useState<ConversationSummary[]>([]);
+  const [studioConversationsLoading, setStudioConversationsLoading] = useState(false);
   const [composerText, setComposerText] = useState('');
   const [aiVoiceReplyEnabled, setAiVoiceReplyEnabled] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -358,6 +414,91 @@ export const CreateView: React.FC<CreateViewProps> = ({
     },
     [onProjectSaved, syncSettingsFromProject],
   );
+
+  // --- Studio chat memory: past conversations (server/studioMemory.ts) ---
+  const rememberStudioConversationId = useCallback((id: string | null) => {
+    setStudioConversationId(id);
+    try {
+      if (id) window.localStorage.setItem(STUDIO_CONVERSATION_ID_KEY, id);
+      else window.localStorage.removeItem(STUDIO_CONVERSATION_ID_KEY);
+    } catch {
+      // Storage unavailable — the conversation still works for this session.
+    }
+  }, []);
+
+  const refreshStudioConversations = useCallback(async () => {
+    setStudioConversationsLoading(true);
+    try {
+      const res = await fetch(
+        resolveApiUrl(`/api/agent/conversations?deviceId=${encodeURIComponent(deviceId)}`),
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data?.conversations)) {
+        setStudioConversations(data.conversations as ConversationSummary[]);
+      }
+    } catch {
+      // The list is a nicety — a failed refresh never blocks chatting.
+    } finally {
+      setStudioConversationsLoading(false);
+    }
+  }, [deviceId]);
+
+  const restoreStudioConversation = useCallback(
+    async (id: string): Promise<boolean> => {
+      try {
+        const res = await fetch(
+          resolveApiUrl(
+            `/api/agent/conversations/${encodeURIComponent(id)}?deviceId=${encodeURIComponent(deviceId)}`,
+          ),
+        );
+        if (!res.ok) return false;
+        const data = await res.json();
+        const state = data?.conversation as ConversationState | undefined;
+        if (!state || !Array.isArray(state.messages)) return false;
+        setMessages(conversationStateToStudioMessages(state));
+        rememberStudioConversationId(state.id);
+        if (state.activeProjectId) {
+          try {
+            const pRes = await fetch(
+              resolveApiUrl(`/api/projects/${encodeURIComponent(state.activeProjectId)}`),
+            );
+            if (pRes.ok) {
+              const pData = await pRes.json();
+              if (pData?.project) {
+                loadProjectIntoLivePreview(pData.project as BornoProject, null);
+              }
+            }
+          } catch {
+            // Chat history is restored either way; the preview just stays as-is.
+          }
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [deviceId, rememberStudioConversationId, loadProjectIntoLivePreview],
+  );
+
+  // On mount, resume the last conversation (if any) and load the
+  // past-conversations list. A missing conversation (e.g. the store was
+  // reset) just falls back to a fresh chat.
+  const restoreOnMountRef = useRef(false);
+  useEffect(() => {
+    if (restoreOnMountRef.current) return;
+    restoreOnMountRef.current = true;
+    void refreshStudioConversations();
+    const storedId =
+      typeof window === 'undefined'
+        ? null
+        : window.localStorage.getItem(STUDIO_CONVERSATION_ID_KEY);
+    if (storedId) {
+      void restoreStudioConversation(storedId).then((ok) => {
+        if (!ok) rememberStudioConversationId(null);
+      });
+    }
+  }, [refreshStudioConversations, restoreStudioConversation, rememberStudioConversationId]);
 
   const resetAllToAuto = () => {
     setDuration('Auto');
@@ -617,6 +758,11 @@ export const CreateView: React.FC<CreateViewProps> = ({
           requestId,
           message: rawPrompt,
           history: historySnapshot,
+          // Studio chat memory: the server persists this turn in the
+          // device-scoped conversation and loads its history into the
+          // turn. `history` above stays as a fallback for the first turn.
+          conversationId: studioConversationId || undefined,
+          deviceId,
           activeProject,
           forceIntent,
           duration,
@@ -679,6 +825,11 @@ export const CreateView: React.FC<CreateViewProps> = ({
               : m,
           ),
         );
+        // Studio chat memory: keep this conversation open for the next turn.
+        if (typeof data.conversationId === 'string' && data.conversationId) {
+          rememberStudioConversationId(data.conversationId);
+          void refreshStudioConversations();
+        }
         return;
       }
 
@@ -794,6 +945,12 @@ export const CreateView: React.FC<CreateViewProps> = ({
                 : m,
             ),
           );
+
+          // Studio chat memory: keep this conversation open for the next turn.
+          if (typeof ev.conversationId === 'string' && ev.conversationId) {
+            rememberStudioConversationId(ev.conversationId);
+            void refreshStudioConversations();
+          }
 
           if (aiVoiceReplyEnabled && replyText) {
             speakTextForMessage(assistantId, replyText);
@@ -914,6 +1071,8 @@ export const CreateView: React.FC<CreateViewProps> = ({
     stopSpeaking();
     setMessages([makeWelcomeMessage(lang)]);
     setComposerText('');
+    // Fresh chat: forget the open conversation so the next turn starts a new one.
+    rememberStudioConversationId(null);
   };
 
   const handleConfirmPlan = async (msgId: string, plan: AgentTaskPlan) => {
@@ -995,6 +1154,23 @@ export const CreateView: React.FC<CreateViewProps> = ({
         prev.map((m) => (m.id === msgId ? { ...m, planAccepted: true } : m)),
       );
       loadProjectIntoLivePreview(data.project as BornoProject, null);
+      // Studio chat memory: tell the server this plan was consumed, so
+      // reopening the conversation does not offer to create it again.
+      if (studioConversationId) {
+        fetch(
+          resolveApiUrl(
+            `/api/agent/conversations/${encodeURIComponent(studioConversationId)}/plan-consumed`,
+          ),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: (data.project as BornoProject).id,
+              deviceId,
+            }),
+          },
+        ).catch(() => {});
+      }
       // Remember the just-created video so an identical re-send within a
       // minute reopens it instead of duplicating it.
       lastCreatedRef.current = {
@@ -1754,6 +1930,10 @@ export const CreateView: React.FC<CreateViewProps> = ({
             onSendVoiceClip={(mimeType, base64) => void handleSendVoiceClip(mimeType, base64)}
             onCancelGeneration={handleCancelGeneration}
             onResetChat={handleResetChat}
+            conversations={studioConversations}
+            currentConversationId={studioConversationId}
+            onSelectConversation={(id) => void restoreStudioConversation(id)}
+            conversationsLoading={studioConversationsLoading}
             onConfirmPlan={(msgId, plan) => void handleConfirmPlan(msgId, plan)}
             onRejectPlan={handleRejectPlan}
             confirmingPlanMsgId={confirmingPlanMsgId}

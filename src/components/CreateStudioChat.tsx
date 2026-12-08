@@ -4,10 +4,12 @@ import {
   AlertTriangle,
   Bot,
   CheckCircle2,
+  ChevronDown,
   Code2,
   FileArchive,
   GitBranch,
   Globe,
+  History,
   LayoutGrid,
   Loader2,
   MessageSquare,
@@ -27,6 +29,7 @@ import {
 import type {
   AgentErrorDiagnostics,
   AgentTaskPlan,
+  ConversationSummary,
   ProjectFile,
   ProjectTemplate,
   UILanguage,
@@ -115,6 +118,17 @@ interface CreateStudioChatProps {
   onSendVoiceClip?: (mimeType: string, base64: string) => Promise<void> | void;
   onCancelGeneration: () => void;
   onResetChat: () => void;
+  /**
+   * Studio chat memory — past conversations of this device (server-side,
+   * newest first). Absent while the list is still loading or unavailable;
+   * the chat works the same without it.
+   */
+  conversations?: ConversationSummary[];
+  /** Id of the conversation currently open in the chat. */
+  currentConversationId?: string | null;
+  /** Reopen a past conversation in this chat (restores its messages). */
+  onSelectConversation?: (id: string) => void;
+  conversationsLoading?: boolean;
   onConfirmPlan: (msgId: string, plan: AgentTaskPlan) => void;
   onRejectPlan: (msgId: string) => void;
   /** Plan currently being confirmed — its confirm button is disabled. */
@@ -185,6 +199,10 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
   onSendVoiceClip,
   onCancelGeneration,
   onResetChat,
+  conversations,
+  currentConversationId,
+  onSelectConversation,
+  conversationsLoading,
   onConfirmPlan,
   onRejectPlan,
   confirmingPlanMsgId,
@@ -208,6 +226,8 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
 
   const [listening, setListening] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
+  // Studio chat memory: past-conversations list, collapsed by default.
+  const [showPastConversations, setShowPastConversations] = useState(false);
   const recognitionRef = useRef<any>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 
@@ -586,6 +606,63 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
       {/* TAB 1: CONVERSATIONAL AI CHAT */}
       {leftTab === 'chat' && (
         <div className="flex-1 flex flex-col min-h-[300px] sm:min-h-[480px]">
+          {/* Studio chat memory: reopen a past conversation */}
+          {conversations && conversations.length > 0 && onSelectConversation && (
+            <div className="px-2.5 sm:px-4 pt-2.5">
+              <button
+                type="button"
+                onClick={() => setShowPastConversations((v) => !v)}
+                className="w-full flex items-center gap-2 rounded-xl bg-[#06140F] border border-emerald-500/15 px-3 py-2 text-xs text-[#93B8AA] hover:text-[#ECFDF5] cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5 shrink-0" />
+                <span className="flex-1 text-left truncate">
+                  {isBn ? 'আগের কথোপকথন' : 'Past conversations'} ({conversations.length})
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    showPastConversations ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {showPastConversations && (
+                <div className="mt-2 space-y-1.5 max-h-[180px] overflow-y-auto">
+                  {conversationsLoading && (
+                    <p className="px-1 py-1 text-xs text-[#93B8AA]">
+                      {isBn ? 'লোড হচ্ছে...' : 'Loading...'}
+                    </p>
+                  )}
+                  {conversations.map((c) => {
+                    const isCurrent = c.id === currentConversationId;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectConversation(c.id);
+                          setShowPastConversations(false);
+                        }}
+                        className={`w-full text-left rounded-xl border px-3 py-2 cursor-pointer ${
+                          isCurrent
+                            ? 'bg-[#102A21] border-[#E5B84B]/45'
+                            : 'bg-[#06140F] border-emerald-500/15 hover:border-emerald-500/30'
+                        }`}
+                      >
+                        <span className="block text-xs font-medium text-[#ECFDF5] truncate">
+                          {c.title}
+                        </span>
+                        <span className="block text-[11px] text-[#93B8AA] truncate">
+                          {c.lastSnippet}
+                          {c.messageCount > 0
+                            ? ` · ${c.messageCount} ${isBn ? 'বার্তা' : 'msgs'}`
+                            : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex-1 overflow-y-auto p-2.5 sm:p-4 space-y-3 sm:space-y-4 max-h-[310px] sm:max-h-[440px] lg:max-h-[480px]">
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
