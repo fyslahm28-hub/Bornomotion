@@ -27,6 +27,8 @@ jobs:
         run: node scripts/render-check.mjs
       - name: Beat check (phrase-synced captions and pictures)
         run: node scripts/beat-check.mjs
+      - name: Import check
+        run: node scripts/import-check.mjs
       - name: Audio check (SFX audible, on time, not clipping)
         run: node scripts/audio-check.mjs
       - name: Upload contact sheets
