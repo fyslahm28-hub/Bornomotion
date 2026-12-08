@@ -219,6 +219,8 @@ export interface SceneSfxItem {
 }
 
 export interface SceneItem {
+  /** one optional SVG per spoken phrase (caption page); null = keep the previous picture */
+  phrasePics?: Array<string | null>;
   illustrationSvg?: string;
   imageDataUrl?: string;
   imagePrompt?: string;
