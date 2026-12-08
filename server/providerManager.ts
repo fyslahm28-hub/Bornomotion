@@ -14,7 +14,7 @@ import {
   loadStore,
   saveStore,
 } from './storage.ts';
-import type { StoredKeySecret } from './storage.ts';
+import type { StoredData, StoredKeySecret } from './storage.ts';
 import { redactSecretsFromText } from './cryptoVault.ts';
 
 export type AgentRequiredCapability =
@@ -700,7 +700,11 @@ export function selectCandidateModelsForTask(
   const pool = new Set<string>();
   const liveDiscovered = (provider.availableModels ?? []).filter((m) => m?.trim());
 
-  if (req?.preferredModelId?.trim()) {
+  // The pinned model belongs to the pinned provider only. Without this
+  // guard, pinning FreeModel/claude-haiku-5.5 made OpenRouter try
+  // 'claude-haiku-5.5' first (+600) — a model OpenRouter does not serve —
+  // burning the first attempt on an impossible model.
+  if (req?.preferredModelId?.trim() && (!req.preferredProviderId || req.preferredProviderId === provider.id)) {
     pool.add(req.preferredModelId.trim());
   }
   if (provider.modelId?.trim()) {
@@ -1141,16 +1145,56 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** A 429 rate-limit mark is transient, not a dead key: after this cooldown
+ * the key is usable again. Without a cooldown a single quota storm marked
+ * every key of a provider 'rate_limited' and `hasReadyKey` then excluded
+ * that provider from execution FOREVER — a key only returns to 'active'
+ * on a later success (which can never happen while the provider is
+ * excluded) or on a manual re-verification. That is exactly how FreeModel,
+ * selected in settings on 2026-12-08, never got a single generation
+ * attempt while the UI still showed it AGENT READY. */
+export const RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
+
+export function isProviderKeyUsableNow(key: {
+  enabled?: boolean;
+  status?: string;
+  lastUsedAt?: string;
+}): boolean {
+  if (!key.enabled || key.status === 'disabled') return false;
+  if (key.status === 'rate_limited') {
+    const last = key.lastUsedAt ? Date.parse(key.lastUsedAt) : NaN;
+    if (Number.isNaN(last)) return true;
+    return Date.now() - last >= RATE_LIMIT_COOLDOWN_MS;
+  }
+  return true;
+}
+
 /** Unlike getDecryptedProviderKeys (which returns every non-disabled key so
  *  callers can try each one), this checks whether at least one key is
- *  actually usable RIGHT NOW. A pool where every key is 'rate_limited' used
- *  to count as "ready" here because getDecryptedProviderKeys only excludes
+ *  actually usable RIGHT NOW. A pool where every key is 'rate_limited'
+ *  used to count as "ready" here because getDecryptedProviderKeys only excludes
  *  'disabled' — so a fully-rate-limited provider was offered as a failover
- *  candidate, immediately failed with 429, and burned the failover attempt. */
+ *  candidate, immediately failed with 429, and burned the failover attempt.
+ *  Keys inside the rate-limit cooldown still do NOT count here; they are
+ *  offered as a last resort instead (see resolveCompatibleProvidersForRequest
+ *  and hasCoolingDownKeys), so a cooling-down provider is tried after the
+ *  healthy ones instead of being silently skipped forever. */
 function hasReadyKey(providerId: string): boolean {
   const store = loadStore();
   const pool = store.encryptedProviderKeys[providerId] ?? [];
-  return pool.some((k) => k.enabled && k.status !== 'disabled' && k.status !== 'rate_limited');
+  return pool.some((k) => isProviderKeyUsableNow(k));
+}
+
+/** True when the provider HAS credentials but every live key is still
+ * inside the rate-limit cooldown. Such a provider is not "ready" right
+ * now, but it is still attemptable as a last resort: a quota window may
+ * have reopened, and a fast 429 costs nothing because the executor tries
+ * every provider in `ordered` anyway. */
+function hasCoolingDownKeys(providerId: string): boolean {
+  const store = loadStore();
+  const pool = store.encryptedProviderKeys[providerId] ?? [];
+  const live = pool.filter((k) => k.enabled && k.status !== 'disabled');
+  return live.length > 0 && live.every((k) => !isProviderKeyUsableNow(k));
 }
 
 export function isProviderReadyWithCredentials(provider: ProviderConfig): boolean {
@@ -1217,22 +1261,48 @@ export function resolveCompatibleProvidersForRequest(req: UnifiedLLMRequest): {
     .filter((p) => p.enabled && isProviderReadyWithCredentials(p))
     .sort((a, b) => a.priority - b.priority);
 
+  // Providers whose keys exist but are ALL still inside the rate-limit
+  // cooldown: not "ready" right now, but attemptable as a last resort —
+  // a quota window may have reopened, and a fast 429 costs nothing
+  // because the executor tries every provider in `ordered` anyway.
+  // Without this tier a provider whose keys were all marked
+  // 'rate_limited' by one quota storm (FreeModel, 2026-12-08) vanished
+  // from `ordered` entirely — even when the user had just selected it —
+  // so the request failed on the old provider instead of failing over.
+  const coolingDownProviders = store.providers
+    .filter(
+      (p) =>
+        p.enabled &&
+        !activeProviders.some((a) => a.id === p.id) &&
+        hasCoolingDownKeys(p.id),
+    )
+    .sort((a, b) => a.priority - b.priority);
+
+  const candidateModelsFor = (p: ProviderConfig) =>
+    selectCandidateModelsForTask(p, { ...req, preferredModelId: p.id === primaryId ? req.preferredModelId : undefined });
+
   const compatibleActive = activeProviders.filter(
-    (p) => selectCandidateModelsForTask(p, { ...req, preferredModelId: p.id === primaryId ? req.preferredModelId : undefined }).length > 0,
+    (p) => candidateModelsFor(p).length > 0,
   );
+  const compatibleCoolingDown = coolingDownProviders.filter(
+    (p) => candidateModelsFor(p).length > 0,
+  );
+
+  const sortByScore = (list: ProviderConfig[]) =>
+    list.slice().sort((a, b) => {
+      const diff = scoreProviderForRequest(b, req) - scoreProviderForRequest(a, req);
+      if (diff !== 0) return diff;
+      if (a.id === primaryId) return -1;
+      if (b.id === primaryId) return 1;
+      return a.priority - b.priority;
+    });
 
   const ordered: ProviderConfig[] = [];
   if (isAutoMode) {
-    const sortedAuto = compatibleActive
-      .slice()
-      .sort((a, b) => {
-        const diff = scoreProviderForRequest(b, req) - scoreProviderForRequest(a, req);
-        if (diff !== 0) return diff;
-        if (a.id === primaryId) return -1;
-        if (b.id === primaryId) return 1;
-        return a.priority - b.priority;
-      });
-    for (const p of sortedAuto) {
+    for (const p of sortByScore(compatibleActive)) {
+      ordered.push(p);
+    }
+    for (const p of sortByScore(compatibleCoolingDown)) {
       ordered.push(p);
     }
   } else {
@@ -1240,15 +1310,15 @@ export function resolveCompatibleProvidersForRequest(req: UnifiedLLMRequest): {
     if (
       preferred &&
       preferred.enabled &&
-      isProviderReadyWithCredentials(preferred) &&
+      (isProviderReadyWithCredentials(preferred) || hasCoolingDownKeys(preferred.id)) &&
       selectCandidateModelsForTask(preferred, req).length > 0
     ) {
       ordered.push(preferred);
     }
     if (failoverEnabled) {
-      const sortedFallbacks = compatibleActive
-        .filter((p) => !ordered.some((o) => o.id === p.id))
-        .sort((a, b) => scoreProviderForRequest(b, req) - scoreProviderForRequest(a, req));
+      const sortedFallbacks = [...sortByScore(compatibleActive), ...sortByScore(compatibleCoolingDown)].filter(
+        (p) => !ordered.some((o) => o.id === p.id),
+      );
       for (const p of sortedFallbacks) {
         ordered.push(p);
       }
@@ -1263,6 +1333,43 @@ export function resolveCompatibleProvidersForRequest(req: UnifiedLLMRequest): {
     isAutoMode,
     requestedProviderId: isAutoMode ? undefined : requestedId,
   };
+}
+
+/**
+ * A provider switch in settings must take effect at generation time
+ * without an app restart or a manual store edit. Call this when
+ * `settings.primaryProviderId` changes (PUT /api/settings): the new
+ * primary's transient rate-limit marks are cleared — a deliberate user
+ * switch is an explicit "try this provider now" — its stale health
+ * verdict is dropped so the next readiness check re-verifies instead of
+ * trusting a pre-switch 'degraded'/'error', and a stored model the
+ * provider can no longer serve is repointed at its first verified
+ * catalog model so a stale pin cannot override the switch.
+ * Auth/quota errors are NOT cleared: a bad key stays bad. The default
+ * provider is never changed here.
+ */
+export function applyPrimaryProviderSwitch(store: StoredData, newPrimaryId: string): void {
+  const provider = store.providers.find((p) => p.id === newPrimaryId);
+  if (!provider) return;
+  for (const k of store.encryptedProviderKeys[newPrimaryId] ?? []) {
+    if (k.status === 'rate_limited') {
+      k.status = 'active';
+      k.lastError = undefined;
+    }
+  }
+  if (provider.health === 'degraded' || provider.health === 'error') {
+    provider.health = 'unknown';
+  }
+  const available = provider.availableModels ?? [];
+  const catalog = VERIFIED_PROVIDER_MODEL_CATALOG[newPrimaryId] ?? [];
+  if (
+    available.length > 0 &&
+    !available.includes(provider.modelId) &&
+    !catalog.includes(provider.modelId) &&
+    catalog.length > 0
+  ) {
+    provider.modelId = catalog[0];
+  }
 }
 
 /**
