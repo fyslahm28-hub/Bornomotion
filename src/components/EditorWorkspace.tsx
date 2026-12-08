@@ -1,3 +1,4 @@
+import { normalizeAndEnrichProject } from '../utils/importEnrich';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -73,7 +74,6 @@ import {
   LOOKS,
   normalizeCameraId,
   normalizeCaptionStyleId,
-  normalizeImportedBornoSceneProject,
   normalizeTextAnimId,
   normalizeTransitionId,
   SFX_LABELS,
@@ -2732,7 +2732,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                     }
                     try {
                       const rawObj = JSON.parse(jsonText) as Record<string, unknown>;
-                      const normalized = normalizeImportedBornoSceneProject(rawObj, {
+                      const normalized = normalizeAndEnrichProject(rawObj, {
                         fallbackName: project.name,
                       });
                       const nextProj: BornoProject = {

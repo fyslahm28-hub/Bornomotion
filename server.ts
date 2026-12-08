@@ -1,3 +1,4 @@
+import { normalizeAndEnrichProject } from './src/utils/importEnrich.ts';
 import 'dotenv/config';
 import express from 'express';
 import http from 'http';
@@ -53,7 +54,6 @@ import {
 import {
   extractBornoSceneJsonAttempt,
   hydrateBornoSceneProjectIfNeeded,
-  normalizeImportedBornoSceneProject,
   normalizeImportedHtmlCssJsProject,
 } from './src/utils/bornoCatalog.ts';
 import {
@@ -1196,7 +1196,7 @@ async function startServer() {
                 'বর্ণমোশন সিন JSON ফরম্যাটটি সঠিক নয় বা কোনো সিন (scenes) পাওয়া যায়নি।',
             });
           }
-          const normalized = normalizeImportedBornoSceneProject(attempt.parsed, {
+          const normalized = normalizeAndEnrichProject(attempt.parsed, {
             fallbackName: projectName?.trim() || `${bundle.detectedFramework} Import`,
             overrideName: projectName?.trim() || undefined,
             overrideAspectRatio: aspectRatio,
@@ -2682,7 +2682,7 @@ async function startServer() {
               'Invalid BornoMotion scene JSON provided for MP4 rendering.',
           });
         }
-        const normalized = normalizeImportedBornoSceneProject(attempt.parsed, {
+        const normalized = normalizeAndEnrichProject(attempt.parsed, {
           fallbackName: body.title || 'BornoMotion Video',
         });
         const now = new Date().toISOString();

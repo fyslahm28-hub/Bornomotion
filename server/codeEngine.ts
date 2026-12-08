@@ -1,5 +1,6 @@
 // esbuild is loaded lazily inside buildWithEsbuild so server startup never
 // depends on it being present in a pruned production install.
+import { normalizeAndEnrichProject } from '../src/utils/importEnrich.ts';
 import path from 'path';
 import type {
   BundledPreviewResult,
@@ -10,7 +11,6 @@ import type {
 import {
   extractBornoSceneJsonAttempt,
   isBornoSceneJsonObject,
-  normalizeImportedBornoSceneProject,
 } from '../src/utils/bornoCatalog.ts';
 import {
   buildHtmlBridgeScript,
@@ -592,7 +592,7 @@ export async function bundleProjectForSandbox(params: {
       };
     }
 
-    const normalizedSceneProj = normalizeImportedBornoSceneProject(attempt.parsed);
+    const normalizedSceneProj = normalizeAndEnrichProject(attempt.parsed);
     if (normalizedSceneProj.scenes.length === 0) {
       diagnostics.push({
         file: detected.entryFile,
