@@ -73,7 +73,7 @@ export const DEFAULT_PROVIDERS: ProviderConfig[] = [
     protocol: 'openai-compatible',
     baseUrl: 'https://openrouter.ai/api/v1',
     docsUrl: 'https://openrouter.ai/docs',
-    modelId: 'google/gemini-2.5-flash',
+    modelId: 'google/gemma-4-31b-it:free',
     availableModels: [],
     enabled: false,
     priority: 3,
