@@ -42,7 +42,7 @@ import {
   pickStudioFilesViaNativeSaf,
   resolveApiUrl,
 } from '../utils/androidBridge';
-import { extractBornoSceneJsonAttempt } from '../utils/bornoCatalog';
+import { extractBornoSceneJsonAttempt, mergePastedText } from '../utils/bornoCatalog';
 import { AgentErrorBanner } from './ui/AgentErrorBanner';
 import { CopyBtn, PasteBtn } from './ui/CopyPasteButtons';
 import { SecretInput } from './ui/SecretInput';
@@ -223,6 +223,12 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
   // just-typed text away — typing looks like it auto-erases. While composing,
   // leave the DOM alone; commit the text once composition ends.
   const composerComposingRef = useRef(false);
+  // Same guard for the Code tab: a paste on Android/Gboard can sit inside an
+  // unfinished composition — the text shows in the DOM but React state never
+  // commits, so the run button stays disabled forever (and no paste-validation
+  // line appears). The code textarea therefore also commits pastes immediately.
+  const rawCodeComposingRef = useRef(false);
+  const projectNameComposingRef = useRef(false);
 
   const [listening, setListening] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
@@ -1017,7 +1023,16 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
           <input
             type="text"
             value={codeImport.projectName}
-            onChange={(e) => codeImport.setProjectName(e.target.value)}
+            onCompositionStart={() => {
+              projectNameComposingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              projectNameComposingRef.current = false;
+              codeImport.setProjectName(e.currentTarget.value);
+            }}
+            onChange={(e) => {
+              if (!projectNameComposingRef.current) codeImport.setProjectName(e.target.value);
+            }}
             placeholder={copy.create.projectNamePlaceholder}
             className="w-full min-h-[42px] rounded-xl bg-[#06140F] border border-emerald-500/20 px-3 text-sm text-[#ECFDF5] focus:border-emerald-400 focus:outline-none"
           />
@@ -1062,9 +1077,57 @@ export const CreateStudioChat: React.FC<CreateStudioChatProps> = ({
               <textarea
                 ref={rawCodeTextareaRef}
                 value={codeImport.rawCode}
-                onChange={(e) => {
-                  codeImport.setRawCode(e.target.value);
+                onCompositionStart={() => {
+                  rawCodeComposingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  rawCodeComposingRef.current = false;
+                  codeImport.setRawCode(e.currentTarget.value);
                   if (codeImport.codeError) codeImport.setCodeError(null);
+                }}
+                onPaste={(e) => {
+                  // Commit the paste right away: on Android/Gboard a paste can
+                  // land inside an unfinished composition, so React state would
+                  // never see it and the run button would stay disabled. Take
+                  // over the insertion so the committed text is exactly what
+                  // was pasted, even if composition events misbehave. If the
+                  // clipboard has no text, let the native paste proceed — the
+                  // onChange 'insertFromPaste' path below still commits it.
+                  const pasted = e.clipboardData?.getData('text') ?? '';
+                  if (!pasted) return;
+                  e.preventDefault();
+                  const el = e.currentTarget;
+                  const merged = mergePastedText(
+                    el.value,
+                    el.selectionStart ?? el.value.length,
+                    el.selectionEnd ?? el.value.length,
+                    pasted,
+                  );
+                  codeImport.setRawCode(merged);
+                  if (codeImport.codeError) codeImport.setCodeError(null);
+                  const caret = (el.selectionStart ?? el.value.length) + pasted.length;
+                  requestAnimationFrame(() => {
+                    try {
+                      el.setSelectionRange(caret, caret);
+                    } catch {
+                      // ignore (element may have unmounted)
+                    }
+                  });
+                }}
+                onChange={(e) => {
+                  // A paste driven by the IME (Gboard long-press paste) arrives
+                  // as an input event with inputType 'insertFromPaste' and may
+                  // never fire a clipboard paste event — commit it immediately
+                  // even mid-composition, so the text can never be lost.
+                  if ((e.nativeEvent as InputEvent).inputType === 'insertFromPaste') {
+                    codeImport.setRawCode(e.target.value);
+                    if (codeImport.codeError) codeImport.setCodeError(null);
+                    return;
+                  }
+                  if (!rawCodeComposingRef.current) {
+                    codeImport.setRawCode(e.target.value);
+                    if (codeImport.codeError) codeImport.setCodeError(null);
+                  }
                 }}
                 rows={7}
                 placeholder={copy.create.pastePlaceholder}

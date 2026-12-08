@@ -521,6 +521,26 @@ export function normalizeSceneLookId(raw: string | undefined | null): SceneLookC
 }
 
 /**
+ * Merges pasted text into the current textarea value at the given selection.
+ * Used by the code-paste textarea's onPaste handler: on Android/Gboard a paste
+ * can land inside an unfinished IME composition, so the handler commits the
+ * merged text to React state immediately instead of trusting the native paste
+ * + onChange path (which may never fire). Selection bounds are clamped so a
+ * stale selection can never corrupt the text.
+ */
+export function mergePastedText(
+  current: string,
+  selectionStart: number,
+  selectionEnd: number,
+  pasted: string,
+): string {
+  const len = current.length;
+  const start = Math.max(0, Math.min(selectionStart, len));
+  const end = Math.max(start, Math.min(selectionEnd, len));
+  return current.slice(0, start) + pasted + current.slice(end);
+}
+
+/**
  * Checks if a parsed JSON object represents a BornoMotion Scene JSON project.
  */
 export function isBornoSceneJsonObject(obj: unknown): obj is Record<string, any> {
