@@ -2579,6 +2579,15 @@ async function startServer() {
   // --- MP4 BACKEND RENDERER, CHUNKED UPLOAD & MOBILE DIAGNOSTICS ---
   app.post('/api/render/upload-chunk', (req, res) => {
     try {
+      const chunkBody = req.body as {
+        uploadId?: string;
+        chunkIndex?: number;
+        totalChunks?: number;
+      };
+      console.log(
+        `[MP4-RENDER][UPLOAD-CHUNK] ${req.method} ${req.originalUrl || req.url} | ` +
+          `uploadId=${chunkBody.uploadId} chunk=${chunkBody.chunkIndex}/${chunkBody.totalChunks}`,
+      );
       const { uploadId, chunkIndex, totalChunks, fileName, mimeType, chunkBase64 } = req.body as {
         uploadId: string;
         chunkIndex: number;
@@ -2626,6 +2635,30 @@ async function startServer() {
         durationSec?: number;
         wait?: boolean;
       };
+
+      // [MP4-RENDER] entry log: proves the HTTP request reached the server
+      // at all — if this line never appears, the client failed before the
+      // render endpoint (see [MP4-EXPORT-CLIENT] logs on the client side).
+      const entryProject = (body.project ?? {}) as Partial<BornoProject> & {
+        durationSec?: number;
+      };
+      const entryMode =
+        body.uploadId || body.videoBase64
+          ? 'hybrid-canvas-upload'
+          : Array.isArray(entryProject.files) && entryProject.files.length > 0
+            ? 'server-html-puppeteer'
+            : 'server-scene-ffmpeg';
+      console.log(
+        `[MP4-RENDER][ENDPOINT-ENTRY] ${req.method} ${req.originalUrl || req.url} | ` +
+          `projectId=${body.projectId || entryProject.id || 'none'} | ` +
+          `resolution=${body.width || '?'}x${body.height || '?'} ` +
+          `(aspect=${entryProject.visual?.aspectRatio || '?'}) | ` +
+          `durationSec=${body.durationSec ?? entryProject.durationSec ?? '?'} | ` +
+          `mode=${entryMode} | ` +
+          `hasUploadId=${Boolean(body.uploadId)} | hasVideoBase64=${Boolean(body.videoBase64)} | ` +
+          `sceneCount=${Array.isArray(entryProject.scenes) ? entryProject.scenes.length : 0} | ` +
+          `fileCount=${Array.isArray(entryProject.files) ? entryProject.files.length : 0}`,
+      );
 
       let resolvedProject = body.project;
       if (!resolvedProject && body.projectId) {
